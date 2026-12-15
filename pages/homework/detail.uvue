@@ -1,0 +1,185 @@
+<template>
+  <view class="page">
+    <scroll-view class="scroll-area" direction="vertical" @scrolltolower="loadMoreItems">
+      <view v-if="record != null" class="body-pad">
+        <!-- Summary & Photo Preview -->
+        <view class="arco-card">
+          <text class="hw-title">{{ record!.title }}</text>
+          <text class="hw-meta">{{ record!.subject }} · {{ record!.modelUsed }} · {{ record!.createdAtLabel }}</text>
+          <image
+            v-if="record!.imagePath.length > 0"
+            class="hw-photo"
+            :src="record!.imagePath"
+            mode="aspectFit"
+            @click="previewPhoto"
+          />
+          <text class="hw-summary">{{ record!.summary }}</text>
+        </view>
+
+        <!-- Paginated Question Items -->
+        <view
+          v-for="(item, idx) in pagedItems.list"
+          :key="item.id"
+          class="q-card"
+          :class="cardBorderClass(item.status)"
+        >
+          <view class="q-top">
+            <text class="q-no">{{ item.no }}</text>
+            <view v-if="item.status == 'CORRECT'" class="tag-success">
+              <text class="tag-success-text">正确</text>
+            </view>
+            <view v-else-if="item.status == 'PARTIAL'" class="tag-warning">
+              <text class="tag-warning-text">步骤不完整</text>
+            </view>
+            <view v-else class="tag-danger">
+              <text class="tag-danger-text">错误</text>
+            </view>
+          </view>
+
+          <text class="q-question">{{ item.question }}</text>
+          <text class="q-ans">你的作答：{{ item.userAnswer }}</text>
+          <text class="q-correct">参考答案：{{ item.correctAnswer }}</text>
+
+          <view class="q-exp-box">
+            <text class="q-exp-text">解析：{{ item.explanation }}</text>
+          </view>
+
+          <view class="q-footer">
+            <view class="tag-gray">
+              <text class="tag-gray-text">{{ item.knowledge }}</text>
+            </view>
+            <view
+              v-if="item.status != 'CORRECT'"
+              class="fav-btn"
+              :class="item.inMistakeBook ? 'fav-btn-active' : ''"
+              @click="toggleMistake(idx)"
+            >
+              <ArcoIcon name="star" :tone="item.inMistakeBook ? 'white' : 'primary'" :size="13" />
+              <text class="fav-btn-text" :class="item.inMistakeBook ? 'fav-btn-text-active' : ''">
+                {{ item.inMistakeBook ? '已在复习本' : '加入复习本' }}
+              </text>
+            </view>
+          </view>
+        </view>
+
+        <PaginationBar
+          v-if="pagedItems.total > 0"
+          mode="loadmore"
+          :page="pagedItems.page"
+          :totalPages="pagedItems.totalPages"
+          :total="pagedItems.total"
+          :shownCount="pagedItems.list.length"
+          :hasMore="pagedItems.hasMore"
+          @load-more="loadMoreItems"
+        />
+      </view>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+import PaginationBar from '@/components/PaginationBar.uvue'
+import { HomeworkRecord, HomeworkQuestionItem, PageResult } from '@/types/models.uts'
+import { getHomeworkById, upsertHomework } from '@/services/storage.uts'
+import { paginateList } from '@/utils/pagination.uts'
+
+const record = ref<HomeworkRecord | null>(null)
+const currentPage = ref<number>(1)
+
+onLoad((options) => {
+  const id = options['id'] ?? ''
+  if (id.length > 0) {
+    record.value = getHomeworkById(id)
+  }
+})
+
+const pagedItems = computed((): PageResult<HomeworkQuestionItem> => {
+  const items = record.value != null ? record.value.items : []
+  return paginateList<HomeworkQuestionItem>(items, currentPage.value, 6, true)
+})
+
+function cardBorderClass(status: string): string {
+  if (status == 'CORRECT') return 'q-card-correct'
+  if (status == 'PARTIAL') return 'q-card-partial'
+  return 'q-card-wrong'
+}
+
+function loadMoreItems(): void {
+  if (pagedItems.value.hasMore) {
+    currentPage.value = currentPage.value + 1
+  }
+}
+
+function toggleMistake(indexInList: number): void {
+  const hw = record.value
+  if (hw == null || indexInList < 0 || indexInList >= hw.items.length) return
+  hw.items[indexInList].inMistakeBook = !hw.items[indexInList].inMistakeBook
+  upsertHomework(hw)
+  record.value = getHomeworkById(hw.id)
+  uni.showToast({
+    title: hw.items[indexInList].inMistakeBook ? '已加入复习本' : '已移出复习本',
+    icon: 'none'
+  })
+}
+
+function previewPhoto(): void {
+  if (record.value != null && record.value.imagePath.length > 0) {
+    uni.previewImage({
+      urls: [record.value.imagePath]
+    })
+  }
+}
+</script>
+
+<style>
+.page { flex: 1; background-color: #F2F3F5; }
+.scroll-area { flex: 1; }
+.body-pad { padding-top: 12px; padding-bottom: 26px; padding-left: 14px; padding-right: 14px; }
+.arco-card {
+  background-color: #FFFFFF; border-radius: 12px;
+  border-width: 1px; border-style: solid; border-color: #E5E6EB;
+  padding-top: 14px; padding-bottom: 14px; padding-left: 14px; padding-right: 14px;
+  margin-bottom: 12px;
+}
+.hw-title { font-size: 16px; font-weight: 700; color: #1D2129; }
+.hw-meta { font-size: 11px; color: #86909C; margin-top: 4px; margin-bottom: 10px; }
+.hw-photo { width: 100%; height: 180px; border-radius: 8px; background-color: #F7F8FA; margin-bottom: 10px; }
+.hw-summary { font-size: 12px; color: #4E5969; line-height: 1.6; }
+.q-card {
+  background-color: #FFFFFF; border-radius: 10px;
+  border-width: 1px; border-style: solid; border-color: #E5E6EB;
+  border-left-width: 3px;
+  padding-top: 12px; padding-bottom: 12px; padding-left: 12px; padding-right: 12px;
+  margin-bottom: 10px;
+}
+.q-card-correct { border-left-color: #00B42A; }
+.q-card-partial { border-left-color: #FF7D00; }
+.q-card-wrong { border-left-color: #F53F3F; }
+.q-top { flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.q-no { font-size: 13px; font-weight: 700; color: #1D2129; }
+.q-question { font-size: 13px; font-weight: 600; color: #1D2129; line-height: 1.5; margin-bottom: 6px; }
+.q-ans { font-size: 12px; color: #F53F3F; margin-bottom: 3px; }
+.q-correct { font-size: 12px; color: #00B42A; font-weight: 600; margin-bottom: 8px; }
+.q-exp-box { background-color: #F7F8FA; border-radius: 6px; padding-top: 8px; padding-bottom: 8px; padding-left: 10px; padding-right: 10px; margin-bottom: 8px; }
+.q-exp-text { font-size: 12px; color: #1D2129; line-height: 1.6; }
+.q-footer { flex-direction: row; justify-content: space-between; align-items: center; }
+.tag-gray { background-color: #F2F3F5; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
+.tag-gray-text { font-size: 11px; color: #4E5969; }
+.tag-success { background-color: #E8FFEA; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
+.tag-success-text { font-size: 11px; color: #00B42A; font-weight: 600; }
+.tag-warning { background-color: #FFF7E8; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
+.tag-warning-text { font-size: 11px; color: #FF7D00; font-weight: 600; }
+.tag-danger { background-color: #FFECE8; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
+.tag-danger-text { font-size: 11px; color: #F53F3F; font-weight: 600; }
+.fav-btn {
+  background-color: #E8F3FF; border-radius: 5px;
+  padding-top: 5px; padding-bottom: 5px; padding-left: 9px; padding-right: 9px;
+  flex-direction: row; align-items: center;
+}
+.fav-btn-active { background-color: #165DFF; }
+.fav-btn-text { font-size: 11px; color: #165DFF; font-weight: 600; margin-left: 4px; }
+.fav-btn-text-active { color: #FFFFFF; }
+</style>

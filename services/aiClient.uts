@@ -1,0 +1,467 @@
+import {
+  AppSettings,
+  LlmProfile,
+  HomeworkQuestionItem,
+  HomeworkItemStatus
+} from '@/types/models.uts'
+import {
+  buildChatCompletionsUrl,
+  buildDeepSeekToolUrl,
+  extractJsonText
+} from '@/utils/jsonHelper.uts'
+
+export type AsrResult = {
+  text: string
+  durationMs: number
+}
+
+export type OcrResult = {
+  pages: Array<string>
+  fullText: string
+  pageCount: number
+}
+
+export type VisionArticleResult = {
+  title: string
+  content: string
+  lang: string
+}
+
+export type HomeworkGradeResult = {
+  subject: string
+  title: string
+  summary: string
+  ocrText: string
+  modelUsed: string
+  items: Array<HomeworkQuestionItem>
+}
+
+export function resolveProfile(settings: AppSettings, routeKey: string): LlmProfile {
+  if (routeKey == 'zhipu') {
+    return settings.zhipu
+  }
+  if (routeKey == 'custom') {
+    return settings.custom
+  }
+  return settings.deepseek
+}
+
+function guessImageMime(filePath: string): string {
+  const lower = filePath.toLowerCase()
+  if (lower.endsWith('.png')) return 'image/png'
+  if (lower.endsWith('.webp')) return 'image/webp'
+  if (lower.endsWith('.gif')) return 'image/gif'
+  return 'image/jpeg'
+}
+
+export function readFileAsBase64(filePath: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const fs = uni.getFileSystemManager()
+    fs.readFile({
+      filePath: filePath,
+      encoding: 'base64',
+      success: (res) => {
+        const b64 = res.data as string
+        resolve(b64)
+      },
+      fail: (err) => {
+        reject(new Error(`读取本地文件失败：${err.errMsg}`))
+      }
+    })
+  })
+}
+
+/**
+ * DeepSeek 专用语音识别接口：POST https://api.deepseek.com/v1/tools/asr
+ */
+export function transcribeAudioWithDeepSeek(
+  profile: LlmProfile,
+  wavFilePath: string
+): Promise<AsrResult> {
+  return new Promise<AsrResult>((resolve, reject) => {
+    if (profile.apiKey.trim().length == 0) {
+      reject(new Error('请先在「模型设置」中配置 DeepSeek API Key'))
+      return
+    }
+    const url = buildDeepSeekToolUrl(profile.baseUrl, '/tools/asr')
+    uni.uploadFile({
+      url: url,
+      filePath: wavFilePath,
+      name: 'file',
+      timeout: 120000,
+      header: {
+        'Authorization': `Bearer ${profile.apiKey.trim()}`
+      } as UTSJSONObject,
+      success: (res) => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          reject(new Error(`ASR 请求失败 (${res.statusCode}): ${res.data}`))
+          return
+        }
+        try {
+          const rawStr = (res.data as string).trim()
+          const obj = JSON.parse(rawStr) as UTSJSONObject
+          const text = obj.getString('text') ?? ''
+          const durNum = obj.getNumber('duration_ms') ?? 0
+          resolve({
+            text: text.trim(),
+            durationMs: durNum
+          })
+        } catch (e) {
+          reject(new Error(`ASR 返回解析失败：${res.data}`))
+        }
+      },
+      fail: (err) => {
+        reject(new Error(`ASR 网络请求异常：${err.errMsg}`))
+      }
+    })
+  })
+}
+
+/**
+ * DeepSeek 专用文档/图片 OCR 接口：POST https://api.deepseek.com/v1/tools/ocr
+ * 支持图片（JPEG/PNG/WebP/GIF）以及 PDF / Word / PPT，按页返回
+ */
+export function recognizeFileWithDeepSeekOcr(
+  profile: LlmProfile,
+  filePath: string,
+  purpose: string
+): Promise<OcrResult> {
+  return new Promise<OcrResult>((resolve, reject) => {
+    if (profile.apiKey.trim().length == 0) {
+      reject(new Error('请先在「模型设置」中配置 DeepSeek API Key'))
+      return
+    }
+    const url = buildDeepSeekToolUrl(profile.baseUrl, '/tools/ocr')
+    const validPurpose = purpose == 'rich_layout_recognition'
+      ? 'rich_layout_recognition'
+      : 'text_recognition'
+
+    uni.uploadFile({
+      url: url,
+      filePath: filePath,
+      name: 'file',
+      timeout: 180000,
+      header: {
+        'Authorization': `Bearer ${profile.apiKey.trim()}`
+      } as UTSJSONObject,
+      formData: {
+        'purpose': validPurpose
+      } as UTSJSONObject,
+      success: (res) => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          reject(new Error(`OCR 请求失败 (${res.statusCode}): ${res.data}`))
+          return
+        }
+        try {
+          // 服务端可能会在 JSON 前输出保活空白行，需先 trim
+          const rawStr = (res.data as string).trim()
+          const obj = JSON.parse(rawStr) as UTSJSONObject
+          const rawPages = obj.getArray('pages')
+          const pages: Array<string> = []
+          if (rawPages != null) {
+            for (let i = 0; i < rawPages.length; i++) {
+              const pObj = rawPages[i] as UTSJSONObject
+              const pageText = (pObj.getString('text') ?? '').trim()
+              if (pageText.length > 0) {
+                pages.push(pageText)
+              }
+            }
+          }
+          let fullText = ''
+          for (let i = 0; i < pages.length; i++) {
+            fullText = i == 0 ? pages[i] : fullText + '\n\n' + pages[i]
+          }
+          resolve({
+            pages,
+            fullText,
+            pageCount: pages.length
+          })
+        } catch (e) {
+          reject(new Error(`OCR 返回解析失败：${res.data}`))
+        }
+      },
+      fail: (err) => {
+        reject(new Error(`OCR 网络请求异常：${err.errMsg}`))
+      }
+    })
+  })
+}
+
+/**
+ * 通用 OpenAI Chat Completions 文本调用（兼容 DeepSeek 与智谱 GLM Coding Plan）
+ */
+export function callChatText(
+  profile: LlmProfile,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number
+): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    if (profile.apiKey.trim().length == 0) {
+      reject(new Error(`请先在「模型设置」中配置 ${profile.name} API Key`))
+      return
+    }
+    const url = buildChatCompletionsUrl(profile.baseUrl)
+    const modelName = profile.textModel.trim().length > 0 ? profile.textModel.trim() : 'deepseek-chat'
+    const payload = {
+      model: modelName,
+      max_tokens: maxTokens,
+      temperature: 0.2,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt }
+      ]
+    }
+
+    uni.request({
+      url: url,
+      method: 'POST',
+      timeout: 120000,
+      header: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${profile.apiKey.trim()}`
+      } as UTSJSONObject,
+      data: payload,
+      success: (res) => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          reject(new Error(`模型调用失败 (${res.statusCode}): ${JSON.stringify(res.data)}`))
+          return
+        }
+        try {
+          const dataObj = res.data as UTSJSONObject
+          const content = dataObj.getString('choices[0].message.content') ?? ''
+          resolve(content.trim())
+        } catch (e) {
+          reject(new Error('模型返回格式解析失败'))
+        }
+      },
+      fail: (err) => {
+        reject(new Error(`请求失败：${err.errMsg}`))
+      }
+    })
+  })
+}
+
+/**
+ * 通用多模态视觉 Chat Completions 调用（支持 deepseek-flash 与智谱 glm-4.6v）
+ */
+export function callChatVision(
+  profile: LlmProfile,
+  imageFilePath: string,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number
+): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    if (profile.apiKey.trim().length == 0) {
+      reject(new Error(`请先在「模型设置」中配置 ${profile.name} API Key`))
+      return
+    }
+    readFileAsBase64(imageFilePath).then((b64: string) => {
+      const mime = guessImageMime(imageFilePath)
+      const dataUrl = `data:${mime};base64,${b64}`
+      const url = buildChatCompletionsUrl(profile.baseUrl)
+      const modelName = profile.visionModel.trim().length > 0 ? profile.visionModel.trim() : 'deepseek-flash'
+      const payload = {
+        model: modelName,
+        max_tokens: maxTokens,
+        temperature: 0.1,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'image_url',
+                image_url: { url: dataUrl }
+              },
+              {
+                type: 'text',
+                text: userPrompt
+              }
+            ]
+          }
+        ]
+      }
+
+      uni.request({
+        url: url,
+        method: 'POST',
+        timeout: 150000,
+        header: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${profile.apiKey.trim()}`
+        } as UTSJSONObject,
+        data: payload,
+        success: (res) => {
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            reject(new Error(`视觉模型调用失败 (${res.statusCode}): ${JSON.stringify(res.data)}`))
+            return
+          }
+          try {
+            const dataObj = res.data as UTSJSONObject
+            const content = dataObj.getString('choices[0].message.content') ?? ''
+            resolve(content.trim())
+          } catch (e) {
+            reject(new Error('视觉模型返回格式解析失败'))
+          }
+        },
+        fail: (err) => {
+          reject(new Error(`视觉请求失败：${err.errMsg}`))
+        }
+      })
+    }).catch((err) => {
+      reject(err)
+    })
+  })
+}
+
+/**
+ * 视觉模型提取清晰文章（自动去噪 + 起标题 + 判断语言）
+ */
+export function extractArticleWithVision(
+  profile: LlmProfile,
+  imageFilePath: string
+): Promise<VisionArticleResult> {
+  const sys = '你是专业阅读学习助手。请准确识别图片中的文章正文，过滤页眉、页码与无关噪点，仅返回合法 JSON。'
+  const user = '请输出如下 JSON 格式：{"title":"文章标题","lang":"ZH或EN或MIXED","content":"干净排版后的正文内容"}。不要输出任何额外说明。'
+  return callChatVision(profile, imageFilePath, sys, user, 2500).then((raw: string): VisionArticleResult => {
+    try {
+      const jsonStr = extractJsonText(raw)
+      const obj = JSON.parse(jsonStr) as UTSJSONObject
+      const title = (obj.getString('title') ?? '拍照录入文章').trim()
+      const content = (obj.getString('content') ?? raw).trim()
+      const lang = (obj.getString('lang') ?? 'ZH').trim()
+      return { title, content, lang }
+    } catch (e) {
+      return {
+        title: '拍照录入文章',
+        content: raw.trim(),
+        lang: 'ZH'
+      }
+    }
+  })
+}
+
+/**
+ * 朗读错误 AI 深度点评（区分同音识别偏差与真实读错）
+ */
+export function analyzeReadingErrorsWithAi(
+  profile: LlmProfile,
+  expectedText: string,
+  recognizedText: string,
+  accuracy: number
+): Promise<string> {
+  const sys = '你是严谨温和的中英文阅读教练。请对比原文与语音转写文本，区分「可能是同音字/语音识别偏差」与「真实漏读、错读、多读」，用 3 条以内简明要点给出纠错与记忆建议。'
+  const user = `【原文】\n${expectedText}\n\n【录音转写】\n${recognizedText}\n\n【本地比对准确率】${accuracy}%\n请输出简洁点评：`
+  return callChatText(profile, sys, user, 800)
+}
+
+function parseHomeworkGradeJson(
+  raw: string,
+  fallbackSubject: string,
+  ocrText: string,
+  modelUsed: string
+): HomeworkGradeResult {
+  try {
+    const jsonStr = extractJsonText(raw)
+    const obj = JSON.parse(jsonStr) as UTSJSONObject
+    const subject = (obj.getString('subject') ?? fallbackSubject).trim()
+    const title = (obj.getString('title') ?? `${subject}作业批改`).trim()
+    const summary = (obj.getString('summary') ?? '批改完成，请逐题核对解析。').trim()
+    const rawItems = obj.getArray('items')
+    const items: Array<HomeworkQuestionItem> = []
+    if (rawItems != null) {
+      const now = Date.now()
+      for (let i = 0; i < rawItems.length; i++) {
+        const it = rawItems[i] as UTSJSONObject
+        const stRaw = (it.getString('status') ?? 'WRONG').toUpperCase()
+        let status: HomeworkItemStatus = 'WRONG'
+        if (stRaw == 'CORRECT') status = 'CORRECT'
+        else if (stRaw == 'PARTIAL') status = 'PARTIAL'
+        items.push({
+          id: `hwi_${now}_${i}`,
+          no: (it.getString('no') ?? `第 ${i + 1} 题`).trim(),
+          question: (it.getString('question') ?? '').trim(),
+          userAnswer: (it.getString('userAnswer') ?? '未识别到作答').trim(),
+          correctAnswer: (it.getString('correctAnswer') ?? '').trim(),
+          status,
+          explanation: (it.getString('explanation') ?? '').trim(),
+          knowledge: (it.getString('knowledge') ?? subject).trim(),
+          inMistakeBook: false,
+          mastered: false
+        })
+      }
+    }
+    if (items.length > 0) {
+      return { subject, title, summary, ocrText, modelUsed, items }
+    }
+  } catch (e) {}
+
+  return {
+    subject: fallbackSubject,
+    title: `${fallbackSubject}作业批改结果`,
+    summary: '模型返回了非标准 JSON，已为你保留完整批改原文。',
+    ocrText,
+    modelUsed,
+    items: [
+      {
+        id: `hwi_${Date.now()}_0`,
+        no: '完整批改报告',
+        question: '详见下方模型分析内容',
+        userAnswer: '-',
+        correctAnswer: '-',
+        status: 'PARTIAL',
+        explanation: raw.trim(),
+        knowledge: fallbackSubject,
+        inMistakeBook: false,
+        mastered: false
+      }
+    ]
+  }
+}
+
+/**
+ * 拍照检查作业：支持「多模态视觉直批」与「DeepSeek OCR + 文本推理批改」双通道
+ */
+export function gradeHomework(
+  settings: AppSettings,
+  imageFilePath: string,
+  channel: string,
+  subjectHint: string
+): Promise<HomeworkGradeResult> {
+  const effectiveSubject = subjectHint == '自动识别' ? '综合学科' : subjectHint
+  const schemaPrompt = '请严格返回合法 JSON：{"subject":"学科名","title":"简短作业标题","summary":"总体评价与对错统计","items":[{"no":"第 1 题","question":"题干摘要","userAnswer":"学生手写答案","correctAnswer":"标准答案","status":"CORRECT或WRONG或PARTIAL","explanation":"清晰分步解析","knowledge":"核心知识点"}]}。'
+
+  if (channel == 'ocr_reason') {
+    const ocrProfile = settings.deepseek
+    const textProfile = resolveProfile(settings, settings.routeText)
+    return recognizeFileWithDeepSeekOcr(ocrProfile, imageFilePath, 'rich_layout_recognition')
+      .then((ocrRes: OcrResult) => {
+        const sys = `你是严谨耐心的全科作业批改老师。当前学科提示：${subjectHint}。`
+        const user = `以下是作业图片通过 OCR 识别出的内容，请逐题批改并指出错误原因。\n\n${ocrRes.fullText}\n\n${schemaPrompt}`
+        return callChatText(textProfile, sys, user, 3000).then((raw: string): HomeworkGradeResult => {
+          const used = `DeepSeek OCR + ${textProfile.name}(${textProfile.textModel})`
+          return parseHomeworkGradeJson(raw, effectiveSubject, ocrRes.fullText, used)
+        })
+      })
+  }
+
+  const visionProfile = resolveProfile(settings, settings.routeVision)
+  const sys = `你是严谨耐心的全科作业批改老师。请仔细查看作业图片中的印刷题干与学生手写答案，逐题判断对错。当前学科提示：${subjectHint}。`
+  const user = `请逐题批改图片中的作业，给出正确答案与分步解析。${schemaPrompt}`
+  return callChatVision(visionProfile, imageFilePath, sys, user, 3000).then((raw: string): HomeworkGradeResult => {
+    const used = `${visionProfile.name}(${visionProfile.visionModel})`
+    return parseHomeworkGradeJson(raw, effectiveSubject, '', used)
+  })
+}
+
+/**
+ * 一键测试模型配置连通性与延迟
+ */
+export function testProfileConnection(profile: LlmProfile): Promise<number> {
+  const startMs = Date.now()
+  return callChatText(profile, 'Reply with OK only.', 'ping', 16).then((): number => {
+    return Date.now() - startMs
+  })
+}

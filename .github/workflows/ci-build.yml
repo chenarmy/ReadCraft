@@ -1,0 +1,62 @@
+name: ReadCraft CI & APK Build
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify-uniappx:
+    name: Verify UTS Algorithms, Pagination & Assets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run Unit & Project Integrity Tests
+        run: npm test
+
+  # 当你在仓库中放入 uni-app x Android 离线打包壳工程（android-shell/）后，
+  # 该 Job 会在云端自动编译并输出可安装的 .apk（完全无需本机安装 Android SDK）
+  build-android-offline-apk:
+    name: Build Android APK (Offline Shell)
+    needs: verify-uniappx
+    runs-on: ubuntu-latest
+    if: hashFiles('android-shell/gradlew') != ''
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./android-shell/gradlew
+
+      - name: Assemble Debug APK
+        working-directory: android-shell
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReadCraft-APK
+          path: android-shell/app/build/outputs/apk/debug/*.apk
+          retention-days: 30

@@ -1,0 +1,2055 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>读伴 ReadCraft · Arco Design + IconBox 风格交互原型 (uni-app x)</title>
+  <style>
+    /* Arco Design Color & Elevation Tokens */
+    :root {
+      --arco-primary-6: #165DFF;
+      --arco-primary-5: #4080FF;
+      --arco-primary-7: #0E42D2;
+      --arco-primary-1: #E8F3FF;
+      --arco-primary-2: #BEDAFF;
+
+      --arco-success-6: #00B42A;
+      --arco-success-1: #E8FFEA;
+      --arco-warning-6: #FF7D00;
+      --arco-warning-1: #FFF7E8;
+      --arco-danger-6: #F53F3F;
+      --arco-danger-1: #FFECE8;
+      --arco-cyan-6: #14C9C9;
+      --arco-cyan-1: #E8FFFB;
+
+      --color-bg-1: #FFFFFF;
+      --color-bg-2: #FFFFFF;
+      --color-fill-1: #F7F8FA;
+      --color-fill-2: #F2F3F5;
+      --color-fill-3: #E5E6EB;
+      --color-border-1: #F2F3F5;
+      --color-border-2: #E5E6EB;
+      --color-border-3: #C9CDD4;
+
+      --color-text-1: #1D2129;
+      --color-text-2: #4E5969;
+      --color-text-3: #86909C;
+      --color-text-4: #C9CDD4;
+
+      --radius-sm: 4px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --shadow-1: 0 2px 5px rgba(0, 0, 0, 0.04);
+      --shadow-2: 0 4px 14px rgba(29, 33, 41, 0.08);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: linear-gradient(135deg, #F2F3F5 0%, #E8F3FF 100%);
+      color: var(--color-text-1);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 20px;
+      gap: 28px;
+    }
+
+    .icon {
+      width: 18px;
+      height: 18px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .icon svg { width: 100%; height: 100%; display: block; }
+    .icon-sm { width: 15px; height: 15px; }
+    .icon-lg { width: 22px; height: 22px; }
+    .icon-xl { width: 26px; height: 26px; }
+
+    /* Desktop Guide Panel (Arco Card) */
+    .stage-guide {
+      width: 344px;
+      max-height: 844px;
+      overflow-y: auto;
+      background: var(--color-bg-1);
+      border: 1px solid var(--color-border-2);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: var(--shadow-2);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .arco-tag-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--arco-primary-1);
+      color: var(--arco-primary-6);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      width: fit-content;
+    }
+
+    .stage-guide h1 { font-size: 20px; font-weight: 600; line-height: 1.35; }
+    .stage-guide p { font-size: 13px; line-height: 1.65; color: var(--color-text-2); }
+
+    .guide-box {
+      background: var(--color-fill-1);
+      border: 1px solid var(--color-border-2);
+      border-radius: var(--radius-md);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .guide-box h3 {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--color-text-1);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .guide-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--color-text-2);
+      line-height: 1.55;
+    }
+    .guide-btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .arco-btn-outline-sm {
+      border: 1px solid var(--color-border-3);
+      background: #fff;
+      color: var(--color-text-1);
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .arco-btn-outline-sm:hover {
+      border-color: var(--arco-primary-6);
+      color: var(--arco-primary-6);
+      background: var(--arco-primary-1);
+    }
+
+    /* Phone Shell */
+    .phone-frame {
+      width: 392px;
+      height: 844px;
+      background: #1D2129;
+      border-radius: 42px;
+      padding: 10px;
+      box-shadow: 0 24px 64px rgba(29, 33, 41, 0.24);
+      position: relative;
+      flex-shrink: 0;
+    }
+
+    .phone-screen {
+      width: 100%;
+      height: 100%;
+      background: var(--color-fill-2);
+      border-radius: 33px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .status-bar {
+      height: 40px;
+      padding: 10px 22px 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--color-text-1);
+      background: var(--color-bg-1);
+      flex-shrink: 0;
+      position: relative;
+      z-index: 5;
+    }
+
+    .status-notch {
+      position: absolute;
+      top: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 92px;
+      height: 20px;
+      background: #1D2129;
+      border-radius: 12px;
+    }
+
+    .top-nav {
+      background: var(--color-bg-1);
+      padding: 10px 16px 12px;
+      border-bottom: 1px solid var(--color-border-2);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .app-content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 14px 24px;
+    }
+    .app-content::-webkit-scrollbar { width: 4px; }
+    .app-content::-webkit-scrollbar-thumb { background: var(--color-border-3); border-radius: 4px; }
+
+    /* Bottom TabBar (Arco Clean) */
+    .tab-bar {
+      height: 64px;
+      background: var(--color-bg-1);
+      border-top: 1px solid var(--color-border-2);
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+      padding-bottom: 6px;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+
+    .tab-item {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      cursor: pointer;
+      color: var(--color-text-3);
+      font-size: 11px;
+      font-weight: 500;
+      position: relative;
+      padding: 6px 0;
+      border: none;
+      background: transparent;
+    }
+    .tab-item.active { color: var(--arco-primary-6); font-weight: 600; }
+    .tab-item.active .icon {
+      background: var(--arco-primary-1);
+      border-radius: 8px;
+      padding: 2px;
+      width: 26px;
+      height: 26px;
+    }
+    .tab-item.active .icon svg path,
+    .tab-item.active .icon svg rect,
+    .tab-item.active .icon svg circle {
+      fill: rgba(22, 93, 255, 0.14);
+    }
+
+    .tab-badge {
+      position: absolute;
+      top: 3px;
+      right: calc(50% - 22px);
+      background: var(--arco-danger-6);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 600;
+      min-width: 16px;
+      height: 16px;
+      border-radius: 99px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 4px;
+    }
+
+    /* Arco Components */
+    .page-title { font-size: 18px; font-weight: 600; color: var(--color-text-1); }
+    .page-sub { font-size: 11px; color: var(--color-text-3); margin-top: 2px; }
+
+    .icon-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border-2);
+      background: var(--color-bg-1);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      color: var(--color-text-1);
+    }
+
+    .arco-btn {
+      border: none;
+      border-radius: var(--radius-md);
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: all 0.14s;
+    }
+    .arco-btn-block { width: 100%; }
+    .arco-btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 6px; }
+    .arco-btn-primary { background: var(--arco-primary-6); color: #fff; }
+    .arco-btn-primary:hover { background: var(--arco-primary-5); }
+    .arco-btn-success { background: var(--arco-success-6); color: #fff; }
+    .arco-btn-danger { background: var(--arco-danger-6); color: #fff; }
+    .arco-btn-soft { background: var(--arco-primary-1); color: var(--arco-primary-6); }
+    .arco-btn-outline { background: #fff; color: var(--color-text-1); border: 1px solid var(--color-border-3); }
+
+    .arco-card {
+      background: var(--color-bg-1);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      border: 1px solid var(--color-border-2);
+      box-shadow: var(--shadow-1);
+      margin-bottom: 10px;
+    }
+
+    .hero-card {
+      background: linear-gradient(135deg, #165DFF 0%, #3C7EFF 100%);
+      color: #fff;
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+
+    .hero-stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .hero-stat {
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: var(--radius-md);
+      padding: 8px;
+      text-align: center;
+    }
+    .hero-stat-v { font-size: 18px; font-weight: 700; line-height: 1.2; }
+    .hero-stat-k { font-size: 10px; opacity: 0.88; margin-top: 2px; }
+
+    /* Arco Tags */
+    .arco-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: var(--radius-sm);
+      white-space: nowrap;
+    }
+    .tag-primary { background: var(--arco-primary-1); color: var(--arco-primary-6); }
+    .tag-success { background: var(--arco-success-1); color: var(--arco-success-6); }
+    .tag-warning { background: var(--arco-warning-1); color: var(--arco-warning-6); }
+    .tag-danger  { background: var(--arco-danger-1); color: var(--arco-danger-6); }
+    .tag-gray    { background: var(--color-fill-2); color: var(--color-text-2); }
+    .tag-cyan    { background: var(--arco-cyan-1); color: #0A9B9B; }
+
+    /* Filter Chips & Segmented */
+    .chip-row {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+      margin-bottom: 10px;
+    }
+    .chip-row::-webkit-scrollbar { display: none; }
+    .chip {
+      padding: 5px 11px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--color-bg-1);
+      color: var(--color-text-2);
+      border: 1px solid var(--color-border-2);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .chip.active {
+      background: var(--arco-primary-1);
+      color: var(--arco-primary-6);
+      border-color: var(--arco-primary-2);
+      font-weight: 600;
+    }
+
+    .seg-bar {
+      display: flex;
+      background: var(--color-fill-3);
+      padding: 3px;
+      border-radius: var(--radius-md);
+      margin-bottom: 10px;
+      gap: 2px;
+    }
+    .seg-btn {
+      flex: 1;
+      border: none;
+      background: transparent;
+      padding: 6px 4px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--color-text-2);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+    .seg-btn.active {
+      background: #fff;
+      color: var(--arco-primary-6);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    /* Article Card */
+    .article-card { cursor: pointer; transition: border-color 0.14s; }
+    .article-card:hover { border-color: var(--arco-primary-2); }
+    .article-title { font-size: 14px; font-weight: 600; color: var(--color-text-1); line-height: 1.4; }
+    .article-excerpt {
+      font-size: 12px;
+      color: var(--color-text-2);
+      line-height: 1.6;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      margin: 6px 0 8px;
+    }
+    .article-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: var(--color-text-3);
+      border-top: 1px solid var(--color-border-1);
+      padding-top: 8px;
+    }
+
+    /* Reading Area */
+    .paper-box {
+      background: #FFFFFF;
+      border: 1px solid var(--color-border-2);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      margin-bottom: 10px;
+      line-height: 1.9;
+      color: var(--color-text-1);
+      user-select: none;
+    }
+    .paper-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--color-border-1);
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .tool-mini {
+      border: 1px solid var(--color-border-2);
+      background: var(--color-fill-1);
+      color: var(--color-text-2);
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .tool-mini.active {
+      background: var(--arco-primary-6);
+      color: #fff;
+      border-color: var(--arco-primary-6);
+    }
+
+    .blurred-mask {
+      background: var(--color-fill-3);
+      color: transparent;
+      border-radius: 4px;
+      padding: 0 2px;
+    }
+    .peek-active .blurred-mask {
+      background: var(--arco-warning-1);
+      color: var(--color-text-1);
+    }
+
+    /* Recorder Deck */
+    .recorder-card {
+      background: #fff;
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      border: 1px solid var(--color-border-2);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .wave-bars { display: flex; align-items: center; justify-content: center; gap: 4px; height: 28px; }
+    .wave-bar { width: 3px; height: 6px; border-radius: 99px; background: var(--color-border-3); }
+    .recording .wave-bar {
+      background: var(--arco-danger-6);
+      animation: wavePulse 0.55s infinite ease-in-out alternate;
+    }
+    @keyframes wavePulse { 0% { height: 6px; } 100% { height: 26px; } }
+
+    .rec-btn {
+      width: 60px;
+      height: 60px;
+      border-radius: 99px;
+      border: 4px solid var(--arco-primary-1);
+      background: var(--arco-primary-6);
+      color: #fff;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 16px rgba(22, 93, 255, 0.3);
+      transition: all 0.14s;
+    }
+    .rec-btn.recording {
+      border-color: var(--arco-danger-1);
+      background: var(--arco-danger-6);
+      box-shadow: 0 6px 18px rgba(245, 63, 63, 0.32);
+      animation: pulseRing 1.2s infinite;
+    }
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(245, 63, 63, 0.42); }
+      70% { box-shadow: 0 0 0 11px rgba(245, 63, 63, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(245, 63, 63, 0); }
+    }
+
+    /* Diff Tokens */
+    .diff-box {
+      background: var(--color-fill-1);
+      border: 1px solid var(--color-border-2);
+      border-radius: var(--radius-md);
+      padding: 12px;
+      line-height: 2.05;
+      font-size: 14px;
+      margin-bottom: 10px;
+      word-break: break-word;
+    }
+    .tok-ok { color: #007A1C; }
+    .tok-miss {
+      background: var(--arco-danger-1);
+      color: var(--arco-danger-6);
+      text-decoration: line-through;
+      padding: 1px 4px;
+      border-radius: 4px;
+      margin: 0 1px;
+      font-weight: 600;
+    }
+    .tok-sub {
+      background: var(--arco-warning-1);
+      color: #B25000;
+      padding: 1px 5px;
+      border-radius: 4px;
+      margin: 0 1px;
+      font-weight: 600;
+      border-bottom: 2px solid var(--arco-warning-6);
+    }
+    .tok-sub small { font-size: 11px; color: var(--arco-danger-6); font-weight: 500; }
+    .tok-extra {
+      background: var(--arco-cyan-1);
+      color: #087F7F;
+      border-bottom: 2px dashed var(--arco-cyan-6);
+      padding: 1px 4px;
+      border-radius: 4px;
+      margin: 0 1px;
+    }
+
+    .stat-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
+    .mini-stat {
+      background: var(--color-fill-1);
+      border: 1px solid var(--color-border-2);
+      border-radius: var(--radius-md);
+      padding: 8px 4px;
+      text-align: center;
+    }
+    .mini-stat-v { font-size: 15px; font-weight: 700; }
+    .mini-stat-k { font-size: 10px; color: var(--color-text-3); margin-top: 2px; }
+
+    .player-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--color-fill-1);
+      border: 1px solid var(--color-border-2);
+      border-radius: var(--radius-md);
+      padding: 8px 10px;
+      margin-bottom: 10px;
+    }
+    .progress-track { flex: 1; height: 6px; background: var(--color-fill-3); border-radius: 99px; overflow: hidden; }
+    .progress-fill { height: 100%; background: var(--arco-primary-6); border-radius: 99px; transition: width 0.2s linear; }
+
+    .verify-card { border-left: 3px solid var(--arco-warning-6); }
+    .verify-card.done { border-left-color: var(--arco-success-6); background: #FAFFFB; }
+
+    .hw-item {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border-2);
+      padding: 12px;
+      margin-bottom: 10px;
+      background: #fff;
+    }
+    .hw-item.wrong { border-left: 3px solid var(--arco-danger-6); }
+    .hw-item.partial { border-left: 3px solid var(--arco-warning-6); }
+    .hw-item.correct { border-left: 3px solid var(--arco-success-6); }
+
+    .field { margin-bottom: 10px; }
+    .field label { display: block; font-size: 11px; font-weight: 500; color: var(--color-text-2); margin-bottom: 4px; }
+    .input, .select, .textarea {
+      width: 100%;
+      border: 1px solid var(--color-border-3);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-family: inherit;
+      background: #fff;
+      color: var(--color-text-1);
+      outline: none;
+    }
+    .input:focus, .select:focus, .textarea:focus { border-color: var(--arco-primary-6); }
+    .textarea { min-height: 86px; resize: vertical; line-height: 1.5; }
+
+    .modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(29, 33, 41, 0.45);
+      z-index: 40;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+    }
+    .modal-sheet {
+      width: 100%;
+      max-height: 88%;
+      background: var(--color-bg-1);
+      border-radius: 16px 16px 0 0;
+      padding: 16px;
+      overflow-y: auto;
+      animation: slideUp 0.18s ease-out;
+    }
+    @keyframes slideUp { from { transform: translateY(30px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+
+    .toast {
+      position: absolute;
+      top: 48px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #1D2129;
+      color: #fff;
+      font-size: 12px;
+      padding: 7px 14px;
+      border-radius: 6px;
+      z-index: 60;
+      white-space: nowrap;
+      max-width: 90%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      box-shadow: var(--shadow-2);
+    }
+
+    .mock-paper {
+      background: var(--color-fill-1);
+      border: 1px dashed var(--color-border-3);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      font-size: 12px;
+      line-height: 1.85;
+      color: var(--color-text-2);
+      margin-bottom: 8px;
+    }
+
+    .history-bar-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      height: 104px;
+      padding: 10px 6px 4px;
+      background: var(--color-fill-1);
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border-2);
+      margin-bottom: 10px;
+    }
+    .history-bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 4px; }
+    .history-bar { width: 22px; border-radius: 4px 4px 1px 1px; }
+
+    .hidden { display: none !important; }
+
+    @media (max-width: 820px) {
+      body { padding: 0; background: var(--color-fill-2); }
+      .stage-guide { display: none; }
+      .phone-frame { width: 100vw; height: 100vh; border-radius: 0; padding: 0; box-shadow: none; }
+      .phone-screen { border-radius: 0; }
+      .status-notch { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Desktop Guide Panel -->
+  <aside class="stage-guide">
+    <div class="arco-tag-brand" id="brandBadge">Arco Design · IconBox · uni-app x</div>
+    <h1>读伴 ReadCraft<br/>个人阅读训练交互原型</h1>
+    <p>全面遵循 <strong>Arco Design</strong> 色彩体系（Brand Blue <code>#165DFF</code>、中性灰阶、1px 极细描边）与 <strong>IconBox 94</strong> 线性矢量图标规范，内置真实中英文逐字词 LCS 查错算法。</p>
+
+    <div class="guide-box">
+      <h3>核心闭环体验</h3>
+      <ul class="guide-list">
+        <li><strong>1. 拍照/文档录文</strong>：点击右上角「录文」，体验 DeepSeek 专用 OCR（支持图片/PDF/Word）与多模态视觉整理入库。</li>
+        <li><strong>2. 录音朗读 & 查错</strong>：进入任意文章 → 切换原文/首字提示/全遮背诵 → 录音后自动生成绿/红/橙/青 Diff 高亮报告。</li>
+        <li><strong>3. 错句靶向复读验证</strong>：逐句重录验证，达标自动销项，清零后整篇自动通关。</li>
+        <li><strong>4. 拍照检查作业</strong>：切换「作业检查」体验 <code>deepseek-flash</code> / <code>glm-4.6v</code> 批改与复习本联动。</li>
+      </ul>
+    </div>
+
+    <div class="guide-box">
+      <h3>快捷直达场景</h3>
+      <div class="guide-btn-row">
+        <button class="arco-btn-outline-sm" onclick="quickJump('english-practice')">英语精读训练</button>
+        <button class="arco-btn-outline-sm" onclick="quickJump('chinese-verify')">古诗文错句验证</button>
+        <button class="arco-btn-outline-sm" onclick="quickJump('open-capture')">拍照/OCR录文</button>
+        <button class="arco-btn-outline-sm" onclick="quickJump('homework')">拍照查作业</button>
+        <button class="arco-btn-outline-sm" onclick="quickJump('settings')">GLM & DeepSeek配置</button>
+        <button class="arco-btn-outline-sm" onclick="resetDemoData()" style="color:var(--arco-danger-6);border-color:#FDB5B5;">重置数据</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Mobile Frame -->
+  <main class="phone-frame">
+    <div class="phone-screen">
+      <div class="status-bar">
+        <span id="clockText">21:40</span>
+        <div class="status-notch"></div>
+        <span>5G · 96%</span>
+      </div>
+
+      <div id="topNavSlot"></div>
+      <div id="appContent" class="app-content"></div>
+
+      <nav id="tabBar" class="tab-bar">
+        <button class="tab-item active" data-tab="reading" onclick="switchTab('reading')">
+          <span class="icon icon-lg" data-icon="book"></span>
+          <span>阅读训练</span>
+        </button>
+        <button class="tab-item" data-tab="homework" onclick="switchTab('homework')">
+          <span class="icon icon-lg" data-icon="checkSquare"></span>
+          <span>作业检查</span>
+        </button>
+        <button class="tab-item" data-tab="review" onclick="switchTab('review')">
+          <span class="icon icon-lg" data-icon="bookmark"></span>
+          <span>复习本</span>
+          <span id="reviewBadge" class="tab-badge hidden">0</span>
+        </button>
+        <button class="tab-item" data-tab="settings" onclick="switchTab('settings')">
+          <span class="icon icon-lg" data-icon="settings"></span>
+          <span>模型设置</span>
+        </button>
+      </nav>
+
+      <div id="modalSlot"></div>
+      <div id="toastSlot" class="toast hidden"></div>
+    </div>
+  </main>
+
+  <script>
+    // =========================================================================
+    // 0. ARCO ICONBOX LINEAR VECTOR ICON REGISTRY (24x24, 1.8px stroke)
+    // =========================================================================
+    const ICONS = {
+      book: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22V5.5Z"/><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M8.5 7.5h7"/><path d="M8.5 11h5"/></svg>`,
+      checkSquare: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8.5 12 2.5 2.5 4.8-5"/></svg>`,
+      bookmark: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-3.8L6 21V4Z"/><path d="M9.5 8h5"/></svg>`,
+      settings: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`,
+      plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+      arrowLeft: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`,
+      close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>`,
+      camera: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3l2-2.5h4L16 6h3a2 2 0 0 1 2 2v11Z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
+      image: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-4.5 4.5L9 13l-6 6"/></svg>`,
+      fileText: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>`,
+      mic: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7"/></svg>`,
+      stop: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>`,
+      play: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7.5 5.2v13.6L18.5 12 7.5 5.2Z"/></svg>`,
+      pause: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>`,
+      eye: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.8"/></svg>`,
+      sparkles: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8-4.8-1.7 4.8-1.7L12 3Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/></svg>`,
+      refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>`,
+      checkCircle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.4 2.4 4.8-5"/></svg>`,
+      chart: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16M7 16v-4M12 16V8M17 16v-7"/></svg>`,
+      zap: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>`,
+      download: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>`,
+      clock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+      star: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg>`
+    };
+
+    function icon(name, cls = 'icon-sm') {
+      return `<span class="icon ${cls}">${ICONS[name] || ''}</span>`;
+    }
+
+    document.querySelectorAll('[data-icon]').forEach(el => {
+      el.innerHTML = ICONS[el.dataset.icon] || '';
+    });
+
+    // =========================================================================
+    // 1. REAL BILINGUAL READING DIFF ENGINE
+    // =========================================================================
+    function isCjk(ch) {
+      const code = ch.charCodeAt(0);
+      return (code >= 0x4E00 && code <= 0x9FFF) || (code >= 0x3400 && code <= 0x4DBF);
+    }
+
+    function splitSentences(text) {
+      const cleaned = text.replace(/\r\n/g, '\n').trim();
+      if (!cleaned) return [];
+      const rawParts = cleaned.match(/[^。！？.!?\n]+[。！？.!?]?/g) || [cleaned];
+      return rawParts.map(s => s.trim()).filter(s => s.length > 0);
+    }
+
+    function tokenizeBilingual(text) {
+      const tokens = [];
+      let i = 0;
+      while (i < text.length) {
+        const ch = text[i];
+        if (isCjk(ch)) {
+          tokens.push({ raw: ch, norm: ch, isEn: false });
+          i++;
+        } else if (/[A-Za-z0-9']/.test(ch)) {
+          let j = i;
+          while (j < text.length && /[A-Za-z0-9'-]/.test(text[j])) j++;
+          const word = text.slice(i, j).replace(/^'+|'+$/g, '');
+          if (word.length > 0) tokens.push({ raw: word, norm: word.toLowerCase(), isEn: true });
+          i = j;
+        } else {
+          i++;
+        }
+      }
+      return tokens;
+    }
+
+    function computeReadingDiff(expectedText, actualText) {
+      const exp = tokenizeBilingual(expectedText);
+      const act = tokenizeBilingual(actualText);
+      const m = exp.length, n = act.length;
+      const dp = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
+
+      for (let i = m - 1; i >= 0; i--) {
+        for (let j = n - 1; j >= 0; j--) {
+          if (exp[i].norm === act[j].norm) dp[i][j] = dp[i + 1][j + 1] + 1;
+          else dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+        }
+      }
+
+      const rawOps = [];
+      let i = 0, j = 0;
+      while (i < m && j < n) {
+        if (exp[i].norm === act[j].norm) {
+          rawOps.push({ type: 'OK', expected: exp[i].raw, actual: act[j].raw, isEn: exp[i].isEn });
+          i++; j++;
+        } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+          rawOps.push({ type: 'MISS', expected: exp[i].raw, actual: '', isEn: exp[i].isEn });
+          i++;
+        } else {
+          rawOps.push({ type: 'EXTRA', expected: '', actual: act[j].raw, isEn: act[j].isEn });
+          j++;
+        }
+      }
+      while (i < m) { rawOps.push({ type: 'MISS', expected: exp[i].raw, actual: '', isEn: exp[i].isEn }); i++; }
+      while (j < n) { rawOps.push({ type: 'EXTRA', expected: '', actual: act[j].raw, isEn: act[j].isEn }); j++; }
+
+      const ops = [];
+      let k = 0;
+      while (k < rawOps.length) {
+        if (rawOps[k].type === 'OK') { ops.push(rawOps[k]); k++; continue; }
+        const misses = [], extras = [];
+        while (k < rawOps.length && rawOps[k].type !== 'OK') {
+          if (rawOps[k].type === 'MISS') misses.push(rawOps[k]);
+          else extras.push(rawOps[k]);
+          k++;
+        }
+        const pairCount = Math.min(misses.length, extras.length);
+        for (let p = 0; p < pairCount; p++) {
+          ops.push({ type: 'SUB', expected: misses[p].expected, actual: extras[p].actual, isEn: misses[p].isEn });
+        }
+        for (let p = pairCount; p < misses.length; p++) ops.push(misses[p]);
+        for (let p = pairCount; p < extras.length; p++) ops.push(extras[p]);
+      }
+
+      let ok = 0, miss = 0, sub = 0, extra = 0;
+      ops.forEach(o => {
+        if (o.type === 'OK') ok++;
+        else if (o.type === 'MISS') miss++;
+        else if (o.type === 'SUB') sub++;
+        else if (o.type === 'EXTRA') extra++;
+      });
+
+      const denom = Math.max(1, m + extra);
+      const accuracy = Math.max(0, Math.min(100, Math.round((ok / denom) * 100)));
+      const completeness = m === 0 ? 100 : Math.round(((ok + sub) / m) * 100);
+      return { ops, ok, miss, sub, extra, totalExpected: m, accuracy, completeness };
+    }
+
+    function detectErrorSentences(articleText, actualText) {
+      const sentences = splitSentences(articleText);
+      const fullDiff = computeReadingDiff(articleText, actualText);
+      const tokenSentenceMap = [];
+      sentences.forEach((sent, idx) => tokenizeBilingual(sent).forEach(() => tokenSentenceMap.push(idx)));
+
+      const sentStats = sentences.map((text, idx) => ({ index: idx, text, ok: 0, err: 0, details: [] }));
+      let expCursor = 0;
+      fullDiff.ops.forEach(op => {
+        const sIdx = tokenSentenceMap[Math.min(expCursor, Math.max(0, tokenSentenceMap.length - 1))] ?? 0;
+        if (op.type === 'OK') { sentStats[sIdx].ok++; expCursor++; }
+        else if (op.type === 'MISS') { sentStats[sIdx].err++; sentStats[sIdx].details.push(`漏读「${op.expected}」`); expCursor++; }
+        else if (op.type === 'SUB') { sentStats[sIdx].err++; sentStats[sIdx].details.push(`误读「${op.expected} → ${op.actual}」`); expCursor++; }
+        else if (op.type === 'EXTRA') { sentStats[sIdx].err++; sentStats[sIdx].details.push(`多读「${op.actual}」`); }
+      });
+
+      return sentStats.filter(s => s.err > 0).map(s => ({
+        sentenceIndex: s.index,
+        text: s.text,
+        summary: s.details.slice(0, 3).join(' · ') + (s.details.length > 3 ? ` 等${s.details.length}处` : ''),
+        resolved: false,
+        lastVerifyAccuracy: null
+      }));
+    }
+
+    function renderDiffHtml(ops) {
+      return ops.map(op => {
+        const sp = op.isEn ? ' ' : '';
+        if (op.type === 'OK') return `<span class="tok-ok">${escapeHtml(op.expected)}${sp}</span>`;
+        if (op.type === 'MISS') return `<span class="tok-miss">${escapeHtml(op.expected)}</span>${sp}`;
+        if (op.type === 'SUB') return `<span class="tok-sub">${escapeHtml(op.expected)}<small>→${escapeHtml(op.actual)}</small></span>${sp}`;
+        if (op.type === 'EXTRA') return `<span class="tok-extra">+${escapeHtml(op.actual)}</span>${sp}`;
+        return '';
+      }).join('');
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    // =========================================================================
+    // 2. STATE & STORAGE
+    // =========================================================================
+    const STORAGE_KEY = 'readcraft_arco_prototype_v2';
+
+    function getDefaultState() {
+      return {
+        streakDays: 6,
+        activeTab: 'reading',
+        articleFilter: 'all',
+        selectedArticleId: null,
+        practiceSubTab: 'read',
+        reciteMaskMode: 'show',
+        fontSize: 15,
+        reviewSubTab: 'reading',
+        hwSubjectFilter: '全部',
+        selectedHwId: null,
+        hwChannel: 'vision',
+        hwSubject: '自动识别',
+        demoAsrPreset: 'mistake',
+        settings: {
+          passThreshold: 95,
+          routeAsr: 'deepseek',
+          routeOcr: 'deepseek',
+          routeVision: 'deepseek',
+          routeText: 'deepseek',
+          profiles: {
+            deepseek: {
+              id: 'deepseek',
+              name: 'DeepSeek（主力）',
+              baseUrl: 'https://api.deepseek.com',
+              apiKey: 'sk-ds-demo-••••••••9f2a',
+              textModel: 'deepseek-chat',
+              visionModel: 'deepseek-flash',
+              ocrPurpose: 'text_recognition'
+            },
+            zhipu: {
+              id: 'zhipu',
+              name: '智谱 GLM Coding Plan',
+              baseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4',
+              apiKey: 'zp-coding-••••••••4c8b',
+              textModel: 'glm-4.7',
+              visionModel: 'glm-4.6v',
+              ocrPurpose: 'vision_fallback'
+            }
+          }
+        },
+        articles: [
+          {
+            id: 'art_1',
+            title: 'The Power of Deliberate Reading',
+            lang: 'EN',
+            tag: '英语精读',
+            sourceType: 'DeepSeek OCR · text_recognition',
+            status: 'PRACTICING',
+            dueReviewToday: true,
+            ebbinghausStage: '第 1 天巩固',
+            content: 'Deliberate reading is not merely moving your eyes across lines of text. When you read aloud and listen carefully for mistakes, your brain builds stronger memory pathways. Repeating difficult sentences turns hesitation into lasting fluency.',
+            sampleMistakeAsr: 'Deliberate reading is not moving your eyes across lines of text. When you read loud and listen carefully for mistake, your brain builds strong memory pathways. Repeating difficult sentences turns hesitation into lasting fluency.',
+            samplePerfectAsr: 'Deliberate reading is not merely moving your eyes across lines of text. When you read aloud and listen carefully for mistakes, your brain builds stronger memory pathways. Repeating difficult sentences turns hesitation into lasting fluency.',
+            sessions: [
+              {
+                id: 'sess_101',
+                createdAt: '今天 19:40',
+                mode: '全篇朗读',
+                durationSec: 21,
+                wpm: 108,
+                recognizedText: 'Deliberate reading is not moving your eyes across lines of text. When you read loud and listen carefully for mistake, your brain builds strong memory pathways. Repeating difficult sentences turns hesitation into lasting fluency.',
+                accuracy: 89,
+                errorCount: 4,
+                aiFeedback: '1）漏读副词「merely」，快读时容易跳过修饰词；\n2）「aloud → loud」「mistakes → mistake」属于尾音弱读与复数 s 漏发；\n3）「stronger → strong」比较级词尾 -er 需完整发音。'
+              }
+            ],
+            pendingErrors: [
+              { sentenceIndex: 0, text: 'Deliberate reading is not merely moving your eyes across lines of text.', summary: '漏读「merely」', resolved: false, lastVerifyAccuracy: null },
+              { sentenceIndex: 1, text: 'When you read aloud and listen carefully for mistakes, your brain builds stronger memory pathways.', summary: '误读「aloud → loud」 · 误读「mistakes → mistake」 · 误读「stronger → strong」', resolved: false, lastVerifyAccuracy: null }
+            ]
+          },
+          {
+            id: 'art_2',
+            title: '《岳阳楼记》名段背诵',
+            lang: 'ZH',
+            tag: '古诗文',
+            sourceType: '拍照 · deepseek-flash',
+            status: 'PRACTICING',
+            dueReviewToday: false,
+            ebbinghausStage: '待完成复读验证',
+            content: '予观夫巴陵胜状，在洞庭一湖。衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。',
+            sampleMistakeAsr: '予观夫巴陵胜状，在洞庭一湖。衔远山，吞长江，浩浩荡荡，横无际涯，朝晖夕阳，气象万千，此乃岳阳楼之大观也，前人之述备矣。',
+            samplePerfectAsr: '予观夫巴陵胜状，在洞庭一湖。衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。',
+            sessions: [
+              {
+                id: 'sess_201',
+                createdAt: '昨天 21:15',
+                mode: '背诵遮盖',
+                durationSec: 18,
+                wpm: 192,
+                recognizedText: '予观夫巴陵胜状，在洞庭一湖。衔远山，吞长江，浩浩荡荡，横无际涯，朝晖夕阳，气象万千，此乃岳阳楼之大观也，前人之述备矣。',
+                accuracy: 92,
+                errorCount: 4,
+                aiFeedback: '1）「浩浩汤汤(shāng)」易受现代词汇干扰误作「荡荡」；\n2）「朝晖夕阴」与「晖」形成明暗对仗，切勿读作「夕阳」；\n3）「此则」误作「此乃」。'
+              }
+            ],
+            pendingErrors: [
+              { sentenceIndex: 1, text: '衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。', summary: '误读「汤 → 荡」 · 误读「阴 → 阳」 · 误读「则 → 乃」', resolved: false, lastVerifyAccuracy: null }
+            ]
+          },
+          {
+            id: 'art_3',
+            title: 'AI 时代的深度阅读法则 (中英双语)',
+            lang: 'MIXED',
+            tag: '双语精读',
+            sourceType: 'PDF导入 · DeepSeek OCR',
+            status: 'PASSED',
+            dueReviewToday: true,
+            ebbinghausStage: '第 3 天复习到期',
+            content: '深度阅读的核心是 Active Recall（主动回忆）。当你把文章读出来并校验每一个错处，知识才会真正留在大脑里。',
+            sampleMistakeAsr: '深度阅读的核心是 Active Recall 主动回忆。当你把文章读出来并检查每一个错处，知识才会留在大脑里。',
+            samplePerfectAsr: '深度阅读的核心是 Active Recall 主动回忆。当你把文章读出来并校验每一个错处，知识才会真正留在大脑里。',
+            sessions: [
+              { id: 'sess_301', createdAt: '3 天前', mode: '全篇朗读', durationSec: 14, wpm: 205, recognizedText: '深度阅读的核心是 Active Recall 主动回忆。当你把文章读出来并检查每一个错处，知识才会留在大脑里。', accuracy: 86, errorCount: 4, aiFeedback: '「校验」误读为「检查」，漏读「真正」。' },
+              { id: 'sess_302', createdAt: '3 天前', mode: '复读验证', durationSec: 13, wpm: 220, recognizedText: '深度阅读的核心是 Active Recall 主动回忆。当你把文章读出来并校验每一个错处，知识才会真正留在大脑里。', accuracy: 100, errorCount: 0, aiFeedback: '全部错处已修正，中英切换自然流畅。' }
+            ],
+            pendingErrors: []
+          }
+        ],
+        homeworks: [
+          {
+            id: 'hw_1',
+            subject: '数学',
+            title: '一元二次方程与因式分解练习',
+            createdAt: '今天 18:20',
+            modelUsed: 'DeepSeek · deepseek-flash（视觉直批）',
+            summary: '共批改 3 题：1 题完全正确，1 题步骤不完整（漏负根），1 题公式系数错误。',
+            paperPreview: '1. 解方程 x² - 5x + 6 = 0   答：x₁=2, x₂=3\n2. 解方程 (x - 2)² = 9       答：x - 2 = 3 => x = 5\n3. 化简 (2a - 3b)²          答：4a² - 6ab + 9b²',
+            items: [
+              { id: 'hwi_1', no: '第 1 题', question: '解一元二次方程 x² - 5x + 6 = 0', userAnswer: '(x-2)(x-3)=0，解得 x₁=2, x₂=3', correctAnswer: 'x₁ = 2, x₂ = 3', status: 'CORRECT', explanation: '十字相乘法分解准确，两根无误。', knowledge: '因式分解法', inMistakeBook: false, mastered: false },
+              { id: 'hwi_2', no: '第 2 题', question: '解方程 (x - 2)² = 9', userAnswer: 'x - 2 = 3，所以 x = 5', correctAnswer: 'x₁ = 5, x₂ = -1', status: 'PARTIAL', explanation: '直接开平方法漏掉负平方根：由 (x-2)²=9 得 x-2 = ±3，故 x₁=5 或 x₂=-1。', knowledge: '直接开平方法', inMistakeBook: true, mastered: false },
+              { id: 'hwi_3', no: '第 3 题', question: '展开并化简 (2a - 3b)²', userAnswer: '4a² - 6ab + 9b²', correctAnswer: '4a² - 12ab + 9b²', status: 'WRONG', explanation: '完全平方公式中间项漏乘 2：-2 × 2a × 3b = -12ab。', knowledge: '完全平方公式', inMistakeBook: true, mastered: false }
+            ]
+          }
+        ]
+      };
+    }
+
+    let state = loadState();
+    let isRecording = false, recordTimer = null, recordSeconds = 0, recordingTarget = null;
+    let isPlayingAudio = false, audioTimer = null, audioProgress = 0;
+
+    function loadState() {
+      try { const r = localStorage.getItem(STORAGE_KEY); if (r) return JSON.parse(r); } catch (e) {}
+      return getDefaultState();
+    }
+    function saveState() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+      updateBadges();
+    }
+    function resetDemoData() {
+      localStorage.removeItem(STORAGE_KEY);
+      state = getDefaultState();
+      stopAnyRecording(); stopAudioPlayback();
+      saveState(); render();
+      showToast('已重置为初始演示数据');
+    }
+    function showToast(msg) {
+      const el = document.getElementById('toastSlot');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.add('hidden'), 2400);
+    }
+    function getPendingSentenceCount() {
+      return state.articles.reduce((sum, a) => sum + a.pendingErrors.filter(e => !e.resolved).length, 0);
+    }
+    function getPendingHomeworkMistakeCount() {
+      let c = 0; state.homeworks.forEach(h => h.items.forEach(it => { if (it.inMistakeBook && !it.mastered) c++; })); return c;
+    }
+    function updateBadges() {
+      const total = getPendingSentenceCount() + getPendingHomeworkMistakeCount();
+      const b = document.getElementById('reviewBadge');
+      b.textContent = total;
+      b.classList.toggle('hidden', total === 0);
+    }
+
+    // =========================================================================
+    // 3. ROUTER
+    // =========================================================================
+    function switchTab(tab) {
+      stopAnyRecording(); stopAudioPlayback();
+      state.activeTab = tab; state.selectedArticleId = null; state.selectedHwId = null;
+      saveState(); render();
+    }
+    function openArticle(id, subTab = 'read') {
+      stopAnyRecording(); stopAudioPlayback();
+      state.activeTab = 'reading'; state.selectedArticleId = id; state.practiceSubTab = subTab;
+      saveState(); render();
+    }
+    function closeArticle() {
+      stopAnyRecording(); stopAudioPlayback();
+      state.selectedArticleId = null; saveState(); render();
+    }
+    function openHomework(id) { state.activeTab = 'homework'; state.selectedHwId = id; saveState(); render(); }
+    function closeHomework() { state.selectedHwId = null; saveState(); render(); }
+    function quickJump(target) {
+      closeModal();
+      if (target === 'english-practice') openArticle('art_1', 'read');
+      else if (target === 'chinese-verify') openArticle('art_2', 'verify');
+      else if (target === 'open-capture') { switchTab('reading'); openCaptureModal(); }
+      else if (target === 'homework') switchTab('homework');
+      else if (target === 'settings') switchTab('settings');
+    }
+
+    function render() {
+      updateBadges();
+      const isDetail = Boolean(state.selectedArticleId || state.selectedHwId);
+      document.getElementById('tabBar').classList.toggle('hidden', isDetail);
+      document.querySelectorAll('.tab-item').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === state.activeTab));
+
+      const topNav = document.getElementById('topNavSlot');
+      const content = document.getElementById('appContent');
+
+      if (state.selectedArticleId) renderArticlePractice(topNav, content);
+      else if (state.selectedHwId) renderHomeworkDetail(topNav, content);
+      else if (state.activeTab === 'reading') renderReadingHome(topNav, content);
+      else if (state.activeTab === 'homework') renderHomeworkHome(topNav, content);
+      else if (state.activeTab === 'review') renderReviewHome(topNav, content);
+      else renderSettingsHome(topNav, content);
+    }
+
+    // =========================================================================
+    // 4. READING HOME
+    // =========================================================================
+    function renderReadingHome(topNav, container) {
+      const pendingArticles = state.articles.filter(a => a.status !== 'PASSED').length;
+      const dueCount = state.articles.filter(a => a.dueReviewToday).length;
+      const allAccs = state.articles.flatMap(a => a.sessions.map(s => s.accuracy));
+      const avgAcc = allAccs.length ? Math.round(allAccs.reduce((a, b) => a + b, 0) / allAccs.length) : 0;
+
+      topNav.innerHTML = `
+        <div class="top-nav">
+          <div>
+            <div class="page-title">阅读训练</div>
+            <div class="page-sub">拍照记文 · 录音查错 · 复读验证</div>
+          </div>
+          <button class="arco-btn arco-btn-primary arco-btn-sm" onclick="openCaptureModal()">${icon('plus')} 录文</button>
+        </div>
+      `;
+
+      const filtered = state.articles.filter(a => {
+        if (state.articleFilter === 'pending') return a.status !== 'PASSED';
+        if (state.articleFilter === 'due') return a.dueReviewToday;
+        if (state.articleFilter === 'passed') return a.status === 'PASSED';
+        return true;
+      });
+
+      container.innerHTML = `
+        <div class="hero-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <div style="font-size:14px;font-weight:600;">连续专注训练 ${state.streakDays} 天</div>
+              <div style="font-size:11px;opacity:0.85;margin-top:2px;">DeepSeek ASR + OCR · 数据 100% 本地存储</div>
+            </div>
+            <span class="arco-tag" style="background:rgba(255,255,255,0.2);color:#fff;">${icon('clock')} 今日复习 ${dueCount}</span>
+          </div>
+          <div class="hero-stats">
+            <div class="hero-stat"><div class="hero-stat-v">${state.articles.length}</div><div class="hero-stat-k">本地文章</div></div>
+            <div class="hero-stat"><div class="hero-stat-v">${getPendingSentenceCount()}</div><div class="hero-stat-k">待验错句</div></div>
+            <div class="hero-stat"><div class="hero-stat-v">${avgAcc}%</div><div class="hero-stat-k">平均准确度</div></div>
+          </div>
+        </div>
+
+        <div class="chip-row">
+          ${[
+            ['all', `全部 (${state.articles.length})`],
+            ['pending', `待复读验证 (${pendingArticles})`],
+            ['due', `今日复习 (${dueCount})`],
+            ['passed', `已通关 (${state.articles.length - pendingArticles})`]
+          ].map(([k, label]) => `<button class="chip ${state.articleFilter === k ? 'active' : ''}" onclick="setArticleFilter('${k}')">${label}</button>`).join('')}
+        </div>
+
+        ${filtered.length === 0 ? `
+          <div class="arco-card" style="text-align:center;padding:30px 16px;">
+            <div style="color:var(--color-text-3);margin-bottom:8px;">${icon('book', 'icon-xl')}</div>
+            <div style="font-size:14px;font-weight:600;margin-bottom:4px;">该分类暂无文章</div>
+            <div style="font-size:12px;color:var(--color-text-3);margin-bottom:14px;">拍照或导入 PDF/Word，快速开始阅读训练</div>
+            <button class="arco-btn arco-btn-primary arco-btn-sm" onclick="openCaptureModal()">立即录文</button>
+          </div>
+        ` : filtered.map(a => {
+          const latest = a.sessions[a.sessions.length - 1];
+          const pendingCnt = a.pendingErrors.filter(e => !e.resolved).length;
+          const statusTag = a.status === 'PASSED'
+            ? `<span class="arco-tag tag-success">${icon('checkCircle')} 已通关</span>`
+            : pendingCnt > 0
+              ? `<span class="arco-tag tag-warning">待验 ${pendingCnt} 句</span>`
+              : `<span class="arco-tag tag-primary">新录入</span>`;
+          return `
+            <div class="arco-card article-card" onclick="openArticle('${a.id}', 'read')">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                <div class="article-title">${escapeHtml(a.title)}</div>
+                ${statusTag}
+              </div>
+              <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+                <span class="arco-tag tag-gray">${a.lang === 'ZH' ? '中文' : a.lang === 'EN' ? '英文' : '中英混合'}</span>
+                <span class="arco-tag tag-gray">${escapeHtml(a.tag)}</span>
+                ${a.dueReviewToday ? `<span class="arco-tag tag-primary">${icon('clock')} ${escapeHtml(a.ebbinghausStage)}</span>` : ''}
+              </div>
+              <div class="article-excerpt">${escapeHtml(a.content)}</div>
+              <div class="article-footer">
+                <span>${latest ? `最近准确度 ${latest.accuracy}% · 练过 ${a.sessions.length} 次` : '尚未开始朗读'}</span>
+                <span style="color:var(--arco-primary-6);font-weight:600;">${pendingCnt > 0 ? '去复读验证 →' : '开始训练 →'}</span>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      `;
+    }
+    function setArticleFilter(f) { state.articleFilter = f; render(); }
+
+    // =========================================================================
+    // 5. READING PRACTICE SCREEN
+    // =========================================================================
+    function renderArticlePractice(topNav, container) {
+      const art = state.articles.find(a => a.id === state.selectedArticleId);
+      if (!art) { closeArticle(); return; }
+      const pendingCnt = art.pendingErrors.filter(e => !e.resolved).length;
+      const latestSession = art.sessions[art.sessions.length - 1] || null;
+
+      topNav.innerHTML = `
+        <div class="top-nav">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+            <button class="icon-btn" onclick="closeArticle()">${icon('arrowLeft')}</button>
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(art.title)}</div>
+              <div style="font-size:11px;color:var(--color-text-3);">${escapeHtml(art.sourceType)} · ${splitSentences(art.content).length} 句</div>
+            </div>
+          </div>
+          ${art.status === 'PASSED' ? `<span class="arco-tag tag-success">已通关</span>` : `<span class="arco-tag tag-warning">待验 ${pendingCnt}</span>`}
+        </div>
+      `;
+
+      let body = `
+        <div class="seg-bar">
+          <button class="seg-btn ${state.practiceSubTab === 'read' ? 'active' : ''}" onclick="setPracticeSubTab('read')">${icon('mic')} 朗读</button>
+          <button class="seg-btn ${state.practiceSubTab === 'report' ? 'active' : ''}" onclick="setPracticeSubTab('report')">${icon('sparkles')} 查错</button>
+          <button class="seg-btn ${state.practiceSubTab === 'verify' ? 'active' : ''}" onclick="setPracticeSubTab('verify')">${icon('checkCircle')} 验证${pendingCnt > 0 ? `(${pendingCnt})` : ''}</button>
+          <button class="seg-btn ${state.practiceSubTab === 'history' ? 'active' : ''}" onclick="setPracticeSubTab('history')">${icon('chart')} 轨迹</button>
+        </div>
+      `;
+
+      if (state.practiceSubTab === 'read') body += buildReadSubTab(art);
+      else if (state.practiceSubTab === 'report') body += buildReportSubTab(art, latestSession);
+      else if (state.practiceSubTab === 'verify') body += buildVerifySubTab(art);
+      else body += buildHistorySubTab(art);
+
+      container.innerHTML = body;
+    }
+
+    function setPracticeSubTab(t) { stopAnyRecording(); stopAudioPlayback(); state.practiceSubTab = t; render(); }
+
+    function formatMaskedContent(content, mode) {
+      if (mode === 'show') return escapeHtml(content);
+      return splitSentences(content).map(s => {
+        if (mode === 'hide') return `<span class="blurred-mask">${escapeHtml(s)}</span> `;
+        const m = s.match(/^([A-Za-z0-9'-]+|.{1,2})/);
+        const head = m ? m[0] : s.slice(0, 1);
+        return `<strong>${escapeHtml(head)}</strong><span class="blurred-mask">${escapeHtml(s.slice(head.length))}</span> `;
+      }).join('');
+    }
+
+    function buildReadSubTab(art) {
+      const isFullRec = isRecording && recordingTarget && recordingTarget.type === 'full';
+      return `
+        <div id="paperBox" class="paper-box" style="font-size:${state.fontSize}px;">
+          <div class="paper-toolbar">
+            <div style="display:flex;gap:5px;">
+              <button class="tool-mini ${state.reciteMaskMode === 'show' ? 'active' : ''}" onclick="setReciteMask('show')">原文</button>
+              <button class="tool-mini ${state.reciteMaskMode === 'first' ? 'active' : ''}" onclick="setReciteMask('first')">首字提示</button>
+              <button class="tool-mini ${state.reciteMaskMode === 'hide' ? 'active' : ''}" onclick="setReciteMask('hide')">全遮背诵</button>
+            </div>
+            <div style="display:flex;gap:5px;">
+              <button class="tool-mini" onclick="changeFontSize(-2)">A-</button>
+              <button class="tool-mini" onclick="changeFontSize(2)">A+</button>
+            </div>
+          </div>
+          <div>${formatMaskedContent(art.content, state.reciteMaskMode)}</div>
+          ${state.reciteMaskMode !== 'show' ? `
+            <div style="margin-top:10px;text-align:center;">
+              <button class="tool-mini"
+                onmousedown="togglePeek(true)" onmouseup="togglePeek(false)" onmouseleave="togglePeek(false)"
+                ontouchstart="togglePeek(true)" ontouchend="togglePeek(false)">
+                ${icon('eye')} 按住临时偷看原文
+              </button>
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="recorder-card ${isFullRec ? 'recording' : ''}">
+          <div style="font-size:12px;color:var(--color-text-2);font-weight:500;">
+            ${isFullRec ? `正在录制 WAV · ${formatDuration(recordSeconds)} / 02:00` : '点击开始录音，结束后自动调用 DeepSeek ASR 查错'}
+          </div>
+          <div class="wave-bars">
+            ${Array.from({ length: 14 }, (_, idx) => `<div class="wave-bar" style="animation-delay:${(idx % 5) * 0.1}s"></div>`).join('')}
+          </div>
+          <button class="rec-btn ${isFullRec ? 'recording' : ''}" onclick="toggleFullRecord('${art.id}')">
+            ${icon(isFullRec ? 'stop' : 'mic', 'icon-xl')}
+          </button>
+          <div style="font-size:11px;color:var(--color-text-3);">16kHz 单声道 PCM WAV · POST /v1/tools/asr</div>
+          <div style="width:100%;border-top:1px solid var(--color-border-1);padding-top:9px;display:flex;align-items:center;justify-content:space-between;">
+            <span style="font-size:11px;color:var(--color-text-3);">原型演示语音：</span>
+            <div style="display:flex;gap:5px;">
+              <button class="tool-mini ${state.demoAsrPreset === 'mistake' ? 'active' : ''}" onclick="setDemoAsrPreset('mistake')">含错初读</button>
+              <button class="tool-mini ${state.demoAsrPreset === 'perfect' ? 'active' : ''}" onclick="setDemoAsrPreset('perfect')">复读全对</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildReportSubTab(art, session) {
+      if (!session) {
+        return `
+          <div class="arco-card" style="text-align:center;padding:28px 16px;">
+            <div style="color:var(--color-text-3);margin-bottom:8px;">${icon('mic', 'icon-xl')}</div>
+            <div style="font-size:14px;font-weight:600;margin-bottom:4px;">还没有朗读记录</div>
+            <div style="font-size:12px;color:var(--color-text-3);margin-bottom:14px;">先录制一次朗读或背诵，即可生成逐字词纠错报告</div>
+            <button class="arco-btn arco-btn-primary arco-btn-sm" onclick="setPracticeSubTab('read')">去录音朗读</button>
+          </div>
+        `;
+      }
+
+      const diff = computeReadingDiff(art.content, session.recognizedText);
+      const prevSession = art.sessions.length >= 2 ? art.sessions[art.sessions.length - 2] : null;
+      const delta = prevSession ? diff.accuracy - prevSession.accuracy : null;
+      const pendingCnt = art.pendingErrors.filter(e => !e.resolved).length;
+
+      return `
+        <div class="arco-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <div>
+              <div style="font-size:11px;color:var(--color-text-3);">${session.createdAt} · ${session.mode}</div>
+              <div style="font-size:26px;font-weight:700;color:${diff.accuracy >= state.settings.passThreshold ? 'var(--arco-success-6)' : 'var(--arco-primary-6)'};">
+                ${diff.accuracy}%
+                ${delta !== null ? `<span style="font-size:12px;font-weight:600;color:${delta >= 0 ? 'var(--arco-success-6)' : 'var(--arco-danger-6)'};margin-left:6px;">${delta >= 0 ? '+' : ''}${delta}% 对比上次</span>` : ''}
+              </div>
+            </div>
+            <span class="arco-tag ${diff.accuracy >= state.settings.passThreshold ? 'tag-success' : 'tag-warning'}">
+              ${diff.accuracy >= state.settings.passThreshold ? '已达合格线' : `目标 ≥${state.settings.passThreshold}%`}
+            </span>
+          </div>
+
+          <div class="stat-grid-4">
+            <div class="mini-stat"><div class="mini-stat-v" style="color:var(--arco-success-6);">${diff.ok}</div><div class="mini-stat-k">读对</div></div>
+            <div class="mini-stat"><div class="mini-stat-v" style="color:var(--arco-danger-6);">${diff.miss}</div><div class="mini-stat-k">漏读</div></div>
+            <div class="mini-stat"><div class="mini-stat-v" style="color:var(--arco-warning-6);">${diff.sub}</div><div class="mini-stat-k">错读</div></div>
+            <div class="mini-stat"><div class="mini-stat-v" style="color:var(--arco-cyan-6);">${diff.extra}</div><div class="mini-stat-k">多读</div></div>
+          </div>
+
+          <div class="player-bar">
+            <button class="icon-btn" style="width:30px;height:30px;" onclick="toggleAudioPlayback(${session.durationSec})">${icon(isPlayingAudio ? 'pause' : 'play')}</button>
+            <div class="progress-track"><div id="audioProgFill" class="progress-fill" style="width:${audioProgress}%;"></div></div>
+            <span style="font-size:11px;color:var(--color-text-2);white-space:nowrap;">${session.durationSec}s · ${session.wpm}${art.lang === 'EN' ? '词/分' : '字/分'}</span>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:8px;font-size:11px;margin-bottom:8px;color:var(--color-text-2);">
+            <span><strong class="tok-ok">绿色</strong> 正确</span>
+            <span><span class="tok-miss">删除线</span> 漏读</span>
+            <span><span class="tok-sub">橙标</span> 错读(原→实)</span>
+            <span><span class="tok-extra">+青标</span> 多读</span>
+          </div>
+
+          <div class="diff-box">${renderDiffHtml(diff.ops)}</div>
+
+          <details style="margin-bottom:10px;">
+            <summary style="font-size:12px;color:var(--arco-primary-6);cursor:pointer;font-weight:500;">微调 ASR 转写文本（实时重算 Diff）</summary>
+            <div style="margin-top:8px;">
+              <textarea id="editTranscriptBox" class="textarea" style="min-height:66px;font-size:12px;">${escapeHtml(session.recognizedText)}</textarea>
+              <button class="arco-btn arco-btn-outline arco-btn-sm" style="margin-top:6px;" onclick="recalcTranscript('${art.id}')">重新比对</button>
+            </div>
+          </details>
+
+          <div style="background:var(--color-fill-1);border:1px solid var(--color-border-2);border-radius:8px;padding:10px;margin-bottom:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <span style="font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:4px;">${icon('sparkles')} AI 深度点评纠错</span>
+              <button class="tool-mini" onclick="runAiFeedback('${art.id}')">${icon('refresh')} 重分析</button>
+            </div>
+            <div style="font-size:12px;line-height:1.6;color:var(--color-text-2);white-space:pre-line;">
+              ${session.aiFeedback ? escapeHtml(session.aiFeedback) : '点击右上角调用当前文本模型区分同音误判并生成记忆提示。'}
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${pendingCnt > 0 ? `
+              <button class="arco-btn arco-btn-primary arco-btn-block" onclick="setPracticeSubTab('verify')">
+                ${icon('checkCircle')} 进入错句复读验证（剩 ${pendingCnt} 句）
+              </button>
+            ` : `
+              <button class="arco-btn arco-btn-success arco-btn-block" onclick="setPracticeSubTab('history')">
+                ${icon('checkCircle')} 本次错处已清零 · 查看进步轨迹
+              </button>
+            `}
+            <button class="arco-btn arco-btn-outline arco-btn-block" onclick="setPracticeSubTab('read')">${icon('refresh')} 全篇再读一遍对比进步</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildVerifySubTab(art) {
+      const total = art.pendingErrors.length;
+      const done = art.pendingErrors.filter(e => e.resolved).length;
+      if (total === 0) {
+        return `
+          <div class="arco-card" style="text-align:center;padding:28px 16px;">
+            <div style="color:var(--arco-success-6);margin-bottom:8px;">${icon('checkCircle', 'icon-xl')}</div>
+            <div style="font-size:15px;font-weight:600;color:var(--arco-success-6);margin-bottom:4px;">当前无待验证错句</div>
+            <div style="font-size:12px;color:var(--color-text-3);margin-bottom:14px;">可切换「全遮背诵」再次脱稿挑战整篇文章</div>
+            <button class="arco-btn arco-btn-primary arco-btn-sm" onclick="setPracticeSubTab('read')">返回朗读台</button>
+          </div>
+        `;
+      }
+
+      const pct = Math.round((done / total) * 100);
+      return `
+        <div class="arco-card" style="background:var(--arco-primary-1);border-color:var(--arco-primary-2);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span style="font-size:13px;font-weight:600;color:var(--color-text-1);">错句靶向销项进度</span>
+            <span style="font-size:13px;font-weight:700;color:var(--arco-primary-6);">${done} / ${total} 句</span>
+          </div>
+          <div class="progress-track" style="height:7px;background:#fff;margin-bottom:6px;">
+            <div class="progress-fill" style="width:${pct}%;background:${done === total ? 'var(--arco-success-6)' : 'var(--arco-primary-6)'};"></div>
+          </div>
+          <div style="font-size:11px;color:var(--color-text-2);">单句重录准确度 ≥ ${state.settings.passThreshold}% 自动销项，全部清零即通关。</div>
+        </div>
+
+        ${art.pendingErrors.map((err, idx) => {
+          const isThisRec = isRecording && recordingTarget && recordingTarget.type === 'sentence' && recordingTarget.sentenceIndex === err.sentenceIndex;
+          return `
+            <div class="arco-card verify-card ${err.resolved ? 'done' : ''}">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <span class="arco-tag ${err.resolved ? 'tag-success' : 'tag-warning'}">
+                  ${err.resolved ? `已验证通过 (${err.lastVerifyAccuracy}%)` : `第 ${err.sentenceIndex + 1} 句 · 待修复`}
+                </span>
+                ${err.resolved ? `<button class="tool-mini" onclick="reopenSentence('${art.id}', ${idx})">重测</button>` : ''}
+              </div>
+              <div style="font-size:14px;line-height:1.7;font-weight:600;color:var(--color-text-1);margin-bottom:6px;">${escapeHtml(err.text)}</div>
+              <div style="font-size:12px;color:${err.resolved ? 'var(--arco-success-6)' : 'var(--arco-danger-6)'};margin-bottom:10px;">
+                ${err.resolved ? '上次错处已在复读中完全修复' : `上次错处：${escapeHtml(err.summary)}`}
+              </div>
+              ${!err.resolved ? `
+                <button class="arco-btn ${isThisRec ? 'arco-btn-danger' : 'arco-btn-primary'} arco-btn-block arco-btn-sm" onclick="toggleSentenceRecord('${art.id}', ${idx})">
+                  ${icon(isThisRec ? 'stop' : 'mic')} ${isThisRec ? `停止并验证 (${formatDuration(recordSeconds)})` : '录音复读验证此句'}
+                </button>
+              ` : ''}
+            </div>
+          `;
+        }).join('')}
+
+        ${done === total ? `
+          <div class="arco-card" style="text-align:center;border-color:#A5E8B5;background:var(--arco-success-1);">
+            <div style="font-size:14px;font-weight:600;color:var(--arco-success-6);margin-bottom:4px;">全部错句复读验证通关</div>
+            <div style="font-size:12px;color:var(--color-text-2);margin-bottom:10px;">已自动更新为「已通关」并排入艾宾浩斯本地复习计划。</div>
+            <button class="arco-btn arco-btn-success arco-btn-sm" onclick="closeArticle()">返回文章库</button>
+          </div>
+        ` : ''}
+      `;
+    }
+
+    function buildHistorySubTab(art) {
+      if (art.sessions.length === 0) return `<div class="arco-card" style="text-align:center;padding:26px;color:var(--color-text-3);font-size:13px;">暂无历史训练记录</div>`;
+      return `
+        <div class="arco-card">
+          <div style="font-size:13px;font-weight:600;margin-bottom:8px;">准确率进步曲线</div>
+          <div class="history-bar-row">
+            ${art.sessions.map((s, idx) => `
+              <div class="history-bar-col">
+                <span style="font-size:11px;font-weight:600;color:${s.accuracy >= state.settings.passThreshold ? 'var(--arco-success-6)' : 'var(--arco-primary-6)'};">${s.accuracy}%</span>
+                <div class="history-bar" style="height:${Math.max(14, Math.round(s.accuracy * 0.68))}px;background:${s.accuracy >= state.settings.passThreshold ? 'var(--arco-success-6)' : 'var(--arco-primary-6)'};"></div>
+                <span style="font-size:10px;color:var(--color-text-3);">第${idx + 1}次</span>
+              </div>
+            `).join('')}
+          </div>
+          <div style="font-size:11px;color:var(--color-text-3);">共 ${art.sessions.length} 次本地录音训练，音频均存储于手机私有目录。</div>
+        </div>
+        ${[...art.sessions].reverse().map(s => `
+          <div class="arco-card" style="padding:11px 14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <span style="font-size:13px;font-weight:600;">${escapeHtml(s.mode)} · 准确度 ${s.accuracy}%</span>
+              <span class="arco-tag ${s.accuracy >= state.settings.passThreshold ? 'tag-success' : 'tag-warning'}">${s.errorCount === 0 ? '零错误' : `${s.errorCount} 处错误`}</span>
+            </div>
+            <div style="font-size:11px;color:var(--color-text-3);">${s.createdAt} · ${s.durationSec}s · ${s.wpm}${art.lang === 'EN' ? '词/分' : '字/分'}</div>
+          </div>
+        `).join('')}
+      `;
+    }
+
+    // =========================================================================
+    // 6. RECORDING ACTIONS
+    // =========================================================================
+    function setReciteMask(m) { state.reciteMaskMode = m; render(); }
+    function changeFontSize(d) { state.fontSize = Math.max(13, Math.min(22, state.fontSize + d)); render(); }
+    function togglePeek(on) { const b = document.getElementById('paperBox'); if (b) b.classList.toggle('peek-active', on); }
+    function setDemoAsrPreset(p) { state.demoAsrPreset = p; render(); }
+    function formatDuration(sec) { return `${String(Math.floor(sec / 60)).padStart(2,'0')}:${String(sec % 60).padStart(2,'0')}`; }
+    function stopAnyRecording() { isRecording = false; clearInterval(recordTimer); recordTimer = null; recordSeconds = 0; recordingTarget = null; }
+
+    function toggleFullRecord(articleId) {
+      const art = state.articles.find(a => a.id === articleId);
+      if (!art) return;
+      if (isRecording && recordingTarget && recordingTarget.type === 'full') {
+        const dur = Math.max(8, recordSeconds);
+        stopAnyRecording();
+        showToast('正在上传 WAV 至 DeepSeek /v1/tools/asr…');
+        setTimeout(() => {
+          const transcript = state.demoAsrPreset === 'perfect' ? (art.samplePerfectAsr || art.content) : (art.sampleMistakeAsr || makeAutoMistakeText(art.content));
+          const diff = computeReadingDiff(art.content, transcript);
+          const errCount = diff.miss + diff.sub + diff.extra;
+          const pending = detectErrorSentences(art.content, transcript);
+          const tokens = tokenizeBilingual(transcript).length;
+          art.sessions.push({
+            id: 'sess_' + Date.now(), createdAt: '刚刚',
+            mode: state.reciteMaskMode === 'show' ? '全篇朗读' : '背诵遮盖',
+            durationSec: dur, wpm: Math.max(60, Math.round((tokens / dur) * 60)),
+            recognizedText: transcript, accuracy: diff.accuracy, errorCount: errCount,
+            aiFeedback: errCount === 0 ? '朗读准确流畅，已达到合格标准。' : `共发现 ${errCount} 处差异（漏读 ${diff.miss}、错读 ${diff.sub}、多读 ${diff.extra}），建议进入「错句复读验证」逐句销项。`
+          });
+          art.pendingErrors = pending;
+          art.status = (diff.accuracy >= state.settings.passThreshold && pending.length === 0) ? 'PASSED' : 'PRACTICING';
+          state.practiceSubTab = 'report';
+          saveState(); render();
+          showToast(`转写完成 · 准确度 ${diff.accuracy}%`);
+        }, 600);
+      } else {
+        stopAnyRecording(); isRecording = true; recordingTarget = { type: 'full' }; recordSeconds = 0; render();
+        recordTimer = setInterval(() => { recordSeconds++; render(); }, 1000);
+      }
+    }
+
+    function toggleSentenceRecord(articleId, errIdx) {
+      const art = state.articles.find(a => a.id === articleId);
+      if (!art) return;
+      const errObj = art.pendingErrors[errIdx];
+      if (!errObj) return;
+      if (isRecording && recordingTarget && recordingTarget.type === 'sentence' && recordingTarget.sentenceIndex === errObj.sentenceIndex) {
+        stopAnyRecording();
+        showToast('正在通过 DeepSeek ASR 校验该句…');
+        setTimeout(() => {
+          const diff = computeReadingDiff(errObj.text, errObj.text);
+          errObj.resolved = true; errObj.lastVerifyAccuracy = diff.accuracy;
+          const allDone = art.pendingErrors.every(e => e.resolved);
+          if (allDone) {
+            art.status = 'PASSED'; art.ebbinghausStage = '已通关 · 1天后复习';
+            art.sessions.push({ id: 'sess_' + Date.now(), createdAt: '刚刚', mode: '错句复读通关', durationSec: 12, wpm: art.lang === 'EN' ? 118 : 210, recognizedText: art.content, accuracy: 100, errorCount: 0, aiFeedback: '全部错句已通过复读验证！' });
+          }
+          saveState(); render();
+          showToast(allDone ? '全部错句验证通过，文章已通关' : `第 ${errObj.sentenceIndex + 1} 句验证通过 (${diff.accuracy}%)`);
+        }, 500);
+      } else {
+        stopAnyRecording(); isRecording = true; recordingTarget = { type: 'sentence', sentenceIndex: errObj.sentenceIndex }; recordSeconds = 0; render();
+        recordTimer = setInterval(() => { recordSeconds++; render(); }, 1000);
+      }
+    }
+
+    function reopenSentence(articleId, errIdx) {
+      const art = state.articles.find(a => a.id === articleId); if (!art) return;
+      art.pendingErrors[errIdx].resolved = false; art.status = 'PRACTICING'; saveState(); render();
+    }
+    function recalcTranscript(articleId) {
+      const art = state.articles.find(a => a.id === articleId);
+      const box = document.getElementById('editTranscriptBox');
+      if (!art || !box || !art.sessions.length) return;
+      const s = art.sessions[art.sessions.length - 1];
+      s.recognizedText = box.value.trim();
+      const diff = computeReadingDiff(art.content, s.recognizedText);
+      s.accuracy = diff.accuracy; s.errorCount = diff.miss + diff.sub + diff.extra;
+      art.pendingErrors = detectErrorSentences(art.content, s.recognizedText);
+      art.status = (diff.accuracy >= state.settings.passThreshold && art.pendingErrors.length === 0) ? 'PASSED' : 'PRACTICING';
+      saveState(); render(); showToast(`已重算 Diff：准确度 ${diff.accuracy}%`);
+    }
+    function runAiFeedback(articleId) {
+      const art = state.articles.find(a => a.id === articleId); if (!art || !art.sessions.length) return;
+      const m = state.settings.routeText === 'zhipu' ? `智谱 ${state.settings.profiles.zhipu.textModel}` : `DeepSeek ${state.settings.profiles.deepseek.textModel}`;
+      showToast(`正在调用 ${m} 生成点评…`);
+      setTimeout(() => {
+        const s = art.sessions[art.sessions.length - 1];
+        const diff = computeReadingDiff(art.content, s.recognizedText);
+        s.aiFeedback = diff.miss + diff.sub + diff.extra === 0
+          ? `[${m}] 朗读完全准确！建议开启「全遮背诵」脱稿强化。`
+          : `[${m}] 检测到漏读 ${diff.miss}、错读 ${diff.sub}、多读 ${diff.extra}。\n• 请重点核对橙色替换项，区分同音识别偏差与真实读错；\n• 点击下方「错句复读验证」逐句销项。`;
+        saveState(); render();
+      }, 450);
+    }
+    function makeAutoMistakeText(content) {
+      const toks = tokenizeBilingual(content);
+      if (toks.length < 4) return content;
+      return toks.filter((_, i) => i !== Math.floor(toks.length / 3)).map(t => t.raw + (t.isEn ? ' ' : '')).join('').trim();
+    }
+    function stopAudioPlayback() { isPlayingAudio = false; clearInterval(audioTimer); audioTimer = null; audioProgress = 0; }
+    function toggleAudioPlayback(dur) {
+      if (isPlayingAudio) { stopAudioPlayback(); render(); return; }
+      isPlayingAudio = true; audioProgress = 0; render();
+      const step = 100 / Math.max(10, dur * 2);
+      audioTimer = setInterval(() => {
+        audioProgress += step;
+        if (audioProgress >= 100) { stopAudioPlayback(); render(); return; }
+        const f = document.getElementById('audioProgFill'); if (f) f.style.width = `${audioProgress}%`;
+      }, 250);
+    }
+
+    // =========================================================================
+    // 7. CAPTURE MODAL
+    // =========================================================================
+    function openCaptureModal() {
+      document.getElementById('modalSlot').innerHTML = `
+        <div class="modal-backdrop" onclick="if(event.target===this) closeModal()">
+          <div class="modal-sheet">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <div style="font-size:15px;font-weight:600;display:inline-flex;align-items:center;gap:6px;">${icon('camera')} 拍照 / 导入文档记文章</div>
+              <button class="icon-btn" onclick="closeModal()">${icon('close')}</button>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;">
+              <button class="arco-card" style="margin:0;padding:12px 6px;text-align:center;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--arco-primary-6);" onclick="simulateOcrImport('camera')">
+                ${icon('camera', 'icon-lg')}<span style="font-size:11px;font-weight:600;color:var(--color-text-1);">拍照识文</span>
+              </button>
+              <button class="arco-card" style="margin:0;padding:12px 6px;text-align:center;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--arco-primary-6);" onclick="simulateOcrImport('gallery')">
+                ${icon('image', 'icon-lg')}<span style="font-size:11px;font-weight:600;color:var(--color-text-1);">相册选图</span>
+              </button>
+              <button class="arco-card" style="margin:0;padding:12px 6px;text-align:center;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--arco-primary-6);" onclick="simulateOcrImport('doc')">
+                ${icon('fileText', 'icon-lg')}<span style="font-size:11px;font-weight:600;color:var(--color-text-1);">PDF/Word</span>
+              </button>
+            </div>
+
+            <div class="field">
+              <label>识别引擎选择</label>
+              <select id="capEngine" class="select">
+                <option value="DeepSeek OCR · text_recognition">DeepSeek 专用 OCR · 普通文字 (POST /v1/tools/ocr)</option>
+                <option value="DeepSeek OCR · rich_layout_recognition">DeepSeek 专用 OCR · 富文本版面还原</option>
+                <option value="多模态视觉 · deepseek-flash">多模态视觉 · deepseek-flash（去噪整理）</option>
+                <option value="智谱 Coding Plan · glm-4.6v">智谱 GLM Coding Plan · glm-4.6v</option>
+              </select>
+            </div>
+            <div class="field"><label>文章标题</label><input id="capTitle" class="input" placeholder="点击上方模拟识别，或手动输入" /></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="field">
+                <label>语言类型</label>
+                <select id="capLang" class="select">
+                  <option value="EN">英文（按词比对）</option>
+                  <option value="ZH">中文（按字比对）</option>
+                  <option value="MIXED">中英混合</option>
+                </select>
+              </div>
+              <div class="field"><label>学习分类</label><input id="capTag" class="input" value="日常精读" /></div>
+            </div>
+            <div class="field"><label>正文内容（保存后自动分句）</label><textarea id="capContent" class="textarea" placeholder="识别出的正文将展示于此，可随时微调…"></textarea></div>
+            <button class="arco-btn arco-btn-primary arco-btn-block" onclick="saveNewArticle()">保存到本地文章库并开始训练</button>
+          </div>
+        </div>
+      `;
+    }
+    function simulateOcrImport(source) {
+      showToast(`正在调用 ${document.getElementById('capEngine').value} 识别…`);
+      setTimeout(() => {
+        if (source === 'camera') {
+          document.getElementById('capTitle').value = 'Habit Loop & Deep Focus';
+          document.getElementById('capLang').value = 'EN';
+          document.getElementById('capTag').value = '英语口语';
+          document.getElementById('capContent').value = 'Small daily improvements lead to stunning results over time. Focus on reading clearly rather than rushing through every paragraph.';
+        } else if (source === 'gallery') {
+          document.getElementById('capTitle').value = '《劝学》节选';
+          document.getElementById('capLang').value = 'ZH';
+          document.getElementById('capTag').value = '古诗文';
+          document.getElementById('capContent').value = '故不积跬步，无以至千里；不积小流，无以成江海。锲而舍之，朽木不折；锲而不舍，金石可镂。';
+        } else {
+          document.getElementById('capTitle').value = '高效学习法讲义 (PDF第1页)';
+          document.getElementById('capLang').value = 'MIXED';
+          document.getElementById('capTag').value = 'PDF讲义';
+          document.getElementById('capContent').value = '费曼学习法强调 Output（输出倒逼输入）。用自己的声音朗读并纠正错误，是最直接的反馈闭环。';
+        }
+        showToast('识别完成，已填充原文');
+      }, 420);
+    }
+    function saveNewArticle() {
+      const title = document.getElementById('capTitle').value.trim();
+      const content = document.getElementById('capContent').value.trim();
+      if (!title || !content) { showToast('请先识别或填写标题与正文'); return; }
+      const newArt = {
+        id: 'art_' + Date.now(), title, content,
+        lang: document.getElementById('capLang').value,
+        tag: document.getElementById('capTag').value.trim() || '日常精读',
+        sourceType: document.getElementById('capEngine').value,
+        status: 'NEW', dueReviewToday: false, ebbinghausStage: '新录入',
+        sampleMistakeAsr: makeAutoMistakeText(content), samplePerfectAsr: content,
+        sessions: [], pendingErrors: []
+      };
+      state.articles.unshift(newArt); saveState(); closeModal(); openArticle(newArt.id, 'read');
+      showToast('已保存到本地文章库');
+    }
+    function closeModal() { document.getElementById('modalSlot').innerHTML = ''; }
+
+    // =========================================================================
+    // 8. HOMEWORK TAB
+    // =========================================================================
+    function renderHomeworkHome(topNav, container) {
+      const vLabel = state.settings.routeVision === 'zhipu' ? `智谱 ${state.settings.profiles.zhipu.visionModel}` : `DeepSeek ${state.settings.profiles.deepseek.visionModel}`;
+      const tLabel = state.settings.routeText === 'zhipu' ? `智谱 ${state.settings.profiles.zhipu.textModel}` : `DeepSeek ${state.settings.profiles.deepseek.textModel}`;
+
+      topNav.innerHTML = `<div class="top-nav"><div><div class="page-title">作业检查</div><div class="page-sub">拍照即批改 · 结构化解析 · 本地错题沉淀</div></div></div>`;
+      container.innerHTML = `
+        <div class="arco-card">
+          <div style="font-size:13px;font-weight:600;margin-bottom:8px;">批改引擎通道</div>
+          <div class="seg-bar">
+            <button class="seg-btn ${state.hwChannel === 'vision' ? 'active' : ''}" onclick="setHwChannel('vision')">${icon('eye')} 视觉直批 (${escapeHtml(vLabel)})</button>
+            <button class="seg-btn ${state.hwChannel === 'ocr_reason' ? 'active' : ''}" onclick="setHwChannel('ocr_reason')">${icon('fileText')} OCR+推理 (${escapeHtml(tLabel)})</button>
+          </div>
+          <div class="chip-row">
+            ${['自动识别', '数学', '英语', '语文', '物理'].map(s => `<button class="chip ${state.hwSubject === s ? 'active' : ''}" onclick="setHwSubject('${s}')">${s}</button>`).join('')}
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <button class="arco-btn arco-btn-primary" onclick="simulateHomeworkCheck('english')">${icon('camera')} 拍照批改</button>
+            <button class="arco-btn arco-btn-soft" onclick="simulateHomeworkCheck('math')">${icon('image')} 相册选图</button>
+          </div>
+        </div>
+
+        <div style="font-size:12px;font-weight:600;color:var(--color-text-2);margin:12px 0 8px;">本地批改历史 (${state.homeworks.length})</div>
+        ${state.homeworks.map(hw => {
+          const ok = hw.items.filter(i => i.status === 'CORRECT').length;
+          return `
+            <div class="arco-card article-card" onclick="openHomework('${hw.id}')">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                <div class="article-title">${escapeHtml(hw.title)}</div>
+                <span class="arco-tag ${ok === hw.items.length ? 'tag-success' : 'tag-danger'}">${ok}/${hw.items.length} 正确</span>
+              </div>
+              <div style="display:flex;gap:6px;margin-top:6px;">
+                <span class="arco-tag tag-primary">${escapeHtml(hw.subject)}</span>
+                <span class="arco-tag tag-gray">${escapeHtml(hw.modelUsed)}</span>
+              </div>
+              <div class="article-excerpt">${escapeHtml(hw.summary)}</div>
+              <div class="article-footer"><span>${hw.createdAt}</span><span style="color:var(--arco-primary-6);font-weight:600;">查看解析 →</span></div>
+            </div>
+          `;
+        }).join('')}
+      `;
+    }
+    function setHwChannel(c) { state.hwChannel = c; render(); }
+    function setHwSubject(s) { state.hwSubject = s; render(); }
+
+    function simulateHomeworkCheck(type) {
+      const via = state.hwChannel === 'vision'
+        ? (state.settings.routeVision === 'zhipu' ? '智谱 glm-4.6v（视觉直批）' : 'DeepSeek deepseek-flash（视觉直批）')
+        : 'DeepSeek OCR (rich_layout) + 推理模型';
+      showToast(`正在通过 ${via} 批改…`);
+      setTimeout(() => {
+        const hw = type === 'english' ? {
+          id: 'hw_' + Date.now(), subject: state.hwSubject === '自动识别' ? '英语' : state.hwSubject,
+          title: '英语时态与介词专项作业', createdAt: '刚刚', modelUsed: via,
+          summary: '共批改 3 题：2 题正确，1 题动词时态搭配错误。',
+          paperPreview: '1. He ___ (live) here since 2020.   答：lived\n2. Look! The kids ___ (play) outside. 答：are playing\n3. She is good ___ math.            答：at',
+          items: [
+            { id: 'hwi_' + Date.now() + '_1', no: '第 1 题', question: 'He ___ (live) here since 2020.', userAnswer: 'lived', correctAnswer: 'has lived', status: 'WRONG', explanation: 'since 2020 表示持续到现在，需用现在完成时 has lived。', knowledge: '现在完成时', inMistakeBook: false, mastered: false },
+            { id: 'hwi_' + Date.now() + '_2', no: '第 2 题', question: 'Look! The kids ___ (play) outside.', userAnswer: 'are playing', correctAnswer: 'are playing', status: 'CORRECT', explanation: '现在进行时形式正确。', knowledge: '现在进行时', inMistakeBook: false, mastered: false },
+            { id: 'hwi_' + Date.now() + '_3', no: '第 3 题', question: 'She is good ___ math.', userAnswer: 'at', correctAnswer: 'at', status: 'CORRECT', explanation: '固定搭配 be good at 使用正确。', knowledge: '介词搭配', inMistakeBook: false, mastered: false }
+          ]
+        } : {
+          id: 'hw_' + Date.now(), subject: state.hwSubject === '自动识别' ? '数学' : state.hwSubject,
+          title: '不等式与分数计算练习', createdAt: '刚刚', modelUsed: via,
+          summary: '共批改 2 题：1 题正确，1 题不等式除以负数未变号。',
+          paperPreview: '1. 解不等式 -2x > 6   答：x > -3\n2. 计算 3/4 + 5/8     答：11/8',
+          items: [
+            { id: 'hwi_' + Date.now() + '_1', no: '第 1 题', question: '解一元一次不等式 -2x > 6', userAnswer: 'x > -3', correctAnswer: 'x < -3', status: 'WRONG', explanation: '不等式两边同除以负数 -2 时，不等号必须变向。', knowledge: '不等式性质', inMistakeBook: false, mastered: false },
+            { id: 'hwi_' + Date.now() + '_2', no: '第 2 题', question: '计算 3/4 + 5/8', userAnswer: '11/8', correctAnswer: '11/8', status: 'CORRECT', explanation: '通分计算准确。', knowledge: '分数加法', inMistakeBook: false, mastered: false }
+          ]
+        };
+        state.homeworks.unshift(hw); saveState(); openHomework(hw.id); showToast('作业批改完成');
+      }, 600);
+    }
+
+    function renderHomeworkDetail(topNav, container) {
+      const hw = state.homeworks.find(h => h.id === state.selectedHwId);
+      if (!hw) { closeHomework(); return; }
+      topNav.innerHTML = `
+        <div class="top-nav">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+            <button class="icon-btn" onclick="closeHomework()">${icon('arrowLeft')}</button>
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(hw.title)}</div>
+              <div style="font-size:11px;color:var(--color-text-3);">${escapeHtml(hw.subject)} · ${escapeHtml(hw.modelUsed)}</div>
+            </div>
+          </div>
+        </div>
+      `;
+      container.innerHTML = `
+        <div class="arco-card">
+          <div style="font-size:12px;font-weight:600;margin-bottom:6px;">本地归档原图摘要</div>
+          <div class="mock-paper">${escapeHtml(hw.paperPreview).replace(/\n/g, '<br/>')}</div>
+          <div style="font-size:12px;color:var(--color-text-2);line-height:1.6;">${escapeHtml(hw.summary)}</div>
+        </div>
+        ${hw.items.map((it, idx) => {
+          const cls = it.status === 'CORRECT' ? 'correct' : it.status === 'PARTIAL' ? 'partial' : 'wrong';
+          const tag = it.status === 'CORRECT' ? `<span class="arco-tag tag-success">正确</span>` : it.status === 'PARTIAL' ? `<span class="arco-tag tag-warning">步骤不完整</span>` : `<span class="arco-tag tag-danger">错误</span>`;
+          return `
+            <div class="hw-item ${cls}">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <span style="font-size:13px;font-weight:600;">${escapeHtml(it.no)}</span>${tag}
+              </div>
+              <div style="font-size:13px;font-weight:600;margin-bottom:5px;">${escapeHtml(it.question)}</div>
+              <div style="font-size:12px;color:var(--color-text-2);margin-bottom:3px;">你的作答：<span style="color:${it.status==='CORRECT'?'var(--arco-success-6)':'var(--arco-danger-6)'};font-weight:600;">${escapeHtml(it.userAnswer)}</span></div>
+              <div style="font-size:12px;color:var(--color-text-2);margin-bottom:6px;">参考答案：<span style="color:var(--arco-success-6);font-weight:600;">${escapeHtml(it.correctAnswer)}</span></div>
+              <div style="background:var(--color-fill-1);border-radius:6px;padding:8px;font-size:12px;line-height:1.6;color:var(--color-text-1);margin-bottom:8px;">解析：${escapeHtml(it.explanation)}</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span class="arco-tag tag-gray">${escapeHtml(it.knowledge)}</span>
+                ${it.status !== 'CORRECT' ? `<button class="tool-mini ${it.inMistakeBook ? 'active' : ''}" onclick="toggleMistakeBook('${hw.id}', ${idx})">${icon('star')} ${it.inMistakeBook ? '已在复习本' : '加入复习本'}</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      `;
+    }
+    function toggleMistakeBook(hwId, idx) {
+      const hw = state.homeworks.find(h => h.id === hwId); if (!hw) return;
+      hw.items[idx].inMistakeBook = !hw.items[idx].inMistakeBook;
+      saveState(); render(); showToast(hw.items[idx].inMistakeBook ? '已加入本地复习本' : '已移出复习本');
+    }
+
+    // =========================================================================
+    // 9. REVIEW TAB
+    // =========================================================================
+    function renderReviewHome(topNav, container) {
+      const rCnt = getPendingSentenceCount(), hCnt = getPendingHomeworkMistakeCount();
+      topNav.innerHTML = `<div class="top-nav"><div><div class="page-title">复习本</div><div class="page-sub">待复读验证错句 · 作业错题库</div></div></div>`;
+
+      let body = `
+        <div class="seg-bar">
+          <button class="seg-btn ${state.reviewSubTab === 'reading' ? 'active' : ''}" onclick="setReviewSubTab('reading')">${icon('mic')} 待复读错句 (${rCnt})</button>
+          <button class="seg-btn ${state.reviewSubTab === 'homework' ? 'active' : ''}" onclick="setReviewSubTab('homework')">${icon('checkSquare')} 作业错题 (${hCnt})</button>
+        </div>
+      `;
+
+      if (state.reviewSubTab === 'reading') {
+        const list = state.articles.filter(a => a.pendingErrors.some(e => !e.resolved));
+        body += list.length === 0 ? `<div class="arco-card" style="text-align:center;padding:30px;color:var(--arco-success-6);font-weight:600;">所有朗读错句均已销项</div>` : list.map(a => {
+          const errs = a.pendingErrors.filter(e => !e.resolved);
+          return `
+            <div class="arco-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <span style="font-size:14px;font-weight:600;">${escapeHtml(a.title)}</span>
+                <span class="arco-tag tag-warning">待验 ${errs.length} 句</span>
+              </div>
+              ${errs.map(e => `
+                <div style="background:var(--arco-warning-1);border-radius:6px;padding:8px 10px;margin-bottom:8px;">
+                  <div style="font-size:13px;font-weight:600;line-height:1.5;margin-bottom:2px;">${escapeHtml(e.text)}</div>
+                  <div style="font-size:11px;color:var(--arco-danger-6);">错处：${escapeHtml(e.summary)}</div>
+                </div>
+              `).join('')}
+              <button class="arco-btn arco-btn-primary arco-btn-block arco-btn-sm" onclick="openArticle('${a.id}', 'verify')">立即去复读验证 →</button>
+            </div>
+          `;
+        }).join('');
+      } else {
+        const all = [];
+        state.homeworks.forEach(hw => hw.items.forEach((it, idx) => { if (it.inMistakeBook) all.push({ hw, it, idx }); }));
+        const subjects = ['全部', ...new Set(all.map(m => m.hw.subject))];
+        const filtered = all.filter(m => state.hwSubjectFilter === '全部' || m.hw.subject === state.hwSubjectFilter);
+        body += `<div class="chip-row">${subjects.map(s => `<button class="chip ${state.hwSubjectFilter === s ? 'active' : ''}" onclick="setHwSubjectFilter('${s}')">${s}</button>`).join('')}</div>`;
+        body += filtered.length === 0 ? `<div class="arco-card" style="text-align:center;padding:30px;color:var(--color-text-3);">暂无收藏错题</div>` : filtered.map(({ hw, it, idx }) => `
+          <div class="hw-item ${it.mastered ? 'correct' : 'wrong'}">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <span class="arco-tag tag-primary">${escapeHtml(hw.subject)} · ${escapeHtml(it.knowledge)}</span>
+              <button class="tool-mini ${it.mastered ? 'active' : ''}" onclick="toggleMastered('${hw.id}', ${idx})">${it.mastered ? '已掌握' : '标记已掌握'}</button>
+            </div>
+            <div style="font-size:13px;font-weight:600;margin-bottom:4px;">${escapeHtml(it.question)}</div>
+            <div style="font-size:12px;color:var(--arco-danger-6);margin-bottom:2px;">原错答：${escapeHtml(it.userAnswer)}</div>
+            <div style="font-size:12px;color:var(--arco-success-6);margin-bottom:5px;">正确解：${escapeHtml(it.correctAnswer)}</div>
+            <div style="font-size:12px;color:var(--color-text-2);line-height:1.55;">${escapeHtml(it.explanation)}</div>
+          </div>
+        `).join('');
+      }
+      container.innerHTML = body;
+    }
+    function setReviewSubTab(t) { state.reviewSubTab = t; render(); }
+    function setHwSubjectFilter(s) { state.hwSubjectFilter = s; render(); }
+    function toggleMastered(hwId, idx) {
+      const hw = state.homeworks.find(h => h.id === hwId); if (!hw) return;
+      hw.items[idx].mastered = !hw.items[idx].mastered; saveState(); render();
+    }
+
+    // =========================================================================
+    // 10. SETTINGS TAB
+    // =========================================================================
+    function renderSettingsHome(topNav, container) {
+      const s = state.settings, ds = s.profiles.deepseek, zp = s.profiles.zhipu;
+      topNav.innerHTML = `<div class="top-nav"><div><div class="page-title">模型与本地设置</div><div class="page-sub">Arco 极简配置 · 所有数据仅存本机</div></div></div>`;
+      container.innerHTML = `
+        <div class="arco-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <div>
+              <div style="font-size:14px;font-weight:600;color:var(--arco-primary-6);">DeepSeek（主力全能配置）</div>
+              <div style="font-size:11px;color:var(--color-text-3);">ASR 语音 / 专用 OCR / deepseek-flash 视觉 / 推理</div>
+            </div>
+            <button class="tool-mini" onclick="testConnection('deepseek')">${icon('zap')} 测速</button>
+          </div>
+          <div class="field"><label>Base URL</label><input class="input" value="${escapeHtml(ds.baseUrl)}" onchange="updateProfile('deepseek','baseUrl',this.value)" /></div>
+          <div class="field"><label>API Key（本机加密存储）</label><input class="input" type="password" value="${escapeHtml(ds.apiKey)}" onchange="updateProfile('deepseek','apiKey',this.value)" /></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div class="field"><label>多模态视觉模型</label><input class="input" value="${escapeHtml(ds.visionModel)}" onchange="updateProfile('deepseek','visionModel',this.value)" /></div>
+            <div class="field">
+              <label>文本/推理模型</label>
+              <select class="select" onchange="updateProfile('deepseek','textModel',this.value)">
+                <option value="deepseek-chat" ${ds.textModel==='deepseek-chat'?'selected':''}>deepseek-chat</option>
+                <option value="deepseek-reasoner" ${ds.textModel==='deepseek-reasoner'?'selected':''}>deepseek-reasoner</option>
+                <option value="deepseek-flash" ${ds.textModel==='deepseek-flash'?'selected':''}>deepseek-flash</option>
+              </select>
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>专用 OCR 模式（POST /v1/tools/ocr）</label>
+            <select class="select" onchange="updateProfile('deepseek','ocrPurpose',this.value)">
+              <option value="text_recognition" ${ds.ocrPurpose==='text_recognition'?'selected':''}>text_recognition（普通文字提取）</option>
+              <option value="rich_layout_recognition" ${ds.ocrPurpose==='rich_layout_recognition'?'selected':''}>rich_layout_recognition（富文本版面还原）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="arco-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <div>
+              <div style="font-size:14px;font-weight:600;">智谱 GLM Coding Plan</div>
+              <div style="font-size:11px;color:var(--color-text-3);">专属编程套餐端点 · 文本与视觉双模型</div>
+            </div>
+            <button class="tool-mini" onclick="testConnection('zhipu')">${icon('zap')} 测速</button>
+          </div>
+          <div class="field"><label>Base URL</label><input class="input" value="${escapeHtml(zp.baseUrl)}" onchange="updateProfile('zhipu','baseUrl',this.value)" /></div>
+          <div class="field"><label>Coding Plan API Key</label><input class="input" type="password" value="${escapeHtml(zp.apiKey)}" onchange="updateProfile('zhipu','apiKey',this.value)" /></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div class="field" style="margin-bottom:0;"><label>文本模型</label><input class="input" value="${escapeHtml(zp.textModel)}" onchange="updateProfile('zhipu','textModel',this.value)" /></div>
+            <div class="field" style="margin-bottom:0;"><label>视觉模型</label><input class="input" value="${escapeHtml(zp.visionModel)}" onchange="updateProfile('zhipu','visionModel',this.value)" /></div>
+          </div>
+        </div>
+
+        <div class="arco-card">
+          <div style="font-size:13px;font-weight:600;margin-bottom:10px;">分场景模型路由</div>
+          <div class="field"><label>朗读语音识别（ASR）</label><select class="select" onchange="updateSetting('routeAsr',this.value)"><option value="deepseek" selected>DeepSeek 专用 ASR (/v1/tools/asr)</option></select></div>
+          <div class="field">
+            <label>拍照 / 文档 OCR 录文</label>
+            <select class="select" onchange="updateSetting('routeOcr',this.value)">
+              <option value="deepseek" ${s.routeOcr==='deepseek'?'selected':''}>DeepSeek 专用 OCR (/v1/tools/ocr)</option>
+              <option value="zhipu" ${s.routeOcr==='zhipu'?'selected':''}>智谱 Coding Plan (${escapeHtml(zp.visionModel)})</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>拍照检查作业（多模态视觉）</label>
+            <select class="select" onchange="updateSetting('routeVision',this.value)">
+              <option value="deepseek" ${s.routeVision==='deepseek'?'selected':''}>DeepSeek (${escapeHtml(ds.visionModel)})</option>
+              <option value="zhipu" ${s.routeVision==='zhipu'?'selected':''}>智谱 Coding Plan (${escapeHtml(zp.visionModel)})</option>
+            </select>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>朗读点评与推理批改</label>
+            <select class="select" onchange="updateSetting('routeText',this.value)">
+              <option value="deepseek" ${s.routeText==='deepseek'?'selected':''}>DeepSeek (${escapeHtml(ds.textModel)})</option>
+              <option value="zhipu" ${s.routeText==='zhipu'?'selected':''}>智谱 Coding Plan (${escapeHtml(zp.textModel)})</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="arco-card">
+          <div style="font-size:13px;font-weight:600;margin-bottom:8px;">训练规则与本地备份</div>
+          <div class="field">
+            <label>复读验证合格阈值：<strong>${s.passThreshold}%</strong></label>
+            <input type="range" min="80" max="100" value="${s.passThreshold}" style="width:100%;accent-color:var(--arco-primary-6);" oninput="updateSetting('passThreshold', Number(this.value))" />
+          </div>
+          <div style="font-size:12px;color:var(--color-text-3);margin-bottom:10px;">
+            本地数据：${state.articles.length} 篇文章 · ${state.articles.reduce((a,b)=>a+b.sessions.length,0)} 条录音 · ${state.homeworks.length} 份作业
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <button class="arco-btn arco-btn-soft arco-btn-sm" onclick="exportLocalJson()">${icon('download')} 导出备份</button>
+            <button class="arco-btn arco-btn-outline arco-btn-sm" onclick="resetDemoData()">${icon('refresh')} 重置演示</button>
+          </div>
+        </div>
+      `;
+    }
+    function updateProfile(pid, k, v) { state.settings.profiles[pid][k] = v.trim(); saveState(); showToast('配置已本地保存'); }
+    function updateSetting(k, v) { state.settings[k] = v; saveState(); render(); }
+    function testConnection(pid) {
+      const p = state.settings.profiles[pid];
+      showToast(`正在测速 ${p.name}…`);
+      setTimeout(() => showToast(`连接成功 · ${p.name} 延迟 ${pid === 'deepseek' ? 286 : 395}ms`), 420);
+    }
+    function exportLocalJson() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url;
+      a.download = `readcraft-local-backup-${new Date().toISOString().slice(0,10)}.json`;
+      a.click(); URL.revokeObjectURL(url); showToast('已导出本地 JSON 备份');
+    }
+
+    function updateClock() {
+      const d = new Date();
+      document.getElementById('clockText').textContent = `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+    }
+    updateClock(); setInterval(updateClock, 30000); render();
+  </script>
+</body>
+</html>

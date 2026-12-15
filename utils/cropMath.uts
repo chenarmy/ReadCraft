@@ -1,0 +1,100 @@
+export type CropRectPct = {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+export type CropViewportLayout = {
+  boxWidth: number
+  boxHeight: number
+  imgWidth: number
+  imgHeight: number
+  offsetX: number
+  offsetY: number
+}
+
+const MIN_SPAN = 0.12
+
+export function clampUnit(v: number): number {
+  if (v < 0) return 0
+  if (v > 1) return 1
+  return v
+}
+
+export function normalizeCropRect(rect: CropRectPct): CropRectPct {
+  let left = clampUnit(rect.left)
+  let top = clampUnit(rect.top)
+  let right = clampUnit(rect.right)
+  let bottom = clampUnit(rect.bottom)
+
+  if (right - left < MIN_SPAN) {
+    if (left + MIN_SPAN <= 1) {
+      right = left + MIN_SPAN
+    } else {
+      left = 1 - MIN_SPAN
+      right = 1
+    }
+  }
+  if (bottom - top < MIN_SPAN) {
+    if (top + MIN_SPAN <= 1) {
+      bottom = top + MIN_SPAN
+    } else {
+      top = 1 - MIN_SPAN
+      bottom = 1
+    }
+  }
+  return { left, top, right, bottom }
+}
+
+export function getPresetCropRect(preset: string): CropRectPct {
+  if (preset == 'full') {
+    return { left: 0, top: 0, right: 1, bottom: 1 }
+  }
+  if (preset == 'topHalf') {
+    return { left: 0.03, top: 0.03, right: 0.97, bottom: 0.52 }
+  }
+  if (preset == 'bottomHalf') {
+    return { left: 0.03, top: 0.48, right: 0.97, bottom: 0.97 }
+  }
+  if (preset == 'centerBand') {
+    return { left: 0.05, top: 0.25, right: 0.95, bottom: 0.75 }
+  }
+  return { left: 0.06, top: 0.12, right: 0.94, bottom: 0.82 }
+}
+
+/**
+ * 根据原图自然像素尺寸与裁剪百分比，计算高清晰度导出视口尺寸与图片负偏移
+ */
+export function computeCropViewportLayout(
+  naturalWidth: number,
+  naturalHeight: number,
+  rect: CropRectPct,
+  maxExportSide: number
+): CropViewportLayout {
+  const safeW = naturalWidth > 0 ? naturalWidth : 1000
+  const safeH = naturalHeight > 0 ? naturalHeight : 1400
+  const norm = normalizeCropRect(rect)
+
+  const cropNatW = safeW * (norm.right - norm.left)
+  const cropNatH = safeH * (norm.bottom - norm.top)
+  const maxDim = cropNatW >= cropNatH ? cropNatW : cropNatH
+  const targetMax = maxExportSide > 0 ? maxExportSide : 960
+  const scale = maxDim > targetMax ? targetMax / maxDim : 1
+
+  const boxWidth = Math.max(80, Math.round(cropNatW * scale))
+  const boxHeight = Math.max(80, Math.round(cropNatH * scale))
+  const imgWidth = Math.round(safeW * scale)
+  const imgHeight = Math.round(safeH * scale)
+  const offsetX = -Math.round(safeW * norm.left * scale)
+  const offsetY = -Math.round(safeH * norm.top * scale)
+
+  return {
+    boxWidth,
+    boxHeight,
+    imgWidth,
+    imgHeight,
+    offsetX,
+    offsetY
+  }
+}

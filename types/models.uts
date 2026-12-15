@@ -1,0 +1,152 @@
+export type ArticleLang = 'ZH' | 'EN' | 'MIXED'
+
+export type ArticleStatus = 'NEW' | 'PRACTICING' | 'PASSED'
+
+export type DiffOpType = 'OK' | 'MISS' | 'SUB' | 'EXTRA'
+
+export type DiffToken = {
+  type: DiffOpType
+  expected: string
+  actual: string
+  isEn: boolean
+}
+
+export type ReadingDiffResult = {
+  ops: Array<DiffToken>
+  ok: number
+  miss: number
+  sub: number
+  extra: number
+  totalExpected: number
+  accuracy: number
+  completeness: number
+}
+
+export type PendingReadingError = {
+  sentenceIndex: number
+  pageIndex: number
+  text: string
+  summary: string
+  resolved: boolean
+  lastVerifyAccuracy: number
+}
+
+export type ReadingSession = {
+  id: string
+  articleId: string
+  createdAt: number
+  createdAtLabel: string
+  mode: string
+  pageIndex: number
+  audioPath: string
+  durationSec: number
+  wpm: number
+  recognizedText: string
+  accuracy: number
+  errorCount: number
+  aiFeedback: string
+}
+
+export type ArticleItem = {
+  id: string
+  title: string
+  lang: ArticleLang
+  tag: string
+  sourceType: string
+  sourceImagePath: string
+  content: string
+  pages: Array<string>
+  status: ArticleStatus
+  createdAt: number
+  updatedAt: number
+  lastPassedAt: number
+  reviewStage: number
+  sessions: Array<ReadingSession>
+  pendingErrors: Array<PendingReadingError>
+}
+
+export type HomeworkItemStatus = 'CORRECT' | 'WRONG' | 'PARTIAL'
+
+export type HomeworkQuestionItem = {
+  id: string
+  no: string
+  question: string
+  userAnswer: string
+  correctAnswer: string
+  status: HomeworkItemStatus
+  explanation: string
+  knowledge: string
+  inMistakeBook: boolean
+  mastered: boolean
+}
+
+export type HomeworkRecord = {
+  id: string
+  subject: string
+  title: string
+  imagePath: string
+  ocrText: string
+  summary: string
+  modelUsed: string
+  createdAt: number
+  createdAtLabel: string
+  items: Array<HomeworkQuestionItem>
+}
+
+export type LlmProfile = {
+  id: string
+  name: string
+  providerType: string
+  baseUrl: string
+  apiKey: string
+  textModel: string
+  visionModel: string
+  ocrPurpose: string
+}
+
+export type AppSettings = {
+  passThreshold: number
+  sentencesPerPage: number
+  listPageSize: number
+  routeAsr: string
+  routeOcr: string
+  routeVision: string
+  routeText: string
+  deepseek: LlmProfile
+  zhipu: LlmProfile
+  custom: LlmProfile
+}
+
+export type PageResult<T> = {
+  list: Array<T>
+  page: number
+  pageSize: number
+  total: number
+  totalPages: number
+  hasMore: boolean
+}
+
+export type ArticlePageBlock = {
+  pageIndex: number
+  pageNumber: number
+  text: string
+  sentences: Array<string>
+  sentenceStartIndex: number
+}
+
+export type SegmentProgress = {
+  pageIndex: number
+  pageNumber: number
+  bestAccuracy: number
+  attemptCount: number
+  pendingErrorCount: number
+  passed: boolean
+}
+
+export type MistakeEntry = {
+  homeworkId: string
+  subject: string
+  homeworkTitle: string
+  itemIndex: number
+  item: HomeworkQuestionItem
+}

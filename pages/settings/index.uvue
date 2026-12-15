@@ -1,0 +1,344 @@
+<template>
+  <view class="page">
+    <view class="top-bar">
+      <text class="page-title">模型与本地设置</text>
+      <text class="page-sub">DeepSeek + 智谱 GLM Coding Plan · 数据 100% 存本机</text>
+    </view>
+
+    <scroll-view class="scroll-area" direction="vertical">
+      <view class="body-pad">
+
+        <!-- DeepSeek Profile -->
+        <view class="arco-card">
+          <view class="card-head">
+            <view class="head-left">
+              <text class="brand-title">DeepSeek（主力全能配置）</text>
+              <text class="card-sub">支持 ASR /v1/tools/asr、OCR /v1/tools/ocr、deepseek-flash 视觉与推理</text>
+            </view>
+            <view class="test-btn" @click="runTest('deepseek')">
+              <ArcoIcon name="zap" tone="primary" :size="13" />
+              <text class="test-btn-text">测速</text>
+            </view>
+          </view>
+
+          <text class="field-label">Base URL</text>
+          <input class="arco-input" v-model="settings.deepseek.baseUrl" />
+
+          <text class="field-label">API Key（仅保存在本机）</text>
+          <input class="arco-input" :password="true" v-model="settings.deepseek.apiKey" placeholder="输入 DeepSeek API Key (sk-...)" />
+
+          <view class="two-col">
+            <view class="col-half">
+              <text class="field-label">多模态视觉模型</text>
+              <input class="arco-input" v-model="settings.deepseek.visionModel" />
+            </view>
+            <view class="col-half">
+              <text class="field-label">文本/推理模型</text>
+              <input class="arco-input" v-model="settings.deepseek.textModel" placeholder="deepseek-chat / deepseek-reasoner" />
+            </view>
+          </view>
+        </view>
+
+        <!-- Zhipu GLM Coding Plan Profile -->
+        <view class="arco-card">
+          <view class="card-head">
+            <view class="head-left">
+              <text class="section-title">智谱 GLM Coding Plan</text>
+              <text class="card-sub">默认编码套餐通道 · 可一键切换普通标准端点</text>
+            </view>
+            <view class="test-btn" @click="runTest('zhipu')">
+              <ArcoIcon name="zap" tone="primary" :size="13" />
+              <text class="test-btn-text">测速</text>
+            </view>
+          </view>
+
+          <text class="field-label">Base URL</text>
+          <input class="arco-input" v-model="settings.zhipu.baseUrl" />
+
+          <view class="quick-endpoint-row">
+            <view class="mini-pill" @click="settings.zhipu.baseUrl = 'https://open.bigmodel.cn/api/coding/paas/v4'">
+              <text class="mini-pill-text">Coding Plan 端点</text>
+            </view>
+            <view class="mini-pill" @click="settings.zhipu.baseUrl = 'https://open.bigmodel.cn/api/paas/v4'">
+              <text class="mini-pill-text">标准开放平台端点</text>
+            </view>
+          </view>
+
+          <text class="field-label">Coding Plan API Key</text>
+          <input class="arco-input" :password="true" v-model="settings.zhipu.apiKey" placeholder="输入智谱 API Key" />
+
+          <view class="two-col">
+            <view class="col-half">
+              <text class="field-label">文本模型</text>
+              <input class="arco-input" v-model="settings.zhipu.textModel" placeholder="glm-4.7" />
+            </view>
+            <view class="col-half">
+              <text class="field-label">视觉模型</text>
+              <input class="arco-input" v-model="settings.zhipu.visionModel" placeholder="glm-4.6v" />
+            </view>
+          </view>
+        </view>
+
+        <!-- Role Routing -->
+        <view class="arco-card">
+          <text class="section-title">分场景模型路由</text>
+
+          <text class="field-label">拍照检查作业 / 视觉录文</text>
+          <view class="route-row">
+            <view class="route-btn" :class="settings.routeVision == 'deepseek' ? 'route-btn-active' : ''" @click="settings.routeVision = 'deepseek'">
+              <text class="route-text" :class="settings.routeVision == 'deepseek' ? 'route-text-active' : ''">DeepSeek ({{ settings.deepseek.visionModel }})</text>
+            </view>
+            <view class="route-btn" :class="settings.routeVision == 'zhipu' ? 'route-btn-active' : ''" @click="settings.routeVision = 'zhipu'">
+              <text class="route-text" :class="settings.routeVision == 'zhipu' ? 'route-text-active' : ''">智谱 ({{ settings.zhipu.visionModel }})</text>
+            </view>
+          </view>
+
+          <text class="field-label">朗读深度点评 & 推理批改</text>
+          <view class="route-row">
+            <view class="route-btn" :class="settings.routeText == 'deepseek' ? 'route-btn-active' : ''" @click="settings.routeText = 'deepseek'">
+              <text class="route-text" :class="settings.routeText == 'deepseek' ? 'route-text-active' : ''">DeepSeek ({{ settings.deepseek.textModel }})</text>
+            </view>
+            <view class="route-btn" :class="settings.routeText == 'zhipu' ? 'route-btn-active' : ''" @click="settings.routeText = 'zhipu'">
+              <text class="route-text" :class="settings.routeText == 'zhipu' ? 'route-text-active' : ''">智谱 ({{ settings.zhipu.textModel }})</text>
+            </view>
+          </view>
+        </view>
+
+        <!-- Reading Training & Pagination Preferences -->
+        <view class="arco-card">
+          <text class="section-title">阅读训练与分页参数</text>
+
+          <view class="stepper-row">
+            <text class="stepper-label">复读验证合格准确度阈值</text>
+            <view class="stepper-ctrl">
+              <view class="step-btn" @click="changeThreshold(-5)"><text class="step-btn-text">-</text></view>
+              <text class="step-val">{{ settings.passThreshold }}%</text>
+              <view class="step-btn" @click="changeThreshold(5)"><text class="step-btn-text">+</text></view>
+            </view>
+          </view>
+
+          <view class="stepper-row">
+            <text class="stepper-label">长文章分页（每页句数）</text>
+            <view class="stepper-ctrl">
+              <view class="step-btn" @click="changeSentencesPerPage(-1)"><text class="step-btn-text">-</text></view>
+              <text class="step-val">{{ settings.sentencesPerPage }} 句</text>
+              <view class="step-btn" @click="changeSentencesPerPage(1)"><text class="step-btn-text">+</text></view>
+            </view>
+          </view>
+
+          <view class="stepper-row">
+            <text class="stepper-label">文章/作业列表每页加载条数</text>
+            <view class="stepper-ctrl">
+              <view class="step-btn" @click="changeListPageSize(-5)"><text class="step-btn-text">-</text></view>
+              <text class="step-val">{{ settings.listPageSize }} 条</text>
+              <view class="step-btn" @click="changeListPageSize(5)"><text class="step-btn-text">+</text></view>
+            </view>
+          </view>
+
+          <view class="save-btn" @click="saveAllSettings">
+            <ArcoIcon name="check" tone="white" :size="15" />
+            <text class="save-btn-text">保存全部模型与分页配置</text>
+          </view>
+        </view>
+
+        <!-- Local Data Backup -->
+        <view class="arco-card">
+          <text class="section-title">本地数据备份与恢复</text>
+          <text class="card-sub">当前本机保存：{{ articleCount }} 篇文章 · {{ homeworkCount }} 份作业记录</text>
+          <view class="backup-row">
+            <view class="btn-soft-half" @click="copyBackupJson">
+              <ArcoIcon name="download" tone="primary" :size="15" />
+              <text class="btn-soft-text">复制备份 JSON</text>
+            </view>
+            <view class="btn-outline-half" @click="importFromClipboard">
+              <ArcoIcon name="upload" tone="default" :size="15" />
+              <text class="btn-outline-text">从剪贴板恢复</text>
+            </view>
+          </view>
+        </view>
+
+      </view>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+import { AppSettings } from '@/types/models.uts'
+import {
+  loadSettings,
+  saveSettings,
+  createDefaultSettings,
+  loadArticles,
+  loadHomeworks,
+  exportAllLocalDataJson,
+  importAllLocalDataJson
+} from '@/services/storage.uts'
+import { testProfileConnection } from '@/services/aiClient.uts'
+
+const settings = ref<AppSettings>(createDefaultSettings())
+const articleCount = ref<number>(0)
+const homeworkCount = ref<number>(0)
+
+onShow(() => {
+  settings.value = loadSettings()
+  articleCount.value = loadArticles().length
+  homeworkCount.value = loadHomeworks().length
+})
+
+function changeThreshold(delta: number): void {
+  const next = settings.value.passThreshold + delta
+  if (next >= 80 && next <= 100) {
+    settings.value.passThreshold = next
+  }
+}
+
+function changeSentencesPerPage(delta: number): void {
+  const next = settings.value.sentencesPerPage + delta
+  if (next >= 2 && next <= 15) {
+    settings.value.sentencesPerPage = next
+  }
+}
+
+function changeListPageSize(delta: number): void {
+  const next = settings.value.listPageSize + delta
+  if (next >= 5 && next <= 30) {
+    settings.value.listPageSize = next
+  }
+}
+
+function saveAllSettings(): void {
+  saveSettings(settings.value)
+  uni.showToast({ title: '配置已保存到本机', icon: 'success' })
+}
+
+function runTest(provider: string): void {
+  saveSettings(settings.value)
+  const profile = provider == 'zhipu' ? settings.value.zhipu : settings.value.deepseek
+  uni.showLoading({ title: '正在测试连接…' })
+  testProfileConnection(profile).then((latencyMs: number) => {
+    uni.hideLoading()
+    uni.showToast({ title: `连接成功 (${latencyMs}ms)`, icon: 'success' })
+  }).catch((err: Error) => {
+    uni.hideLoading()
+    uni.showModal({ title: '连接失败', content: err.message, showCancel: false })
+  })
+}
+
+function copyBackupJson(): void {
+  const jsonStr = exportAllLocalDataJson()
+  uni.setClipboardData({
+    data: jsonStr,
+    success: () => {
+      uni.showToast({ title: '已复制本地备份 JSON', icon: 'success' })
+    }
+  })
+}
+
+function importFromClipboard(): void {
+  uni.getClipboardData({
+    success: (res) => {
+      const ok = importAllLocalDataJson(res.data)
+      if (ok) {
+        settings.value = loadSettings()
+        articleCount.value = loadArticles().length
+        homeworkCount.value = loadHomeworks().length
+        uni.showToast({ title: '本地数据恢复成功', icon: 'success' })
+      } else {
+        uni.showToast({ title: '剪贴板不是有效备份 JSON', icon: 'none' })
+      }
+    }
+  })
+}
+</script>
+
+<style>
+.page { flex: 1; background-color: #F2F3F5; }
+.top-bar {
+  background-color: #FFFFFF;
+  padding-top: 10px; padding-bottom: 12px; padding-left: 16px; padding-right: 16px;
+  border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: #E5E6EB;
+}
+.page-title { font-size: 18px; font-weight: 700; color: #1D2129; }
+.page-sub { font-size: 11px; color: #86909C; margin-top: 2px; }
+.scroll-area { flex: 1; }
+.body-pad { padding-top: 12px; padding-bottom: 28px; padding-left: 14px; padding-right: 14px; }
+.arco-card {
+  background-color: #FFFFFF; border-radius: 12px;
+  border-width: 1px; border-style: solid; border-color: #E5E6EB;
+  padding-top: 14px; padding-bottom: 14px; padding-left: 14px; padding-right: 14px;
+  margin-bottom: 12px;
+}
+.card-head { flex-direction: row; align-items: flex-start; justify-content: space-between; margin-bottom: 8px; }
+.head-left { flex: 1; margin-right: 8px; }
+.brand-title { font-size: 14px; font-weight: 700; color: #165DFF; }
+.section-title { font-size: 14px; font-weight: 700; color: #1D2129; margin-bottom: 6px; }
+.card-sub { font-size: 11px; color: #86909C; margin-top: 2px; }
+.test-btn {
+  background-color: #E8F3FF; border-radius: 6px;
+  padding-top: 5px; padding-bottom: 5px; padding-left: 9px; padding-right: 9px;
+  flex-direction: row; align-items: center;
+}
+.test-btn-text { font-size: 11px; color: #165DFF; font-weight: 600; margin-left: 3px; }
+.field-label { font-size: 11px; color: #4E5969; margin-top: 8px; margin-bottom: 4px; }
+.arco-input {
+  height: 36px; background-color: #FFFFFF;
+  border-width: 1px; border-style: solid; border-color: #C9CDD4;
+  border-radius: 6px; padding-left: 10px; padding-right: 10px;
+  font-size: 12px; color: #1D2129;
+}
+.two-col { flex-direction: row; }
+.col-half { flex: 1; margin-right: 8px; }
+.quick-endpoint-row { flex-direction: row; margin-top: 6px; }
+.mini-pill {
+  background-color: #F2F3F5; border-radius: 4px;
+  padding-top: 4px; padding-bottom: 4px; padding-left: 8px; padding-right: 8px;
+  margin-right: 8px;
+}
+.mini-pill-text { font-size: 11px; color: #4E5969; }
+.route-row { flex-direction: row; margin-top: 4px; }
+.route-btn {
+  flex: 1; background-color: #F7F8FA;
+  border-width: 1px; border-style: solid; border-color: #E5E6EB;
+  border-radius: 6px; padding-top: 8px; padding-bottom: 8px;
+  align-items: center; margin-right: 6px;
+}
+.route-btn-active { background-color: #E8F3FF; border-color: #165DFF; }
+.route-text { font-size: 11px; color: #4E5969; }
+.route-text-active { color: #165DFF; font-weight: 600; }
+.stepper-row {
+  flex-direction: row; align-items: center; justify-content: space-between;
+  padding-top: 8px; padding-bottom: 8px;
+  border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: #F2F3F5;
+}
+.stepper-label { font-size: 12px; color: #1D2129; }
+.stepper-ctrl { flex-direction: row; align-items: center; }
+.step-btn {
+  width: 28px; height: 28px; border-radius: 6px;
+  background-color: #F2F3F5; align-items: center; justify-content: center;
+}
+.step-btn-text { font-size: 15px; font-weight: 700; color: #1D2129; }
+.step-val { font-size: 13px; font-weight: 600; color: #165DFF; width: 52px; text-align: center; }
+.save-btn {
+  background-color: #165DFF; border-radius: 8px;
+  padding-top: 11px; padding-bottom: 11px; margin-top: 12px;
+  flex-direction: row; align-items: center; justify-content: center;
+}
+.save-btn-text { font-size: 13px; font-weight: 600; color: #FFFFFF; margin-left: 6px; }
+.backup-row { flex-direction: row; margin-top: 10px; }
+.btn-soft-half {
+  flex: 1; background-color: #E8F3FF; border-radius: 8px;
+  padding-top: 10px; padding-bottom: 10px; margin-right: 8px;
+  flex-direction: row; align-items: center; justify-content: center;
+}
+.btn-soft-text { font-size: 12px; font-weight: 600; color: #165DFF; margin-left: 5px; }
+.btn-outline-half {
+  flex: 1; background-color: #FFFFFF;
+  border-width: 1px; border-style: solid; border-color: #C9CDD4;
+  border-radius: 8px; padding-top: 10px; padding-bottom: 10px;
+  flex-direction: row; align-items: center; justify-content: center;
+}
+.btn-outline-text { font-size: 12px; font-weight: 500; color: #1D2129; margin-left: 5px; }
+</style>

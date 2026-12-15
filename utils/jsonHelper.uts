@@ -1,0 +1,64 @@
+/**
+ * 安全提取大模型返回内容中的 JSON 字符串（兼容 Markdown 代码块包裹或前后空白）
+ */
+export function extractJsonText(raw: string): string {
+  let text = raw.trim()
+  if (text.startsWith('```json')) {
+    text = text.substring(7)
+  } else if (text.startsWith('```')) {
+    text = text.substring(3)
+  }
+  if (text.endsWith('```')) {
+    text = text.substring(0, text.length - 3)
+  }
+  text = text.trim()
+
+  const firstObj = text.indexOf('{')
+  const lastObj = text.lastIndexOf('}')
+  if (firstObj >= 0 && lastObj > firstObj) {
+    return text.substring(firstObj, lastObj + 1)
+  }
+  return text
+}
+
+/**
+ * 规范化 OpenAI 兼容端点 Base URL，避免重复拼接 /v1 或尾部多余斜杠
+ */
+export function buildChatCompletionsUrl(baseUrl: string): string {
+  let clean = baseUrl.trim()
+  while (clean.endsWith('/')) {
+    clean = clean.substring(0, clean.length - 1)
+  }
+  if (clean.endsWith('/chat/completions')) {
+    return clean
+  }
+  // 智谱端点本身以 /paas/v4 结尾，直接拼 /chat/completions
+  if (clean.endsWith('/v4') || clean.endsWith('/v1')) {
+    return clean + '/chat/completions'
+  }
+  return clean + '/v1/chat/completions'
+}
+
+export function buildDeepSeekToolUrl(baseUrl: string, toolPath: string): string {
+  let clean = baseUrl.trim()
+  while (clean.endsWith('/')) {
+    clean = clean.substring(0, clean.length - 1)
+  }
+  if (clean.endsWith('/v1')) {
+    return clean + toolPath
+  }
+  return clean + '/v1' + toolPath
+}
+
+export function formatTimestampLabel(ts: number): string {
+  const d = new Date(ts)
+  const month = d.getMonth() + 1
+  const day = d.getDate()
+  const hh = d.getHours()
+  const mm = d.getMinutes()
+  const mStr = month < 10 ? '0' + month.toString() : month.toString()
+  const dStr = day < 10 ? '0' + day.toString() : day.toString()
+  const hStr = hh < 10 ? '0' + hh.toString() : hh.toString()
+  const minStr = mm < 10 ? '0' + mm.toString() : mm.toString()
+  return `${mStr}-${dStr} ${hStr}:${minStr}`
+}

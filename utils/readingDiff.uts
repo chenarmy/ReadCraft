@@ -1,0 +1,310 @@
+import {
+  DiffToken,
+  ReadingDiffResult,
+  PendingReadingError,
+  ArticleLang
+} from '@/types/models.uts'
+
+type BilingualToken = {
+  raw: string
+  norm: string
+  isEn: boolean
+}
+
+export function isCjkChar(ch: string): boolean {
+  if (ch.length == 0) {
+    return false
+  }
+  const code = ch.charCodeAt(0)
+  if (code == null) {
+    return false
+  }
+  return (code >= 0x4E00 && code <= 0x9FFF) || (code >= 0x3400 && code <= 0x4DBF)
+}
+
+function isWordChar(ch: string): boolean {
+  if (ch.length == 0) {
+    return false
+  }
+  const code = ch.charCodeAt(0)
+  if (code == null) {
+    return false
+  }
+  const isUpper = code >= 65 && code <= 90
+  const isLower = code >= 97 && code <= 122
+  const isDigit = code >= 48 && code <= 57
+  return isUpper || isLower || isDigit || ch == "'" || ch == '-'
+}
+
+export function detectLanguage(text: string): ArticleLang {
+  let cjkCount = 0
+  let latinCount = 0
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charAt(i)
+    if (isCjkChar(ch)) {
+      cjkCount++
+    } else if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) {
+      latinCount++
+    }
+  }
+  if (cjkCount > 0 && latinCount >= 6) {
+    return 'MIXED'
+  }
+  if (cjkCount >= latinCount) {
+    return 'ZH'
+  }
+  return 'EN'
+}
+
+export function splitSentences(text: string): Array<string> {
+  const result: Array<string> = []
+  let current = ''
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charAt(i)
+    if (ch == '\r') {
+      continue
+    }
+    if (ch == '\n') {
+      const trimmed = current.trim()
+      if (trimmed.length > 0) {
+        result.push(trimmed)
+      }
+      current = ''
+      continue
+    }
+    current = current + ch
+    if (ch == '。' || ch == '！' || ch == '？' || ch == '.' || ch == '!' || ch == '?') {
+      const nextCh = i + 1 < text.length ? text.charAt(i + 1) : ''
+      if (ch == '.' && nextCh >= '0' && nextCh <= '9') {
+        continue
+      }
+      const trimmed = current.trim()
+      if (trimmed.length > 0) {
+        result.push(trimmed)
+      }
+      current = ''
+    }
+  }
+  const tail = current.trim()
+  if (tail.length > 0) {
+    result.push(tail)
+  }
+  return result
+}
+
+export function tokenizeBilingual(text: string): Array<BilingualToken> {
+  const tokens: Array<BilingualToken> = []
+  let i = 0
+  while (i < text.length) {
+    const ch = text.charAt(i)
+    if (isCjkChar(ch)) {
+      tokens.push({ raw: ch, norm: ch, isEn: false })
+      i++
+    } else if (isWordChar(ch) && ch != '-') {
+      let j = i
+      while (j < text.length && isWordChar(text.charAt(j))) {
+        j++
+      }
+      let word = text.substring(i, j)
+      while (word.startsWith("'") || word.startsWith('-')) {
+        word = word.substring(1)
+      }
+      while (word.endsWith("'") || word.endsWith('-')) {
+        word = word.substring(0, word.length - 1)
+      }
+      if (word.length > 0) {
+        tokens.push({ raw: word, norm: word.toLowerCase(), isEn: true })
+      }
+      i = j
+    } else {
+      i++
+    }
+  }
+  return tokens
+}
+
+export function computeReadingDiff(expectedText: string, actualText: string): ReadingDiffResult {
+  const exp = tokenizeBilingual(expectedText)
+  const act = tokenizeBilingual(actualText)
+  const m = exp.length
+  const n = act.length
+
+  const dp: Array<Array<number>> = []
+  for (let r = 0; r <= m; r++) {
+    const row: Array<number> = []
+    for (let c = 0; c <= n; c++) {
+      row.push(0)
+    }
+    dp.push(row)
+  }
+
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      if (exp[i].norm == act[j].norm) {
+        dp[i][j] = dp[i + 1][j + 1] + 1
+      } else {
+        dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1]
+      }
+    }
+  }
+
+  const rawOps: Array<DiffToken> = []
+  let i = 0
+  let j = 0
+  while (i < m && j < n) {
+    if (exp[i].norm == act[j].norm) {
+      rawOps.push({ type: 'OK', expected: exp[i].raw, actual: act[j].raw, isEn: exp[i].isEn })
+      i++
+      j++
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      rawOps.push({ type: 'MISS', expected: exp[i].raw, actual: '', isEn: exp[i].isEn })
+      i++
+    } else {
+      rawOps.push({ type: 'EXTRA', expected: '', actual: act[j].raw, isEn: act[j].isEn })
+      j++
+    }
+  }
+  while (i < m) {
+    rawOps.push({ type: 'MISS', expected: exp[i].raw, actual: '', isEn: exp[i].isEn })
+    i++
+  }
+  while (j < n) {
+    rawOps.push({ type: 'EXTRA', expected: '', actual: act[j].raw, isEn: act[j].isEn })
+    j++
+  }
+
+  // Pair contiguous MISS / EXTRA runs between OK anchors cleanly into SUB tokens
+  const ops: Array<DiffToken> = []
+  let k = 0
+  while (k < rawOps.length) {
+    if (rawOps[k].type == 'OK') {
+      ops.push(rawOps[k])
+      k++
+      continue
+    }
+    const misses: Array<DiffToken> = []
+    const extras: Array<DiffToken> = []
+    while (k < rawOps.length && rawOps[k].type != 'OK') {
+      if (rawOps[k].type == 'MISS') {
+        misses.push(rawOps[k])
+      } else {
+        extras.push(rawOps[k])
+      }
+      k++
+    }
+    const pairCount = misses.length < extras.length ? misses.length : extras.length
+    for (let p = 0; p < pairCount; p++) {
+      ops.push({
+        type: 'SUB',
+        expected: misses[p].expected,
+        actual: extras[p].actual,
+        isEn: misses[p].isEn
+      })
+    }
+    for (let p = pairCount; p < misses.length; p++) {
+      ops.push(misses[p])
+    }
+    for (let p = pairCount; p < extras.length; p++) {
+      ops.push(extras[p])
+    }
+  }
+
+  let ok = 0
+  let miss = 0
+  let sub = 0
+  let extra = 0
+  for (let idx = 0; idx < ops.length; idx++) {
+    const t = ops[idx].type
+    if (t == 'OK') ok++
+    else if (t == 'MISS') miss++
+    else if (t == 'SUB') sub++
+    else extra++
+  }
+
+  const denom = m + extra > 0 ? m + extra : 1
+  let accuracy = Math.round((ok * 100) / denom)
+  if (accuracy < 0) accuracy = 0
+  if (accuracy > 100) accuracy = 100
+
+  const completeness = m == 0 ? 100 : Math.round(((ok + sub) * 100) / m)
+
+  return {
+    ops,
+    ok,
+    miss,
+    sub,
+    extra,
+    totalExpected: m,
+    accuracy,
+    completeness
+  }
+}
+
+export function detectErrorSentences(
+  expectedText: string,
+  actualText: string,
+  pageIndex: number,
+  sentenceOffset: number
+): Array<PendingReadingError> {
+  const sentences = splitSentences(expectedText)
+  if (sentences.length == 0) {
+    return []
+  }
+
+  const diff = computeReadingDiff(expectedText, actualText)
+  const tokenSentMap: Array<number> = []
+  for (let sIdx = 0; sIdx < sentences.length; sIdx++) {
+    const toks = tokenizeBilingual(sentences[sIdx])
+    for (let t = 0; t < toks.length; t++) {
+      tokenSentMap.push(sIdx)
+    }
+  }
+
+  const errDetails: Array<Array<string>> = []
+  for (let sIdx = 0; sIdx < sentences.length; sIdx++) {
+    errDetails.push([])
+  }
+
+  let expCursor = 0
+  const maxCursor = tokenSentMap.length > 0 ? tokenSentMap.length - 1 : 0
+  for (let idx = 0; idx < diff.ops.length; idx++) {
+    const op = diff.ops[idx]
+    const safeCursor = expCursor <= maxCursor ? expCursor : maxCursor
+    const sIdx = tokenSentMap.length > 0 ? tokenSentMap[safeCursor] : 0
+    if (op.type == 'OK') {
+      expCursor++
+    } else if (op.type == 'MISS') {
+      errDetails[sIdx].push(`漏读「${op.expected}」`)
+      expCursor++
+    } else if (op.type == 'SUB') {
+      errDetails[sIdx].push(`误读「${op.expected} → ${op.actual}」`)
+      expCursor++
+    } else {
+      errDetails[sIdx].push(`多读「${op.actual}」`)
+    }
+  }
+
+  const out: Array<PendingReadingError> = []
+  for (let sIdx = 0; sIdx < sentences.length; sIdx++) {
+    const list = errDetails[sIdx]
+    if (list.length > 0) {
+      let summary = ''
+      const limit = list.length < 3 ? list.length : 3
+      for (let d = 0; d < limit; d++) {
+        summary = summary + (d > 0 ? ' · ' : '') + list[d]
+      }
+      if (list.length > 3) {
+        summary = summary + ` 等${list.length}处`
+      }
+      out.push({
+        sentenceIndex: sentenceOffset + sIdx,
+        pageIndex,
+        text: sentences[sIdx],
+        summary,
+        resolved: false,
+        lastVerifyAccuracy: 0
+      })
+    }
+  }
+  return out
+}

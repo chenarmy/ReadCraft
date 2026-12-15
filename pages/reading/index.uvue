@@ -1,0 +1,576 @@
+<template>
+  <view class="page">
+    <view class="top-bar">
+      <view class="top-bar-left">
+        <text class="page-title">阅读训练</text>
+        <text class="page-sub">拍照记文 · 录音查错 · 复读验证</text>
+      </view>
+      <view class="arco-btn-primary" @click="goCapture">
+        <ArcoIcon name="plus" tone="white" :size="15" />
+        <text class="arco-btn-primary-text">录文</text>
+      </view>
+    </view>
+
+    <scroll-view
+      class="scroll-area"
+      direction="vertical"
+      @scrolltolower="loadMoreArticles"
+    >
+      <view class="body-pad">
+        <!-- Arco Brand Hero Card -->
+        <view class="hero-card">
+          <view class="hero-top">
+            <view class="hero-top-left">
+              <text class="hero-title">专注阅读训练台</text>
+              <text class="hero-sub">DeepSeek ASR + OCR · 数据 100% 本地存储</text>
+            </view>
+            <view class="hero-pill">
+              <ArcoIcon name="clock" tone="white" :size="13" />
+              <text class="hero-pill-text">今日复习 {{ dueCount }}</text>
+            </view>
+          </view>
+          <view class="hero-stats">
+            <view class="hero-stat-box">
+              <text class="hero-stat-val">{{ allArticles.length }}</text>
+              <text class="hero-stat-label">本地文章</text>
+            </view>
+            <view class="hero-stat-box">
+              <text class="hero-stat-val">{{ pendingSentenceTotal }}</text>
+              <text class="hero-stat-label">待验错句</text>
+            </view>
+            <view class="hero-stat-box">
+              <text class="hero-stat-val">{{ avgAccuracy }}%</text>
+              <text class="hero-stat-label">平均准确度</text>
+            </view>
+          </view>
+        </view>
+
+        <!-- Filter Bar -->
+        <scroll-view class="chip-scroll" direction="horizontal" :show-scrollbar="false">
+          <view class="chip-row">
+            <view
+              class="chip"
+              :class="activeFilter == 'all' ? 'chip-active' : ''"
+              @click="changeFilter('all')"
+            >
+              <text class="chip-text" :class="activeFilter == 'all' ? 'chip-text-active' : ''">全部 ({{ allArticles.length }})</text>
+            </view>
+            <view
+              class="chip"
+              :class="activeFilter == 'pending' ? 'chip-active' : ''"
+              @click="changeFilter('pending')"
+            >
+              <text class="chip-text" :class="activeFilter == 'pending' ? 'chip-text-active' : ''">待复读验证 ({{ pendingArticleCount }})</text>
+            </view>
+            <view
+              class="chip"
+              :class="activeFilter == 'due' ? 'chip-active' : ''"
+              @click="changeFilter('due')"
+            >
+              <text class="chip-text" :class="activeFilter == 'due' ? 'chip-text-active' : ''">今日复习 ({{ dueCount }})</text>
+            </view>
+            <view
+              class="chip"
+              :class="activeFilter == 'passed' ? 'chip-active' : ''"
+              @click="changeFilter('passed')"
+            >
+              <text class="chip-text" :class="activeFilter == 'passed' ? 'chip-text-active' : ''">已通关 ({{ passedArticleCount }})</text>
+            </view>
+          </view>
+        </scroll-view>
+
+        <!-- Empty State -->
+        <view v-if="pagedArticles.list.length == 0" class="empty-card">
+          <ArcoIcon name="book" tone="muted" :size="32" />
+          <text class="empty-title">该分类暂无文章</text>
+          <text class="empty-sub">拍照书页或导入 PDF / Word 文档，立即开始阅读训练</text>
+          <view class="arco-btn-primary" @click="goCapture">
+            <text class="arco-btn-primary-text">立即拍照录文</text>
+          </view>
+        </view>
+
+        <!-- Paginated Article Cards -->
+        <view
+          v-for="art in pagedArticles.list"
+          :key="art.id"
+          class="article-card"
+          @click="openPractice(art.id)"
+        >
+          <view class="article-top">
+            <text class="article-title">{{ art.title }}</text>
+            <view v-if="art.status == 'PASSED'" class="tag-success">
+              <text class="tag-success-text">已通关</text>
+            </view>
+            <view v-else-if="countPending(art) > 0" class="tag-warning">
+              <text class="tag-warning-text">待验 {{ countPending(art) }} 句</text>
+            </view>
+            <view v-else class="tag-primary">
+              <text class="tag-primary-text">新录入</text>
+            </view>
+          </view>
+
+          <view class="tag-row">
+            <view class="tag-gray">
+              <text class="tag-gray-text">{{ langLabel(art.lang) }}</text>
+            </view>
+            <view class="tag-gray">
+              <text class="tag-gray-text">{{ art.tag }}</text>
+            </view>
+            <view v-if="art.pages.length > 1" class="tag-primary">
+              <text class="tag-primary-text">共 {{ art.pages.length }} 页</text>
+            </view>
+            <view v-if="isDue(art)" class="tag-primary">
+              <text class="tag-primary-text">{{ reviewLabel(art) }}</text>
+            </view>
+          </view>
+
+          <text class="article-excerpt" :lines="2">{{ art.content }}</text>
+
+          <view class="article-footer">
+            <text class="article-meta">{{ sessionSummary(art) }}</text>
+            <text class="article-action">{{ countPending(art) > 0 ? '去复读验证 →' : '开始训练 →' }}</text>
+          </view>
+        </view>
+
+        <!-- Pagination Footer -->
+        <PaginationBar
+          v-if="pagedArticles.total > 0"
+          mode="loadmore"
+          :page="pagedArticles.page"
+          :totalPages="pagedArticles.totalPages"
+          :total="pagedArticles.total"
+          :shownCount="pagedArticles.list.length"
+          :hasMore="pagedArticles.hasMore"
+          @load-more="loadMoreArticles"
+        />
+      </view>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+import PaginationBar from '@/components/PaginationBar.uvue'
+import { ArticleItem, PageResult } from '@/types/models.uts'
+import { loadArticles, loadSettings } from '@/services/storage.uts'
+import {
+  paginateList,
+  isDueForEbbinghausReview,
+  getEbbinghausLabel
+} from '@/utils/pagination.uts'
+
+const allArticles = ref<Array<ArticleItem>>([])
+const activeFilter = ref<string>('all')
+const currentPage = ref<number>(1)
+const pageSize = ref<number>(10)
+const nowMs = ref<number>(Date.now())
+
+function refreshData(): void {
+  nowMs.value = Date.now()
+  const settings = loadSettings()
+  pageSize.value = settings.listPageSize > 0 ? settings.listPageSize : 10
+  allArticles.value = loadArticles()
+}
+
+onShow(() => {
+  refreshData()
+})
+
+function countPending(art: ArticleItem): number {
+  let c = 0
+  for (let i = 0; i < art.pendingErrors.length; i++) {
+    if (!art.pendingErrors[i].resolved) {
+      c++
+    }
+  }
+  return c
+}
+
+function isDue(art: ArticleItem): boolean {
+  return isDueForEbbinghausReview(art.lastPassedAt, art.reviewStage, nowMs.value)
+}
+
+function reviewLabel(art: ArticleItem): string {
+  return getEbbinghausLabel(art.lastPassedAt, art.reviewStage, nowMs.value)
+}
+
+function langLabel(lang: string): string {
+  if (lang == 'ZH') return '中文'
+  if (lang == 'EN') return '英文'
+  return '中英混合'
+}
+
+function sessionSummary(art: ArticleItem): string {
+  if (art.sessions.length == 0) {
+    return '尚未开始朗读'
+  }
+  const latest = art.sessions[art.sessions.length - 1]
+  return `最近准确度 ${latest.accuracy}% · 练过 ${art.sessions.length} 次`
+}
+
+const pendingSentenceTotal = computed((): number => {
+  let sum = 0
+  for (let i = 0; i < allArticles.value.length; i++) {
+    sum = sum + countPending(allArticles.value[i])
+  }
+  return sum
+})
+
+const pendingArticleCount = computed((): number => {
+  let c = 0
+  for (let i = 0; i < allArticles.value.length; i++) {
+    if (allArticles.value[i].status != 'PASSED') c++
+  }
+  return c
+})
+
+const passedArticleCount = computed((): number => {
+  return allArticles.value.length - pendingArticleCount.value
+})
+
+const dueCount = computed((): number => {
+  let c = 0
+  for (let i = 0; i < allArticles.value.length; i++) {
+    if (isDue(allArticles.value[i])) c++
+  }
+  return c
+})
+
+const avgAccuracy = computed((): number => {
+  let sum = 0
+  let cnt = 0
+  for (let i = 0; i < allArticles.value.length; i++) {
+    const sess = allArticles.value[i].sessions
+    for (let j = 0; j < sess.length; j++) {
+      sum = sum + sess[j].accuracy
+      cnt++
+    }
+  }
+  return cnt == 0 ? 0 : Math.round(sum / cnt)
+})
+
+const filteredArticles = computed((): Array<ArticleItem> => {
+  const out: Array<ArticleItem> = []
+  for (let i = 0; i < allArticles.value.length; i++) {
+    const art = allArticles.value[i]
+    if (activeFilter.value == 'pending' && art.status == 'PASSED') continue
+    if (activeFilter.value == 'passed' && art.status != 'PASSED') continue
+    if (activeFilter.value == 'due' && !isDue(art)) continue
+    out.push(art)
+  }
+  return out
+})
+
+const pagedArticles = computed((): PageResult<ArticleItem> => {
+  return paginateList<ArticleItem>(filteredArticles.value, currentPage.value, pageSize.value, true)
+})
+
+function changeFilter(nextFilter: string): void {
+  activeFilter.value = nextFilter
+  currentPage.value = 1
+}
+
+function loadMoreArticles(): void {
+  if (pagedArticles.value.hasMore) {
+    currentPage.value = currentPage.value + 1
+  }
+}
+
+function goCapture(): void {
+  uni.navigateTo({ url: '/pages/reading/capture' })
+}
+
+function openPractice(articleId: string): void {
+  uni.navigateTo({ url: `/pages/reading/practice?id=${articleId}` })
+}
+</script>
+
+<style>
+.page {
+  flex: 1;
+  background-color: #F2F3F5;
+}
+.top-bar {
+  background-color: #FFFFFF;
+  padding-top: 10px;
+  padding-bottom: 12px;
+  padding-left: 16px;
+  padding-right: 16px;
+  border-bottom-width: 1px;
+  border-bottom-style: solid;
+  border-bottom-color: #E5E6EB;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.top-bar-left {
+  flex: 1;
+}
+.page-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #1D2129;
+}
+.page-sub {
+  font-size: 11px;
+  color: #86909C;
+  margin-top: 2px;
+}
+.arco-btn-primary {
+  background-color: #165DFF;
+  border-radius: 6px;
+  padding-top: 7px;
+  padding-bottom: 7px;
+  padding-left: 12px;
+  padding-right: 12px;
+  flex-direction: row;
+  align-items: center;
+}
+.arco-btn-primary-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: #FFFFFF;
+  margin-left: 4px;
+}
+.scroll-area {
+  flex: 1;
+}
+.body-pad {
+  padding-top: 12px;
+  padding-bottom: 24px;
+  padding-left: 14px;
+  padding-right: 14px;
+}
+.hero-card {
+  background-color: #165DFF;
+  border-radius: 12px;
+  padding-top: 14px;
+  padding-bottom: 14px;
+  padding-left: 14px;
+  padding-right: 14px;
+  margin-bottom: 12px;
+}
+.hero-top {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.hero-top-left {
+  flex: 1;
+}
+.hero-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+.hero-sub {
+  font-size: 11px;
+  color: #D6E4FF;
+  margin-top: 2px;
+}
+.hero-pill {
+  background-color: rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  padding-left: 8px;
+  padding-right: 8px;
+  flex-direction: row;
+  align-items: center;
+}
+.hero-pill-text {
+  font-size: 11px;
+  color: #FFFFFF;
+  margin-left: 4px;
+}
+.hero-stats {
+  flex-direction: row;
+  margin-top: 12px;
+}
+.hero-stat-box {
+  flex: 1;
+  background-color: rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  align-items: center;
+  margin-right: 6px;
+}
+.hero-stat-val {
+  font-size: 18px;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+.hero-stat-label {
+  font-size: 10px;
+  color: #E8F3FF;
+  margin-top: 2px;
+}
+.chip-scroll {
+  height: 36px;
+  margin-bottom: 10px;
+}
+.chip-row {
+  flex-direction: row;
+  align-items: center;
+}
+.chip {
+  background-color: #FFFFFF;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  border-radius: 6px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 11px;
+  padding-right: 11px;
+  margin-right: 8px;
+}
+.chip-active {
+  background-color: #E8F3FF;
+  border-color: #BEDAFF;
+}
+.chip-text {
+  font-size: 12px;
+  color: #4E5969;
+}
+.chip-text-active {
+  color: #165DFF;
+  font-weight: 600;
+}
+.empty-card {
+  background-color: #FFFFFF;
+  border-radius: 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  padding-top: 30px;
+  padding-bottom: 30px;
+  padding-left: 16px;
+  padding-right: 16px;
+  align-items: center;
+}
+.empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1D2129;
+  margin-top: 8px;
+}
+.empty-sub {
+  font-size: 12px;
+  color: #86909C;
+  margin-top: 4px;
+  margin-bottom: 14px;
+}
+.article-card {
+  background-color: #FFFFFF;
+  border-radius: 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  padding-top: 14px;
+  padding-bottom: 12px;
+  padding-left: 14px;
+  padding-right: 14px;
+  margin-bottom: 10px;
+}
+.article-top {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.article-title {
+  flex: 1;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1D2129;
+  margin-right: 8px;
+}
+.tag-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.tag-primary {
+  background-color: #E8F3FF;
+  border-radius: 4px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-left: 7px;
+  padding-right: 7px;
+  margin-right: 6px;
+  margin-bottom: 4px;
+}
+.tag-primary-text {
+  font-size: 11px;
+  color: #165DFF;
+  font-weight: 500;
+}
+.tag-success {
+  background-color: #E8FFEA;
+  border-radius: 4px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-left: 7px;
+  padding-right: 7px;
+}
+.tag-success-text {
+  font-size: 11px;
+  color: #00B42A;
+  font-weight: 600;
+}
+.tag-warning {
+  background-color: #FFF7E8;
+  border-radius: 4px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-left: 7px;
+  padding-right: 7px;
+}
+.tag-warning-text {
+  font-size: 11px;
+  color: #FF7D00;
+  font-weight: 600;
+}
+.tag-gray {
+  background-color: #F2F3F5;
+  border-radius: 4px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-left: 7px;
+  padding-right: 7px;
+  margin-right: 6px;
+  margin-bottom: 4px;
+}
+.tag-gray-text {
+  font-size: 11px;
+  color: #4E5969;
+}
+.article-excerpt {
+  font-size: 12px;
+  color: #4E5969;
+  line-height: 1.6;
+  margin-top: 6px;
+  margin-bottom: 8px;
+}
+.article-footer {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  border-top-width: 1px;
+  border-top-style: solid;
+  border-top-color: #F2F3F5;
+  padding-top: 8px;
+}
+.article-meta {
+  font-size: 11px;
+  color: #86909C;
+}
+.article-action {
+  font-size: 12px;
+  font-weight: 600;
+  color: #165DFF;
+}
+</style>

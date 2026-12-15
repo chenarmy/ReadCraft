@@ -1,0 +1,150 @@
+<template>
+  <view class="pager-wrap">
+    <view v-if="mode == 'loadmore'" class="loadmore-row">
+      <view v-if="hasMore" class="loadmore-btn" @click="handleLoadMore">
+        <text class="loadmore-btn-text">加载更多（已显示 {{ shownCount }} / {{ total }}）</text>
+      </view>
+      <text v-else class="pager-hint">已加载全部共 {{ total }} 条记录</text>
+    </view>
+
+    <view v-else class="page-nav-row">
+      <view
+        class="page-nav-btn"
+        :class="page <= 1 ? 'page-nav-btn-disabled' : ''"
+        @click="handlePrev"
+      >
+        <text class="page-nav-btn-text" :class="page <= 1 ? 'page-nav-text-disabled' : ''">上一页</text>
+      </view>
+
+      <view class="page-indicator">
+        <text class="page-indicator-text">第 {{ page }} / {{ totalPages }} 页</text>
+        <text v-if="subtitle.length > 0" class="page-indicator-sub">{{ subtitle }}</text>
+      </view>
+
+      <view
+        class="page-nav-btn"
+        :class="page >= totalPages ? 'page-nav-btn-disabled' : ''"
+        @click="handleNext"
+      >
+        <text class="page-nav-btn-text" :class="page >= totalPages ? 'page-nav-text-disabled' : ''">下一页</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="uts">
+const props = withDefaults(defineProps<{
+  mode?: string
+  page: number
+  totalPages: number
+  total: number
+  shownCount?: number
+  hasMore?: boolean
+  subtitle?: string
+}>(), {
+  mode: 'loadmore',
+  shownCount: 0,
+  hasMore: false,
+  subtitle: ''
+})
+
+const emit = defineEmits<{
+  (e: 'load-more'): void
+  (e: 'change', nextPage: number): void
+}>()
+
+function handleLoadMore(): void {
+  if (props.hasMore) {
+    emit('load-more')
+  }
+}
+
+function handlePrev(): void {
+  if (props.page > 1) {
+    emit('change', props.page - 1)
+  }
+}
+
+function handleNext(): void {
+  if (props.page < props.totalPages) {
+    emit('change', props.page + 1)
+  }
+}
+</script>
+
+<style>
+.pager-wrap {
+  padding-top: 8px;
+  padding-bottom: 12px;
+}
+.loadmore-row {
+  align-items: center;
+  justify-content: center;
+}
+.loadmore-btn {
+  background-color: #FFFFFF;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  border-radius: 8px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  padding-left: 18px;
+  padding-right: 18px;
+}
+.loadmore-btn-text {
+  font-size: 12px;
+  color: #165DFF;
+  font-weight: 500;
+}
+.pager-hint {
+  font-size: 12px;
+  color: #86909C;
+}
+.page-nav-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  background-color: #FFFFFF;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  border-radius: 10px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.page-nav-btn {
+  background-color: #E8F3FF;
+  border-radius: 6px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 12px;
+  padding-right: 12px;
+}
+.page-nav-btn-disabled {
+  background-color: #F2F3F5;
+}
+.page-nav-btn-text {
+  font-size: 12px;
+  color: #165DFF;
+  font-weight: 600;
+}
+.page-nav-text-disabled {
+  color: #C9CDD4;
+}
+.page-indicator {
+  align-items: center;
+}
+.page-indicator-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1D2129;
+}
+.page-indicator-sub {
+  font-size: 10px;
+  color: #86909C;
+  margin-top: 2px;
+}
+</style>

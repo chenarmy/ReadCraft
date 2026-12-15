@@ -1,0 +1,87 @@
+# 读伴 ReadCraft（uni-app x 个人阅读训练软件）
+
+一款基于 **uni-app x**（`.uvue` + 强类型 `.uts` 原生渲染）与 **Arco Design + IconBox** 视觉风格打造的个人阅读训练与作业检查学习软件。所有文章、录音、批改记录与 API Key **100% 本地保存**。
+
+---
+
+## 核心功能
+
+1. **拍照 / 文档录文与多页分页建档**
+   - 支持拍照识文、相册选图、续拍多页。
+   - 接入 **DeepSeek 专用 OCR**（`POST https://api.deepseek.com/v1/tools/ocr`，支持 `text_recognition` 普通文字提取与 `rich_layout_recognition` 富文本版面还原，按页返回不占对话上下文）及多模态视觉模型（`deepseek-flash` / 智谱 `glm-4.6v`）。
+2. **沉浸式阅读训练与录音查错闭环**
+   - 支持 **原文跟读 / 首字提示 / 全遮背诵 + 长按偷看原文**。
+   - **长文自动分页训练**：按 OCR 原页或自定义每页句数（默认 5 句/页）分页切换，天然适配 DeepSeek ASR 单段 120s 限制。
+   - 录制 16kHz 单声道 WAV 后直传 **DeepSeek 专用 ASR**（`POST https://api.deepseek.com/v1/tools/asr`），本地毫秒级中英文 LCS 逐字词比对，高亮标出 **读对 / 漏读 / 错读 / 多读**，支持录音回放与 AI 深度点评。
+   - **错句靶向复读验证**：自动提取错句队列，逐句重录验证，达标（默认 ≥95%）自动销项，全部清零即标记「已通关」并按本地艾宾浩斯周期提醒复习。
+3. **拍照检查作业 & 复习本**
+   - 支持 **多模态视觉直批**（`deepseek-flash` / 智谱 `glm-4.6v`）与 **DeepSeek OCR + 推理模型批改**双通道。
+   - 结构化分题解析 + 一键收藏至本地复习本（按学科筛选、标记已掌握）。
+4. **全列表分页优化**
+   - 文章库、长文章阅读页、错句验证列表、朗读历史轨迹、作业批改历史、单份作业题目解析、复习本均内置统一 `PaginationBar` 分页组件与触底加载更多。
+5. **双大模型配置中心（DeepSeek & 智谱 GLM Coding Plan）**
+   - 内置 **DeepSeek**（`https://api.deepseek.com`）与 **智谱 GLM Coding Plan**（`https://open.bigmodel.cn/api/coding/paas/v4`，可一键切换标准端点 `https://open.bigmodel.cn/api/paas/v4`）。
+   - 支持分场景路由、一键测速、本地 JSON 备份与剪贴板恢复。
+
+---
+
+## 目录结构
+
+```text
+.
+├── manifest.json                 # uni-app x 配置与 Android 相机/录音权限
+├── pages.json                    # 4 TabBar 与页面路由
+├── uni.scss                      # Arco Design 色彩与圆角变量
+├── App.uvue / main.uts           # 应用入口
+├── components/
+│   ├── ArcoIcon.uvue             # Arco IconBox 线性矢量图标组件
+│   └── PaginationBar.uvue        # 统一列表加载更多 & 多页切换分页组件
+├── pages/
+│   ├── reading/                  # 阅读训练主页、拍照/多页OCR录文、训练台与复读验证
+│   ├── homework/                 # 拍照检查作业与分题解析
+│   ├── review/                   # 复习本（待复读错句 + 作业错题）
+│   └── settings/                 # DeepSeek / 智谱 GLM Coding Plan 配置与备份
+├── services/
+│   ├── aiClient.uts              # DeepSeek (ASR/OCR/Vision/Chat) & 智谱 GLM 客户端
+│   └── storage.uts               # 100% 本地持久化与 JSON 导入导出
+├── utils/
+│   ├── readingDiff.uts           # 中英文分词 + LCS 精确查错与错句提取
+│   ├── pagination.uts            # 列表分页、长文分页与艾宾浩斯复习计算
+│   └── jsonHelper.uts            # URL 规范化与容错 JSON 提取
+├── static/                       # Arco IconBox 140 个 SVG 图标 + 8 张 81×81 TabBar PNG
+├── prototype/index.html          # Arco Design 风格可交互 HTML 移动原型
+├── tests/run-tests.mjs           # 核心算法、分页逻辑与工程资源自动化校验
+└── .github/workflows/ci-build.yml
+```
+
+---
+
+## 零本地 Android SDK 打包 APK 指南
+
+### 方式一：HBuilderX 云打包（最简推荐，免装 Android SDK）
+1. 下载绿色免安装版 **HBuilderX**（含 uni-app x 插件）。
+2. 将本目录直接拖入 HBuilderX 打开。
+3. 点击顶部菜单 **「发行 → 原生App-云打包」**，选择 Android（可使用 DCloud 公共测试证书或自有证书），等待 2–3 分钟即可直接下载 `.apk` 安装到手机。
+
+### 方式二：GitHub Actions 自动化验证与打包
+1. 将本仓库推送到 GitHub：
+   ```bash
+   git init
+   git add .
+   git commit -m "feat: initial ReadCraft uni-app x app"
+   git branch -M main
+   git remote add origin <你的仓库地址>
+   git push -u origin main
+   ```
+2. 每次推送会自动运行 `.github/workflows/ci-build.yml` 中的算法、分页与资源完整性测试。
+3. 如需完全脱离 HBuilderX 云打包，在 HBuilderX 中导出一次「本地打包 App 资源」放入仓库 `android-shell/`（附带 DCloud Android 离线 SDK 壳工程），推送后 `build-android-offline-apk` Job 即可在 GitHub 云端自动产出 `.apk` Artifact。
+
+---
+
+## 本地运行单元测试与原型预览
+
+- **运行自动化测试**：
+  ```bash
+  npm test
+  ```
+- **浏览器预览 Arco Design 交互原型**：直接双击打开 `prototype/index.html`。

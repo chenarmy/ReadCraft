@@ -1,0 +1,1615 @@
+<template>
+  <view class="page">
+    <!-- Top Info Strip -->
+    <view v-if="article != null" class="article-header">
+      <view class="header-left">
+        <text class="header-title">{{ article!.title }}</text>
+        <text class="header-sub">{{ article!.sourceType }} · 共 {{ articlePages.length }} 段（已过 {{ passedSegmentCount }}/{{ articlePages.length }}）</text>
+      </view>
+      <view class="header-right">
+        <view class="append-mini-btn" @click="goAppendSegment">
+          <ArcoIcon name="plus" tone="primary" :size="12" />
+          <text class="append-mini-text">追加段</text>
+        </view>
+        <view v-if="article!.status == 'PASSED'" class="tag-success">
+          <text class="tag-success-text">全篇通关</text>
+        </view>
+        <view v-else class="tag-warning">
+          <text class="tag-warning-text">待验 {{ pendingCount }} 句</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 4 Segmented Sub-tabs -->
+    <view class="seg-wrap">
+      <view class="seg-bar">
+        <view class="seg-btn" :class="subTab == 'read' ? 'seg-btn-active' : ''" @click="switchSubTab('read')">
+          <text class="seg-text" :class="subTab == 'read' ? 'seg-text-active' : ''">朗读背诵</text>
+        </view>
+        <view class="seg-btn" :class="subTab == 'report' ? 'seg-btn-active' : ''" @click="switchSubTab('report')">
+          <text class="seg-text" :class="subTab == 'report' ? 'seg-text-active' : ''">查错报告</text>
+        </view>
+        <view class="seg-btn" :class="subTab == 'verify' ? 'seg-btn-active' : ''" @click="switchSubTab('verify')">
+          <text class="seg-text" :class="subTab == 'verify' ? 'seg-text-active' : ''">验证({{ pendingCount }})</text>
+        </view>
+        <view class="seg-btn" :class="subTab == 'history' ? 'seg-btn-active' : ''" @click="switchSubTab('history')">
+          <text class="seg-text" :class="subTab == 'history' ? 'seg-text-active' : ''">轨迹</text>
+        </view>
+      </view>
+    </view>
+
+    <scroll-view class="scroll-area" direction="vertical" @scrolltolower="onScrollBottom">
+      <view v-if="article != null" class="body-pad">
+
+        <!-- ================= TAB 1: READ / RECITE ================= -->
+        <view v-if="subTab == 'read'">
+          <!-- Segment Mastery Pill Bar + Paginator -->
+          <view v-if="articlePages.length > 1" class="seg-nav-card">
+            <scroll-view class="seg-pill-scroll" direction="horizontal" :show-scrollbar="false">
+              <view class="seg-pill-row">
+                <view
+                  v-for="seg in segmentProgressList"
+                  :key="seg.pageIndex"
+                  class="seg-pill"
+                  :class="readingPage == seg.pageNumber ? 'seg-pill-active' : (seg.passed ? 'seg-pill-passed' : '')"
+                  @click="onReadingPageChange(seg.pageNumber)"
+                >
+                  <text
+                    class="seg-pill-text"
+                    :class="readingPage == seg.pageNumber ? 'seg-pill-text-active' : (seg.passed ? 'seg-pill-text-passed' : '')"
+                  >
+                    第{{ seg.pageNumber }}段 {{ seg.passed ? '✓' : (seg.attemptCount > 0 ? seg.bestAccuracy + '%' : '未读') }}
+                  </text>
+                </view>
+              </view>
+            </scroll-view>
+            <PaginationBar
+              mode="pages"
+              :page="readingPage"
+              :totalPages="articlePages.length"
+              :total="articlePages.length"
+              subtitle="分段朗读 · 单段独立查错并适配 120s 录音上限"
+              @change="onReadingPageChange"
+            />
+          </view>
+
+          <view class="paper-card">
+            <view class="paper-toolbar">
+              <view class="tool-group">
+                <view class="tool-mini" :class="maskMode == 'show' ? 'tool-mini-active' : ''" @click="maskMode = 'show'">
+                  <text class="tool-mini-text" :class="maskMode == 'show' ? 'tool-mini-text-active' : ''">原文</text>
+                </view>
+                <view class="tool-mini" :class="maskMode == 'first' ? 'tool-mini-active' : ''" @click="maskMode = 'first'">
+                  <text class="tool-mini-text" :class="maskMode == 'first' ? 'tool-mini-text-active' : ''">首字提示</text>
+                </view>
+                <view class="tool-mini" :class="maskMode == 'hide' ? 'tool-mini-active' : ''" @click="maskMode = 'hide'">
+                  <text class="tool-mini-text" :class="maskMode == 'hide' ? 'tool-mini-text-active' : ''">全遮背诵</text>
+                </view>
+              </view>
+              <view class="tool-group">
+                <view class="tool-mini" @click="adjustFont(-2)">
+                  <text class="tool-mini-text">A-</text>
+                </view>
+                <view class="tool-mini" @click="adjustFont(2)">
+                  <text class="tool-mini-text">A+</text>
+                </view>
+              </view>
+            </view>
+
+            <text class="paper-text" :style="{ fontSize: fontSize + 'px' }">{{ displayReadingText }}</text>
+
+            <view v-if="maskMode != 'show'" class="peek-row">
+              <view
+                class="peek-btn"
+                @touchstart="isPeeking = true"
+                @touchend="isPeeking = false"
+                @touchcancel="isPeeking = false"
+              >
+                <ArcoIcon name="eye" tone="primary" :size="14" />
+                <text class="peek-btn-text">按住临时偷看原文</text>
+              </view>
+            </view>
+          </view>
+
+          <!-- WAV Recorder Deck -->
+          <view class="recorder-card">
+            <text class="recorder-status">
+              {{ isFullRecording ? '正在录制 WAV · ' + formattedRecordTime + ' / 01:55' : '点击开始录音，结束后自动 DeepSeek ASR 查错' }}
+            </text>
+            <view
+              class="rec-circle"
+              :class="isFullRecording ? 'rec-circle-active' : ''"
+              @click="toggleFullRecord"
+            >
+              <ArcoIcon :name="isFullRecording ? 'stop' : 'mic'" tone="white" :size="26" />
+            </view>
+            <text class="recorder-hint">16kHz 单声道 PCM WAV · POST /v1/tools/asr</text>
+            <text v-if="isBusy" class="busy-text">正在上传录音并比对字词…</text>
+          </view>
+        </view>
+
+        <!-- ================= TAB 2: DIFF REPORT ================= -->
+        <view v-if="subTab == 'report'">
+          <view v-if="latestSession == null" class="empty-card">
+            <ArcoIcon name="mic" tone="muted" :size="30" />
+            <text class="empty-title">还没有朗读记录</text>
+            <text class="empty-sub">先在「朗读背诵」录一段语音，即可生成逐字词高亮纠错报告</text>
+            <view class="arco-btn-primary" @click="switchSubTab('read')">
+              <text class="arco-btn-primary-text">去录音朗读</text>
+            </view>
+          </view>
+
+          <view v-else class="arco-card">
+            <view class="report-head">
+              <view>
+                <text class="report-time">{{ latestSession!.createdAtLabel }} · {{ latestSession!.mode }} · 第 {{ latestSession!.pageIndex + 1 }} 页</text>
+                <text class="report-acc" :class="latestSession!.accuracy >= passThreshold ? 'text-success' : 'text-primary'">
+                  {{ latestSession!.accuracy }}%
+                </text>
+              </view>
+              <view :class="latestSession!.accuracy >= passThreshold ? 'tag-success' : 'tag-warning'">
+                <text :class="latestSession!.accuracy >= passThreshold ? 'tag-success-text' : 'tag-warning-text'">
+                  {{ latestSession!.accuracy >= passThreshold ? '已达合格线' : '目标 ≥' + passThreshold + '%' }}
+                </text>
+              </view>
+            </view>
+
+            <view class="stat-grid">
+              <view class="stat-item">
+                <text class="stat-val text-success">{{ latestDiff.ok }}</text>
+                <text class="stat-key">读对</text>
+              </view>
+              <view class="stat-item">
+                <text class="stat-val text-danger">{{ latestDiff.miss }}</text>
+                <text class="stat-key">漏读</text>
+              </view>
+              <view class="stat-item">
+                <text class="stat-val text-warning">{{ latestDiff.sub }}</text>
+                <text class="stat-key">错读</text>
+              </view>
+              <view class="stat-item">
+                <text class="stat-val text-cyan">{{ latestDiff.extra }}</text>
+                <text class="stat-key">多读</text>
+              </view>
+            </view>
+
+            <!-- Local Audio Replay -->
+            <view v-if="latestSession!.audioPath.length > 0" class="player-row">
+              <view class="player-btn" @click="toggleReplay(latestSession!.audioPath)">
+                <ArcoIcon :name="playingAudioPath == latestSession!.audioPath ? 'pause' : 'play'" tone="primary" :size="15" />
+                <text class="player-btn-text">{{ playingAudioPath == latestSession!.audioPath ? '停止回放' : '回听本次录音' }}</text>
+              </view>
+              <text class="player-meta">{{ latestSession!.durationSec }}s · 语速 {{ latestSession!.wpm }}/分</text>
+            </view>
+
+            <!-- Native Flex Diff Flow -->
+            <view class="legend-row">
+              <text class="legend-ok">绿=正确</text>
+              <text class="legend-miss">红=漏读</text>
+              <text class="legend-sub">橙=错读(原→实)</text>
+              <text class="legend-extra">青=多读</text>
+            </view>
+
+            <view class="diff-flow">
+              <view v-for="(op, idx) in latestDiff.ops" :key="idx" class="diff-token-wrap">
+                <text v-if="op.type == 'OK'" class="tok-ok">{{ op.expected }}{{ op.isEn ? ' ' : '' }}</text>
+                <text v-else-if="op.type == 'MISS'" class="tok-miss">{{ op.expected }}</text>
+                <text v-else-if="op.type == 'SUB'" class="tok-sub">{{ op.expected }}→{{ op.actual }}</text>
+                <text v-else class="tok-extra">+{{ op.actual }}</text>
+              </view>
+            </view>
+
+            <!-- Transcript Fine-Tune -->
+            <text class="field-label">ASR 转写文本（可微调后重算 Diff）</text>
+            <textarea class="arco-textarea-sm" v-model="editableTranscript" />
+            <view class="inline-actions">
+              <view class="btn-outline-sm" @click="recalculateFromEditedTranscript">
+                <text class="btn-outline-sm-text">重新比对</text>
+              </view>
+              <view class="btn-soft-sm" @click="triggerAiFeedback">
+                <ArcoIcon name="sparkles" tone="primary" :size="14" />
+                <text class="btn-soft-sm-text">{{ isAiReviewing ? '分析中…' : 'AI 深度点评' }}</text>
+              </view>
+            </view>
+
+            <view v-if="latestSession!.aiFeedback.length > 0" class="ai-box">
+              <text class="ai-box-title">AI 深度纠错点评</text>
+              <text class="ai-box-body">{{ latestSession!.aiFeedback }}</text>
+            </view>
+
+            <view v-if="pendingCount > 0" class="btn-block-primary" @click="switchSubTab('verify')">
+              <ArcoIcon name="check" tone="white" :size="16" />
+              <text class="btn-block-primary-text">进入错句复读验证（剩 {{ pendingCount }} 句）</text>
+            </view>
+            <view
+              v-if="latestSession!.accuracy >= passThreshold && latestSession!.pageIndex + 1 < articlePages.length"
+              class="btn-block-success"
+              @click="goNextSegment"
+            >
+              <ArcoIcon name="check" tone="white" :size="16" />
+              <text class="btn-block-primary-text">本段通过 · 进入第 {{ latestSession!.pageIndex + 2 }} 段朗读 →</text>
+            </view>
+            <view class="btn-block-outline" @click="switchSubTab('read')">
+              <ArcoIcon name="refresh" tone="default" :size="15" />
+              <text class="btn-block-outline-text">本段再读一遍对比进步</text>
+            </view>
+          </view>
+        </view>
+
+        <!-- ================= TAB 3: TARGETED SENTENCE VERIFICATION (PAGINATED) ================= -->
+        <view v-if="subTab == 'verify'">
+          <view v-if="article!.pendingErrors.length == 0" class="empty-card">
+            <ArcoIcon name="check" tone="success" :size="32" />
+            <text class="empty-title">当前无待验证错句</text>
+            <text class="empty-sub">你可以切换「全遮背诵」再次脱稿挑战整篇文章</text>
+            <view class="arco-btn-primary" @click="switchSubTab('read')">
+              <text class="arco-btn-primary-text">返回朗读台</text>
+            </view>
+          </view>
+
+          <view v-else>
+            <view class="verify-summary">
+              <view class="verify-summary-row">
+                <text class="verify-summary-title">错句靶向销项进度</text>
+                <text class="verify-summary-count">{{ resolvedCount }} / {{ article!.pendingErrors.length }} 句</text>
+              </view>
+              <text class="verify-summary-sub">单句重录准确度 ≥ {{ passThreshold }}% 自动销项，全部清零即整篇通关</text>
+            </view>
+
+            <view
+              v-for="(err, idx) in pagedPendingErrors.list"
+              :key="err.sentenceIndex"
+              class="verify-card"
+              :class="err.resolved ? 'verify-card-done' : ''"
+            >
+              <view class="verify-card-top">
+                <view :class="err.resolved ? 'tag-success' : 'tag-warning'">
+                  <text :class="err.resolved ? 'tag-success-text' : 'tag-warning-text'">
+                    {{ err.resolved ? '已验证通过 (' + err.lastVerifyAccuracy + '%)' : '第 ' + (err.pageIndex + 1) + ' 页 · 第 ' + (err.sentenceIndex + 1) + ' 句' }}
+                  </text>
+                </view>
+                <view v-if="err.resolved" class="tool-mini" @click="reopenError(err.sentenceIndex)">
+                  <text class="tool-mini-text">重测</text>
+                </view>
+              </view>
+
+              <text class="verify-sent-text">{{ err.text }}</text>
+              <text class="verify-err-desc" :class="err.resolved ? 'text-success' : 'text-danger'">
+                {{ err.resolved ? '上次错处已在复读中完全修复' : '上次错处：' + err.summary }}
+              </text>
+
+              <view
+                v-if="!err.resolved"
+                class="verify-rec-btn"
+                :class="recordingSentenceIndex == err.sentenceIndex ? 'verify-rec-btn-stop' : ''"
+                @click="toggleSentenceRecord(err.sentenceIndex)"
+              >
+                <ArcoIcon :name="recordingSentenceIndex == err.sentenceIndex ? 'stop' : 'mic'" tone="white" :size="15" />
+                <text class="verify-rec-btn-text">
+                  {{ recordingSentenceIndex == err.sentenceIndex ? '停止录音并验证 (' + formattedRecordTime + ')' : '录音复读验证此句' }}
+                </text>
+              </view>
+            </view>
+
+            <PaginationBar
+              mode="loadmore"
+              :page="pagedPendingErrors.page"
+              :totalPages="pagedPendingErrors.totalPages"
+              :total="pagedPendingErrors.total"
+              :shownCount="pagedPendingErrors.list.length"
+              :hasMore="pagedPendingErrors.hasMore"
+              @load-more="loadMoreVerifyErrors"
+            />
+          </view>
+        </view>
+
+        <!-- ================= TAB 4: HISTORY (PAGINATED) ================= -->
+        <view v-if="subTab == 'history'">
+          <view v-if="reversedSessions.length == 0" class="empty-card">
+            <ArcoIcon name="chart" tone="muted" :size="30" />
+            <text class="empty-title">暂无历史训练轨迹</text>
+            <text class="empty-sub">完成一次朗读后将在此记录准确度变化曲线与历史录音</text>
+          </view>
+
+          <view v-else>
+            <view
+              v-for="sess in pagedSessions.list"
+              :key="sess.id"
+              class="history-card"
+            >
+              <view class="history-top">
+                <text class="history-title">{{ sess.mode }} · 第 {{ sess.pageIndex + 1 }} 页 · {{ sess.accuracy }}%</text>
+                <view :class="sess.accuracy >= passThreshold ? 'tag-success' : 'tag-warning'">
+                  <text :class="sess.accuracy >= passThreshold ? 'tag-success-text' : 'tag-warning-text'">
+                    {{ sess.errorCount == 0 ? '零错误' : sess.errorCount + ' 处错误' }}
+                  </text>
+                </view>
+              </view>
+              <view class="history-bottom">
+                <text class="history-meta">{{ sess.createdAtLabel }} · {{ sess.durationSec }}s · {{ sess.wpm }}/分</text>
+                <view v-if="sess.audioPath.length > 0" class="tool-mini" @click="toggleReplay(sess.audioPath)">
+                  <text class="tool-mini-text">{{ playingAudioPath == sess.audioPath ? '停止' : '回听录音' }}</text>
+                </view>
+              </view>
+            </view>
+
+            <PaginationBar
+              mode="loadmore"
+              :page="pagedSessions.page"
+              :totalPages="pagedSessions.totalPages"
+              :total="pagedSessions.total"
+              :shownCount="pagedSessions.list.length"
+              :hasMore="pagedSessions.hasMore"
+              @load-more="loadMoreHistory"
+            />
+          </view>
+        </view>
+
+      </view>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed } from 'vue'
+import { onLoad, onUnload } from '@dcloudio/uni-app'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+import PaginationBar from '@/components/PaginationBar.uvue'
+import {
+  ArticleItem,
+  ArticlePageBlock,
+  SegmentProgress,
+  ReadingSession,
+  ReadingDiffResult,
+  PendingReadingError,
+  PageResult
+} from '@/types/models.uts'
+import {
+  getArticleById,
+  upsertArticle,
+  loadSettings
+} from '@/services/storage.uts'
+import {
+  transcribeAudioWithDeepSeek,
+  analyzeReadingErrorsWithAi,
+  resolveProfile,
+  AsrResult
+} from '@/services/aiClient.uts'
+import {
+  computeReadingDiff,
+  detectErrorSentences,
+  tokenizeBilingual
+} from '@/utils/readingDiff.uts'
+import {
+  buildArticlePages,
+  paginateList,
+  computeSegmentProgressList
+} from '@/utils/pagination.uts'
+import { formatTimestampLabel } from '@/utils/jsonHelper.uts'
+
+const article = ref<ArticleItem | null>(null)
+const subTab = ref<string>('read')
+const maskMode = ref<string>('show')
+const isPeeking = ref<boolean>(false)
+const fontSize = ref<number>(16)
+const readingPage = ref<number>(1)
+const passThreshold = ref<number>(95)
+const sentencesPerPage = ref<number>(5)
+
+const verifyPage = ref<number>(1)
+const historyPage = ref<number>(1)
+
+const isFullRecording = ref<boolean>(false)
+const recordingSentenceIndex = ref<number>(-1)
+const recordSeconds = ref<number>(0)
+const isBusy = ref<boolean>(false)
+const isAiReviewing = ref<boolean>(false)
+const editableTranscript = ref<string>('')
+const playingAudioPath = ref<string>('')
+
+let recordIntervalId: number = -1
+let activeRecordMode: string = 'none'
+let activeTargetSentence: number = -1
+let recorderManager: RecorderManager | null = null
+let audioContext: InnerAudioContext | null = null
+
+onLoad((options) => {
+  const settings = loadSettings()
+  passThreshold.value = settings.passThreshold
+  sentencesPerPage.value = settings.sentencesPerPage
+
+  const id = options['id'] ?? ''
+  const initialTab = options['tab'] ?? 'read'
+  const pageParam = options['page'] ?? ''
+  if (id.length > 0) {
+    const loaded = getArticleById(id)
+    article.value = loaded
+    subTab.value = initialTab
+    if (pageParam.length > 0) {
+      const parsedPage = parseInt(pageParam)
+      if (!isNaN(parsedPage) && parsedPage >= 1) {
+        readingPage.value = parsedPage
+      }
+    }
+    if (loaded != null && loaded.sessions.length > 0) {
+      editableTranscript.value = loaded.sessions[loaded.sessions.length - 1].recognizedText
+    }
+  }
+  initAudioTools()
+})
+
+onUnload(() => {
+  stopTimer()
+  stopReplay()
+})
+
+function initAudioTools(): void {
+  const rm = uni.getRecorderManager()
+  rm.onStop((res) => {
+    stopTimer()
+    const tempPath = res.tempFilePath
+    const durationSec = recordSeconds.value > 0 ? recordSeconds.value : 3
+    const modeSnap = activeRecordMode
+    const sentSnap = activeTargetSentence
+    isFullRecording.value = false
+    recordingSentenceIndex.value = -1
+    activeRecordMode = 'none'
+    activeTargetSentence = -1
+
+    if (tempPath.length > 0) {
+      handleRecordedWav(tempPath, durationSec, modeSnap, sentSnap)
+    }
+  })
+  rm.onError((err) => {
+    stopTimer()
+    isFullRecording.value = false
+    recordingSentenceIndex.value = -1
+    activeRecordMode = 'none'
+    uni.showModal({ title: '录音失败', content: `请检查麦克风权限：${err.errMsg}`, showCancel: false })
+  })
+  recorderManager = rm
+
+  const ctx = uni.createInnerAudioContext()
+  ctx.onEnded(() => {
+    playingAudioPath.value = ''
+  })
+  ctx.onError(() => {
+    playingAudioPath.value = ''
+  })
+  audioContext = ctx
+}
+
+const articlePages = computed((): Array<ArticlePageBlock> => {
+  if (article.value == null) return []
+  return buildArticlePages(article.value.content, article.value.pages, sentencesPerPage.value)
+})
+
+const segmentProgressList = computed((): Array<SegmentProgress> => {
+  if (article.value == null) return []
+  return computeSegmentProgressList(
+    articlePages.value.length,
+    article.value.sessions,
+    article.value.pendingErrors,
+    passThreshold.value
+  )
+})
+
+const passedSegmentCount = computed((): number => {
+  let c = 0
+  for (let i = 0; i < segmentProgressList.value.length; i++) {
+    if (segmentProgressList.value[i].passed) c++
+  }
+  return c
+})
+
+const currentPageBlock = computed((): ArticlePageBlock | null => {
+  if (articlePages.value.length == 0) return null
+  const idx = readingPage.value - 1
+  if (idx >= 0 && idx < articlePages.value.length) {
+    return articlePages.value[idx]
+  }
+  return articlePages.value[0]
+})
+
+const displayReadingText = computed((): string => {
+  const block = currentPageBlock.value
+  if (block == null) return ''
+  if (maskMode.value == 'show' || isPeeking.value) {
+    return block.text
+  }
+  const sents = block.sentences
+  let out = ''
+  for (let i = 0; i < sents.length; i++) {
+    const s = sents[i]
+    if (maskMode.value == 'hide') {
+      out = out + '████████████\n'
+    } else {
+      const headLen = s.length >= 2 ? 2 : s.length
+      out = out + s.substring(0, headLen) + ' ████████…\n'
+    }
+  }
+  return out.trim()
+})
+
+const pendingCount = computed((): number => {
+  if (article.value == null) return 0
+  let c = 0
+  for (let i = 0; i < article.value.pendingErrors.length; i++) {
+    if (!article.value.pendingErrors[i].resolved) c++
+  }
+  return c
+})
+
+const resolvedCount = computed((): number => {
+  if (article.value == null) return 0
+  return article.value.pendingErrors.length - pendingCount.value
+})
+
+const latestSession = computed((): ReadingSession | null => {
+  if (article.value == null || article.value.sessions.length == 0) return null
+  return article.value.sessions[article.value.sessions.length - 1]
+})
+
+const latestDiff = computed((): ReadingDiffResult => {
+  if (article.value == null || latestSession.value == null) {
+    return { ops: [], ok: 0, miss: 0, sub: 0, extra: 0, totalExpected: 0, accuracy: 0, completeness: 0 }
+  }
+  const pIdx = latestSession.value.pageIndex
+  const expectedText = pIdx >= 0 && pIdx < articlePages.value.length
+    ? articlePages.value[pIdx].text
+    : article.value.content
+  return computeReadingDiff(expectedText, latestSession.value.recognizedText)
+})
+
+const pagedPendingErrors = computed((): PageResult<PendingReadingError> => {
+  const list = article.value != null ? article.value.pendingErrors : []
+  return paginateList<PendingReadingError>(list, verifyPage.value, 6, true)
+})
+
+const reversedSessions = computed((): Array<ReadingSession> => {
+  const out: Array<ReadingSession> = []
+  if (article.value == null) return out
+  for (let i = article.value.sessions.length - 1; i >= 0; i--) {
+    out.push(article.value.sessions[i])
+  }
+  return out
+})
+
+const pagedSessions = computed((): PageResult<ReadingSession> => {
+  return paginateList<ReadingSession>(reversedSessions.value, historyPage.value, 8, true)
+})
+
+const formattedRecordTime = computed((): string => {
+  const m = Math.floor(recordSeconds.value / 60)
+  const s = recordSeconds.value % 60
+  const mStr = m < 10 ? '0' + m.toString() : m.toString()
+  const sStr = s < 10 ? '0' + s.toString() : s.toString()
+  return `${mStr}:${sStr}`
+})
+
+function switchSubTab(t: string): void {
+  subTab.value = t
+}
+
+function adjustFont(delta: number): void {
+  const next = fontSize.value + delta
+  if (next >= 13 && next <= 24) {
+    fontSize.value = next
+  }
+}
+
+function onReadingPageChange(nextPage: number): void {
+  readingPage.value = nextPage
+}
+
+function goNextSegment(): void {
+  if (readingPage.value < articlePages.value.length) {
+    readingPage.value = readingPage.value + 1
+  }
+  subTab.value = 'read'
+}
+
+function goAppendSegment(): void {
+  if (article.value == null) return
+  uni.navigateTo({ url: `/pages/reading/capture?appendToId=${article.value.id}` })
+}
+
+function evaluateWholeArticlePassed(art: ArticleItem): boolean {
+  const segList = computeSegmentProgressList(
+    articlePages.value.length,
+    art.sessions,
+    art.pendingErrors,
+    passThreshold.value
+  )
+  if (segList.length == 0) return false
+  for (let i = 0; i < segList.length; i++) {
+    if (!segList[i].passed) return false
+  }
+  return true
+}
+
+function loadMoreVerifyErrors(): void {
+  if (pagedPendingErrors.value.hasMore) {
+    verifyPage.value = verifyPage.value + 1
+  }
+}
+
+function loadMoreHistory(): void {
+  if (pagedSessions.value.hasMore) {
+    historyPage.value = historyPage.value + 1
+  }
+}
+
+function onScrollBottom(): void {
+  if (subTab.value == 'verify') {
+    loadMoreVerifyErrors()
+  } else if (subTab.value == 'history') {
+    loadMoreHistory()
+  }
+}
+
+function startTimer(): void {
+  stopTimer()
+  recordSeconds.value = 0
+  recordIntervalId = setInterval(() => {
+    recordSeconds.value = recordSeconds.value + 1
+    // DeepSeek ASR 单段音频限制 120 秒，115 秒自动安全结束
+    if (recordSeconds.value >= 115 && recorderManager != null) {
+      recorderManager.stop()
+    }
+  }, 1000)
+}
+
+function stopTimer(): void {
+  if (recordIntervalId != -1) {
+    clearInterval(recordIntervalId)
+    recordIntervalId = -1
+  }
+}
+
+function toggleFullRecord(): void {
+  if (recorderManager == null) return
+  if (isFullRecording.value) {
+    recorderManager.stop()
+    return
+  }
+  stopReplay()
+  activeRecordMode = 'full'
+  activeTargetSentence = -1
+  isFullRecording.value = true
+  recordingSentenceIndex.value = -1
+  startTimer()
+  recorderManager.start({
+    format: 'wav',
+    sampleRate: 16000,
+    numberOfChannels: 1,
+    duration: 118000
+  })
+}
+
+function toggleSentenceRecord(sentenceIndex: number): void {
+  if (recorderManager == null) return
+  if (recordingSentenceIndex.value == sentenceIndex) {
+    recorderManager.stop()
+    return
+  }
+  stopReplay()
+  activeRecordMode = 'sentence'
+  activeTargetSentence = sentenceIndex
+  isFullRecording.value = false
+  recordingSentenceIndex.value = sentenceIndex
+  startTimer()
+  recorderManager.start({
+    format: 'wav',
+    sampleRate: 16000,
+    numberOfChannels: 1,
+    duration: 60000
+  })
+}
+
+function handleRecordedWav(
+  wavPath: string,
+  durationSec: number,
+  modeSnap: string,
+  sentenceIndex: number
+): void {
+  const art = article.value
+  if (art == null) return
+  const settings = loadSettings()
+  isBusy.value = true
+
+  transcribeAudioWithDeepSeek(settings.deepseek, wavPath).then((asrRes: AsrResult) => {
+    isBusy.value = false
+    const recognized = asrRes.text
+    if (recognized.length == 0) {
+      uni.showToast({ title: '未识别到有效语音，请靠近麦克风重试', icon: 'none' })
+      return
+    }
+
+    if (modeSnap == 'sentence' && sentenceIndex >= 0) {
+      verifySingleSentence(art, sentenceIndex, recognized)
+      return
+    }
+
+    const block = currentPageBlock.value
+    const pageIdx = block != null ? block.pageIndex : 0
+    const sentenceOffset = block != null ? block.sentenceStartIndex : 0
+    const expectedText = block != null ? block.text : art.content
+
+    const diff = computeReadingDiff(expectedText, recognized)
+    const errCount = diff.miss + diff.sub + diff.extra
+    const tokenCnt = tokenizeBilingual(recognized).length
+    const wpm = durationSec > 0 ? Math.round((tokenCnt * 60) / durationSec) : tokenCnt
+    const now = Date.now()
+
+    const newSession: ReadingSession = {
+      id: `sess_${now}`,
+      articleId: art.id,
+      createdAt: now,
+      createdAtLabel: formatTimestampLabel(now),
+      mode: maskMode.value == 'show' ? '分页朗读' : '背诵遮盖',
+      pageIndex: pageIdx,
+      audioPath: wavPath,
+      durationSec,
+      wpm,
+      recognizedText: recognized,
+      accuracy: diff.accuracy,
+      errorCount: errCount,
+      aiFeedback: ''
+    }
+
+    art.sessions.push(newSession)
+    editableTranscript.value = recognized
+
+    // 更新当前页错句队列，保留其他页未解决错句
+    const pageErrors = detectErrorSentences(expectedText, recognized, pageIdx, sentenceOffset)
+    const mergedErrors: Array<PendingReadingError> = []
+    for (let i = 0; i < art.pendingErrors.length; i++) {
+      if (art.pendingErrors[i].pageIndex != pageIdx && !art.pendingErrors[i].resolved) {
+        mergedErrors.push(art.pendingErrors[i])
+      }
+    }
+    for (let i = 0; i < pageErrors.length; i++) {
+      mergedErrors.push(pageErrors[i])
+    }
+    art.pendingErrors = mergedErrors
+    art.updatedAt = now
+    if (evaluateWholeArticlePassed(art)) {
+      art.status = 'PASSED'
+      art.lastPassedAt = now
+    } else {
+      art.status = 'PRACTICING'
+    }
+
+    upsertArticle(art)
+    article.value = getArticleById(art.id)
+    subTab.value = 'report'
+    uni.showToast({ title: `查错完成 · 准确度 ${diff.accuracy}%`, icon: 'success' })
+  }).catch((err: Error) => {
+    isBusy.value = false
+    uni.showModal({ title: '语音转写失败', content: err.message, showCancel: false })
+  })
+}
+
+function verifySingleSentence(art: ArticleItem, sentenceIndex: number, recognized: string): void {
+  let targetIdx = -1
+  for (let i = 0; i < art.pendingErrors.length; i++) {
+    if (art.pendingErrors[i].sentenceIndex == sentenceIndex) {
+      targetIdx = i
+      break
+    }
+  }
+  if (targetIdx < 0) return
+
+  const target = art.pendingErrors[targetIdx]
+  const diff = computeReadingDiff(target.text, recognized)
+  target.lastVerifyAccuracy = diff.accuracy
+
+  if (diff.accuracy >= passThreshold.value) {
+    target.resolved = true
+    let allResolved = true
+    for (let i = 0; i < art.pendingErrors.length; i++) {
+      if (!art.pendingErrors[i].resolved) {
+        allResolved = false
+        break
+      }
+    }
+    if (allResolved && evaluateWholeArticlePassed(art)) {
+      const now = Date.now()
+      art.status = 'PASSED'
+      art.lastPassedAt = now
+      art.reviewStage = art.reviewStage + 1
+    }
+    upsertArticle(art)
+    article.value = getArticleById(art.id)
+    uni.showToast({
+      title: allResolved ? '全部错句通关！' : `该句验证通过 (${diff.accuracy}%)`,
+      icon: 'success'
+    })
+  } else {
+    upsertArticle(art)
+    article.value = getArticleById(art.id)
+    uni.showModal({
+      title: `准确度 ${diff.accuracy}%（未达 ${passThreshold.value}%）`,
+      content: `识别结果：${recognized}\n请再慢速复读验证一次。`,
+      showCancel: false
+    })
+  }
+}
+
+function reopenError(sentenceIndex: number): void {
+  const art = article.value
+  if (art == null) return
+  for (let i = 0; i < art.pendingErrors.length; i++) {
+    if (art.pendingErrors[i].sentenceIndex == sentenceIndex) {
+      art.pendingErrors[i].resolved = false
+      art.status = 'PRACTICING'
+      break
+    }
+  }
+  upsertArticle(art)
+  article.value = getArticleById(art.id)
+}
+
+function recalculateFromEditedTranscript(): void {
+  const art = article.value
+  if (art == null || art.sessions.length == 0) return
+  const s = art.sessions[art.sessions.length - 1]
+  s.recognizedText = editableTranscript.value.trim()
+  const block = s.pageIndex >= 0 && s.pageIndex < articlePages.value.length
+    ? articlePages.value[s.pageIndex]
+    : null
+  const expectedText = block != null ? block.text : art.content
+  const sentenceOffset = block != null ? block.sentenceStartIndex : 0
+  const diff = computeReadingDiff(expectedText, s.recognizedText)
+  s.accuracy = diff.accuracy
+  s.errorCount = diff.miss + diff.sub + diff.extra
+  art.pendingErrors = detectErrorSentences(expectedText, s.recognizedText, s.pageIndex, sentenceOffset)
+  art.status = (diff.accuracy >= passThreshold.value && art.pendingErrors.length == 0) ? 'PASSED' : 'PRACTICING'
+  upsertArticle(art)
+  article.value = getArticleById(art.id)
+  uni.showToast({ title: `重算完成 · ${diff.accuracy}%`, icon: 'success' })
+}
+
+function triggerAiFeedback(): void {
+  const art = article.value
+  if (art == null || art.sessions.length == 0 || isAiReviewing.value) return
+  const s = art.sessions[art.sessions.length - 1]
+  const block = s.pageIndex >= 0 && s.pageIndex < articlePages.value.length
+    ? articlePages.value[s.pageIndex]
+    : null
+  const expectedText = block != null ? block.text : art.content
+
+  const settings = loadSettings()
+  const textProfile = resolveProfile(settings, settings.routeText)
+  isAiReviewing.value = true
+
+  analyzeReadingErrorsWithAi(textProfile, expectedText, s.recognizedText, s.accuracy).then((reply: string) => {
+    isAiReviewing.value = false
+    s.aiFeedback = `[${textProfile.name} · ${textProfile.textModel}]\n${reply}`
+    upsertArticle(art)
+    article.value = getArticleById(art.id)
+  }).catch((err: Error) => {
+    isAiReviewing.value = false
+    uni.showModal({ title: 'AI 点评失败', content: err.message, showCancel: false })
+  })
+}
+
+function toggleReplay(path: string): void {
+  if (audioContext == null) return
+  if (playingAudioPath.value == path) {
+    stopReplay()
+    return
+  }
+  stopReplay()
+  playingAudioPath.value = path
+  audioContext.src = path
+  audioContext.play()
+}
+
+function stopReplay(): void {
+  if (audioContext != null) {
+    audioContext.stop()
+  }
+  playingAudioPath.value = ''
+}
+</script>
+
+<style>
+.page {
+  flex: 1;
+  background-color: #F2F3F5;
+}
+.article-header {
+  background-color: #FFFFFF;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  padding-left: 14px;
+  padding-right: 14px;
+  border-bottom-width: 1px;
+  border-bottom-style: solid;
+  border-bottom-color: #E5E6EB;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.header-left {
+  flex: 1;
+  margin-right: 8px;
+}
+.header-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1D2129;
+}
+.header-sub {
+  font-size: 11px;
+  color: #86909C;
+  margin-top: 2px;
+}
+.header-right {
+  flex-direction: row;
+  align-items: center;
+}
+.append-mini-btn {
+  background-color: #E8F3FF;
+  border-radius: 5px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  padding-left: 7px;
+  padding-right: 7px;
+  margin-right: 6px;
+  flex-direction: row;
+  align-items: center;
+}
+.append-mini-text {
+  font-size: 11px;
+  color: #165DFF;
+  font-weight: 600;
+  margin-left: 2px;
+}
+.seg-nav-card {
+  margin-bottom: 6px;
+}
+.seg-pill-scroll {
+  height: 36px;
+  margin-bottom: 4px;
+}
+.seg-pill-row {
+  flex-direction: row;
+  align-items: center;
+}
+.seg-pill {
+  background-color: #FFFFFF;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  border-radius: 6px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  padding-left: 10px;
+  padding-right: 10px;
+  margin-right: 6px;
+}
+.seg-pill-active {
+  background-color: #165DFF;
+  border-color: #165DFF;
+}
+.seg-pill-passed {
+  background-color: #E8FFEA;
+  border-color: #A5E8B5;
+}
+.seg-pill-text {
+  font-size: 11px;
+  color: #4E5969;
+  font-weight: 500;
+}
+.seg-pill-text-active {
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.seg-pill-text-passed {
+  color: #00B42A;
+  font-weight: 600;
+}
+.btn-block-success {
+  background-color: #00B42A;
+  border-radius: 8px;
+  padding-top: 11px;
+  padding-bottom: 11px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+.seg-wrap {
+  background-color: #FFFFFF;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: 14px;
+  padding-right: 14px;
+  border-bottom-width: 1px;
+  border-bottom-style: solid;
+  border-bottom-color: #E5E6EB;
+}
+.seg-bar {
+  flex-direction: row;
+  background-color: #F2F3F5;
+  border-radius: 8px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  padding-left: 3px;
+  padding-right: 3px;
+}
+.seg-btn {
+  flex: 1;
+  padding-top: 7px;
+  padding-bottom: 7px;
+  border-radius: 6px;
+  align-items: center;
+}
+.seg-btn-active {
+  background-color: #FFFFFF;
+}
+.seg-text {
+  font-size: 12px;
+  color: #4E5969;
+  font-weight: 500;
+}
+.seg-text-active {
+  color: #165DFF;
+  font-weight: 600;
+}
+.scroll-area {
+  flex: 1;
+}
+.body-pad {
+  padding-top: 10px;
+  padding-bottom: 28px;
+  padding-left: 14px;
+  padding-right: 14px;
+}
+.paper-card {
+  background-color: #FFFFFF;
+  border-radius: 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  padding-top: 14px;
+  padding-bottom: 14px;
+  padding-left: 14px;
+  padding-right: 14px;
+  margin-bottom: 10px;
+}
+.paper-toolbar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom-width: 1px;
+  border-bottom-style: solid;
+  border-bottom-color: #F2F3F5;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+}
+.tool-group {
+  flex-direction: row;
+}
+.tool-mini {
+  background-color: #F7F8FA;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  border-radius: 5px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  padding-left: 8px;
+  padding-right: 8px;
+  margin-right: 6px;
+}
+.tool-mini-active {
+  background-color: #165DFF;
+  border-color: #165DFF;
+}
+.tool-mini-text {
+  font-size: 11px;
+  color: #4E5969;
+}
+.tool-mini-text-active {
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.paper-text {
+  color: #1D2129;
+  line-height: 1.9;
+}
+.peek-row {
+  align-items: center;
+  margin-top: 12px;
+}
+.peek-btn {
+  background-color: #E8F3FF;
+  border-radius: 6px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 12px;
+  padding-right: 12px;
+  flex-direction: row;
+  align-items: center;
+}
+.peek-btn-text {
+  font-size: 12px;
+  color: #165DFF;
+  margin-left: 4px;
+  font-weight: 500;
+}
+.recorder-card {
+  background-color: #FFFFFF;
+  border-radius: 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  padding-top: 16px;
+  padding-bottom: 16px;
+  padding-left: 14px;
+  padding-right: 14px;
+  align-items: center;
+}
+.recorder-status {
+  font-size: 12px;
+  color: #4E5969;
+  font-weight: 500;
+  margin-bottom: 12px;
+}
+.rec-circle {
+  width: 64px;
+  height: 64px;
+  border-radius: 32px;
+  background-color: #165DFF;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+.rec-circle-active {
+  background-color: #F53F3F;
+}
+.recorder-hint {
+  font-size: 11px;
+  color: #86909C;
+}
+.busy-text {
+  font-size: 12px;
+  color: #165DFF;
+  margin-top: 8px;
+  font-weight: 600;
+}
+.arco-card {
+  background-color: #FFFFFF;
+  border-radius: 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  padding-top: 14px;
+  padding-bottom: 14px;
+  padding-left: 14px;
+  padding-right: 14px;
+  margin-bottom: 10px;
+}
+.empty-card {
+  background-color: #FFFFFF;
+  border-radius: 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  padding-top: 30px;
+  padding-bottom: 30px;
+  padding-left: 16px;
+  padding-right: 16px;
+  align-items: center;
+}
+.empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1D2129;
+  margin-top: 8px;
+}
+.empty-sub {
+  font-size: 12px;
+  color: #86909C;
+  margin-top: 4px;
+  margin-bottom: 14px;
+}
+.arco-btn-primary {
+  background-color: #165DFF;
+  border-radius: 6px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+.arco-btn-primary-text {
+  font-size: 13px;
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.report-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.report-time {
+  font-size: 11px;
+  color: #86909C;
+}
+.report-acc {
+  font-size: 28px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+.stat-grid {
+  flex-direction: row;
+  margin-bottom: 10px;
+}
+.stat-item {
+  flex: 1;
+  background-color: #F7F8FA;
+  border-radius: 8px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  align-items: center;
+  margin-right: 6px;
+}
+.stat-val {
+  font-size: 16px;
+  font-weight: 700;
+}
+.stat-key {
+  font-size: 10px;
+  color: #86909C;
+  margin-top: 2px;
+}
+.player-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  background-color: #F7F8FA;
+  border-radius: 8px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: 10px;
+  padding-right: 10px;
+  margin-bottom: 10px;
+}
+.player-btn {
+  flex-direction: row;
+  align-items: center;
+}
+.player-btn-text {
+  font-size: 12px;
+  color: #165DFF;
+  font-weight: 600;
+  margin-left: 4px;
+}
+.player-meta {
+  font-size: 11px;
+  color: #86909C;
+}
+.legend-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.legend-ok { font-size: 11px; color: #00B42A; margin-right: 10px; }
+.legend-miss { font-size: 11px; color: #F53F3F; margin-right: 10px; }
+.legend-sub { font-size: 11px; color: #FF7D00; margin-right: 10px; }
+.legend-extra { font-size: 11px; color: #14C9C9; }
+.diff-flow {
+  flex-direction: row;
+  flex-wrap: wrap;
+  background-color: #F7F8FA;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  border-radius: 8px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  padding-left: 10px;
+  padding-right: 10px;
+  margin-bottom: 10px;
+}
+.diff-token-wrap {
+  margin-bottom: 4px;
+  margin-right: 2px;
+}
+.tok-ok {
+  font-size: 14px;
+  color: #007A1C;
+}
+.tok-miss {
+  font-size: 14px;
+  color: #F53F3F;
+  background-color: #FFECE8;
+  text-decoration-line: line-through;
+  padding-left: 3px;
+  padding-right: 3px;
+  border-radius: 4px;
+}
+.tok-sub {
+  font-size: 14px;
+  color: #D25F00;
+  background-color: #FFF7E8;
+  padding-left: 4px;
+  padding-right: 4px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+.tok-extra {
+  font-size: 14px;
+  color: #087F7F;
+  background-color: #E8FFFB;
+  padding-left: 4px;
+  padding-right: 4px;
+  border-radius: 4px;
+}
+.field-label {
+  font-size: 11px;
+  color: #4E5969;
+  margin-bottom: 4px;
+}
+.arco-textarea-sm {
+  width: 100%;
+  height: 70px;
+  background-color: #FFFFFF;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #C9CDD4;
+  border-radius: 6px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 8px;
+  padding-right: 8px;
+  font-size: 12px;
+  color: #1D2129;
+}
+.inline-actions {
+  flex-direction: row;
+  margin-top: 8px;
+  margin-bottom: 10px;
+}
+.btn-outline-sm {
+  border-width: 1px;
+  border-style: solid;
+  border-color: #C9CDD4;
+  border-radius: 6px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 12px;
+  padding-right: 12px;
+  margin-right: 8px;
+}
+.btn-outline-sm-text {
+  font-size: 12px;
+  color: #1D2129;
+}
+.btn-soft-sm {
+  background-color: #E8F3FF;
+  border-radius: 6px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 12px;
+  padding-right: 12px;
+  flex-direction: row;
+  align-items: center;
+}
+.btn-soft-sm-text {
+  font-size: 12px;
+  color: #165DFF;
+  font-weight: 600;
+  margin-left: 4px;
+}
+.ai-box {
+  background-color: #F7F8FA;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  border-radius: 8px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  padding-left: 10px;
+  padding-right: 10px;
+  margin-bottom: 10px;
+}
+.ai-box-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1D2129;
+  margin-bottom: 4px;
+}
+.ai-box-body {
+  font-size: 12px;
+  color: #4E5969;
+  line-height: 1.6;
+}
+.btn-block-primary {
+  background-color: #165DFF;
+  border-radius: 8px;
+  padding-top: 11px;
+  padding-bottom: 11px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+.btn-block-primary-text {
+  font-size: 13px;
+  color: #FFFFFF;
+  font-weight: 600;
+  margin-left: 6px;
+}
+.btn-block-outline {
+  background-color: #FFFFFF;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #C9CDD4;
+  border-radius: 8px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.btn-block-outline-text {
+  font-size: 13px;
+  color: #1D2129;
+  font-weight: 500;
+  margin-left: 6px;
+}
+.verify-summary {
+  background-color: #E8F3FF;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #BEDAFF;
+  border-radius: 10px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  padding-left: 12px;
+  padding-right: 12px;
+  margin-bottom: 10px;
+}
+.verify-summary-row {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+.verify-summary-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1D2129;
+}
+.verify-summary-count {
+  font-size: 13px;
+  font-weight: 700;
+  color: #165DFF;
+}
+.verify-summary-sub {
+  font-size: 11px;
+  color: #4E5969;
+  margin-top: 4px;
+}
+.verify-card {
+  background-color: #FFFFFF;
+  border-radius: 10px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  border-left-width: 3px;
+  border-left-color: #FF7D00;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  padding-left: 12px;
+  padding-right: 12px;
+  margin-bottom: 10px;
+}
+.verify-card-done {
+  border-left-color: #00B42A;
+  background-color: #FAFFFB;
+}
+.verify-card-top {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.verify-sent-text {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1D2129;
+  line-height: 1.65;
+  margin-bottom: 6px;
+}
+.verify-err-desc {
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+.verify-rec-btn {
+  background-color: #165DFF;
+  border-radius: 6px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.verify-rec-btn-stop {
+  background-color: #F53F3F;
+}
+.verify-rec-btn-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: #FFFFFF;
+  margin-left: 6px;
+}
+.history-card {
+  background-color: #FFFFFF;
+  border-radius: 10px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  padding-left: 12px;
+  padding-right: 12px;
+  margin-bottom: 8px;
+}
+.history-top {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.history-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1D2129;
+}
+.history-bottom {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.history-meta {
+  font-size: 11px;
+  color: #86909C;
+}
+.tag-success {
+  background-color: #E8FFEA;
+  border-radius: 4px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-left: 7px;
+  padding-right: 7px;
+}
+.tag-success-text {
+  font-size: 11px;
+  color: #00B42A;
+  font-weight: 600;
+}
+.tag-warning {
+  background-color: #FFF7E8;
+  border-radius: 4px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-left: 7px;
+  padding-right: 7px;
+}
+.tag-warning-text {
+  font-size: 11px;
+  color: #FF7D00;
+  font-weight: 600;
+}
+.text-primary { color: #165DFF; }
+.text-success { color: #00B42A; }
+.text-warning { color: #FF7D00; }
+.text-danger { color: #F53F3F; }
+.text-cyan { color: #14C9C9; }
+</style>

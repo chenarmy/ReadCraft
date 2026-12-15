@@ -1,0 +1,369 @@
+<template>
+  <view class="page">
+    <view class="top-bar">
+      <text class="page-title">复习本</text>
+      <text class="page-sub">待复读验证错句 · 本地作业错题库</text>
+    </view>
+
+    <view class="seg-wrap">
+      <view class="seg-bar">
+        <view class="seg-btn" :class="activeTab == 'reading' ? 'seg-btn-active' : ''" @click="switchReviewTab('reading')">
+          <text class="seg-text" :class="activeTab == 'reading' ? 'seg-text-active' : ''">待复读错句 ({{ readingErrorGroups.length }})</text>
+        </view>
+        <view class="seg-btn" :class="activeTab == 'homework' ? 'seg-btn-active' : ''" @click="switchReviewTab('homework')">
+          <text class="seg-text" :class="activeTab == 'homework' ? 'seg-text-active' : ''">作业错题 ({{ allMistakes.length }})</text>
+        </view>
+      </view>
+    </view>
+
+    <scroll-view class="scroll-area" direction="vertical" @scrolltolower="onScrollBottom">
+      <view class="body-pad">
+
+        <!-- Reading Pending Error Groups (Paginated) -->
+        <view v-if="activeTab == 'reading'">
+          <view v-if="pagedReadingGroups.list.length == 0" class="empty-card">
+            <ArcoIcon name="check" tone="success" :size="32" />
+            <text class="empty-title">所有朗读错句均已复读销项</text>
+            <text class="empty-sub">去阅读训练台导入一篇新文章继续精进吧</text>
+          </view>
+
+          <view
+            v-for="art in pagedReadingGroups.list"
+            :key="art.id"
+            class="arco-card"
+          >
+            <view class="card-head">
+              <text class="card-title">{{ art.title }}</text>
+              <view class="tag-warning">
+                <text class="tag-warning-text">待验 {{ pendingOf(art).length }} 句</text>
+              </view>
+            </view>
+
+            <view
+              v-for="err in pendingOf(art)"
+              :key="err.sentenceIndex"
+              class="err-pill"
+            >
+              <text class="err-sent">{{ err.text }}</text>
+              <text class="err-summary">错处：{{ err.summary }}</text>
+            </view>
+
+            <view class="go-verify-btn" @click="goVerifyArticle(art.id)">
+              <text class="go-verify-btn-text">立即去复读验证 →</text>
+            </view>
+          </view>
+
+          <PaginationBar
+            v-if="pagedReadingGroups.total > 0"
+            mode="loadmore"
+            :page="pagedReadingGroups.page"
+            :totalPages="pagedReadingGroups.totalPages"
+            :total="pagedReadingGroups.total"
+            :shownCount="pagedReadingGroups.list.length"
+            :hasMore="pagedReadingGroups.hasMore"
+            @load-more="loadMoreReading"
+          />
+        </view>
+
+        <!-- Homework Mistakes (Subject Filter + Paginated) -->
+        <view v-else>
+          <scroll-view class="chip-scroll" direction="horizontal" :show-scrollbar="false">
+            <view class="chip-row">
+              <view
+                v-for="sub in mistakeSubjects"
+                :key="sub"
+                class="chip"
+                :class="subjectFilter == sub ? 'chip-active' : ''"
+                @click="changeSubjectFilter(sub)"
+              >
+                <text class="chip-text" :class="subjectFilter == sub ? 'chip-text-active' : ''">{{ sub }}</text>
+              </view>
+            </view>
+          </scroll-view>
+
+          <view v-if="pagedMistakes.list.length == 0" class="empty-card">
+            <ArcoIcon name="book" tone="muted" :size="30" />
+            <text class="empty-title">暂无收藏的作业错题</text>
+            <text class="empty-sub">在作业批改解析页点击「加入复习本」即可沉淀到这里</text>
+          </view>
+
+          <view
+            v-for="entry in pagedMistakes.list"
+            :key="entry.item.id"
+            class="mistake-card"
+            :class="entry.item.mastered ? 'mistake-card-done' : ''"
+          >
+            <view class="card-head">
+              <view class="tag-primary">
+                <text class="tag-primary-text">{{ entry.subject }} · {{ entry.item.knowledge }}</text>
+              </view>
+              <view
+                class="master-btn"
+                :class="entry.item.mastered ? 'master-btn-done' : ''"
+                @click="toggleMastered(entry)"
+              >
+                <text class="master-btn-text" :class="entry.item.mastered ? 'master-btn-text-done' : ''">
+                  {{ entry.item.mastered ? '已掌握' : '标记已掌握' }}
+                </text>
+              </view>
+            </view>
+
+            <text class="m-question">{{ entry.item.question }}</text>
+            <text class="m-wrong">原错答：{{ entry.item.userAnswer }}</text>
+            <text class="m-correct">正确解：{{ entry.item.correctAnswer }}</text>
+            <text class="m-exp">{{ entry.item.explanation }}</text>
+          </view>
+
+          <PaginationBar
+            v-if="pagedMistakes.total > 0"
+            mode="loadmore"
+            :page="pagedMistakes.page"
+            :totalPages="pagedMistakes.totalPages"
+            :total="pagedMistakes.total"
+            :shownCount="pagedMistakes.list.length"
+            :hasMore="pagedMistakes.hasMore"
+            @load-more="loadMoreMistakes"
+          />
+        </view>
+
+      </view>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+import PaginationBar from '@/components/PaginationBar.uvue'
+import {
+  ArticleItem,
+  PendingReadingError,
+  HomeworkRecord,
+  MistakeEntry,
+  PageResult
+} from '@/types/models.uts'
+import {
+  loadArticles,
+  loadHomeworks,
+  loadSettings,
+  getHomeworkById,
+  upsertHomework
+} from '@/services/storage.uts'
+import { paginateList } from '@/utils/pagination.uts'
+
+const activeTab = ref<string>('reading')
+const articles = ref<Array<ArticleItem>>([])
+const homeworks = ref<Array<HomeworkRecord>>([])
+const subjectFilter = ref<string>('全部')
+const readingPage = ref<number>(1)
+const mistakePage = ref<number>(1)
+const pageSize = ref<number>(10)
+
+function refreshAll(): void {
+  const settings = loadSettings()
+  pageSize.value = settings.listPageSize > 0 ? settings.listPageSize : 10
+  articles.value = loadArticles()
+  homeworks.value = loadHomeworks()
+}
+
+onShow(() => {
+  refreshAll()
+})
+
+function pendingOf(art: ArticleItem): Array<PendingReadingError> {
+  const out: Array<PendingReadingError> = []
+  for (let i = 0; i < art.pendingErrors.length; i++) {
+    if (!art.pendingErrors[i].resolved) {
+      out.push(art.pendingErrors[i])
+    }
+  }
+  return out
+}
+
+const readingErrorGroups = computed((): Array<ArticleItem> => {
+  const out: Array<ArticleItem> = []
+  for (let i = 0; i < articles.value.length; i++) {
+    if (pendingOf(articles.value[i]).length > 0) {
+      out.push(articles.value[i])
+    }
+  }
+  return out
+})
+
+const pagedReadingGroups = computed((): PageResult<ArticleItem> => {
+  return paginateList<ArticleItem>(readingErrorGroups.value, readingPage.value, pageSize.value, true)
+})
+
+const allMistakes = computed((): Array<MistakeEntry> => {
+  const out: Array<MistakeEntry> = []
+  for (let i = 0; i < homeworks.value.length; i++) {
+    const hw = homeworks.value[i]
+    for (let j = 0; j < hw.items.length; j++) {
+      if (hw.items[j].inMistakeBook) {
+        out.push({
+          homeworkId: hw.id,
+          subject: hw.subject,
+          homeworkTitle: hw.title,
+          itemIndex: j,
+          item: hw.items[j]
+        })
+      }
+    }
+  }
+  return out
+})
+
+const mistakeSubjects = computed((): Array<string> => {
+  const out: Array<string> = ['全部']
+  for (let i = 0; i < allMistakes.value.length; i++) {
+    const sub = allMistakes.value[i].subject
+    let exists = false
+    for (let j = 0; j < out.length; j++) {
+      if (out[j] == sub) {
+        exists = true
+        break
+      }
+    }
+    if (!exists) {
+      out.push(sub)
+    }
+  }
+  return out
+})
+
+const filteredMistakes = computed((): Array<MistakeEntry> => {
+  const out: Array<MistakeEntry> = []
+  for (let i = 0; i < allMistakes.value.length; i++) {
+    if (subjectFilter.value == '全部' || allMistakes.value[i].subject == subjectFilter.value) {
+      out.push(allMistakes.value[i])
+    }
+  }
+  return out
+})
+
+const pagedMistakes = computed((): PageResult<MistakeEntry> => {
+  return paginateList<MistakeEntry>(filteredMistakes.value, mistakePage.value, pageSize.value, true)
+})
+
+function switchReviewTab(t: string): void {
+  activeTab.value = t
+}
+
+function changeSubjectFilter(sub: string): void {
+  subjectFilter.value = sub
+  mistakePage.value = 1
+}
+
+function loadMoreReading(): void {
+  if (pagedReadingGroups.value.hasMore) {
+    readingPage.value = readingPage.value + 1
+  }
+}
+
+function loadMoreMistakes(): void {
+  if (pagedMistakes.value.hasMore) {
+    mistakePage.value = mistakePage.value + 1
+  }
+}
+
+function onScrollBottom(): void {
+  if (activeTab.value == 'reading') loadMoreReading()
+  else loadMoreMistakes()
+}
+
+function goVerifyArticle(articleId: string): void {
+  uni.navigateTo({ url: `/pages/reading/practice?id=${articleId}&tab=verify` })
+}
+
+function toggleMastered(entry: MistakeEntry): void {
+  const hw = getHomeworkById(entry.homeworkId)
+  if (hw == null || entry.itemIndex < 0 || entry.itemIndex >= hw.items.length) return
+  hw.items[entry.itemIndex].mastered = !hw.items[entry.itemIndex].mastered
+  upsertHomework(hw)
+  refreshAll()
+}
+</script>
+
+<style>
+.page { flex: 1; background-color: #F2F3F5; }
+.top-bar {
+  background-color: #FFFFFF;
+  padding-top: 10px; padding-bottom: 12px; padding-left: 16px; padding-right: 16px;
+  border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: #E5E6EB;
+}
+.page-title { font-size: 18px; font-weight: 700; color: #1D2129; }
+.page-sub { font-size: 11px; color: #86909C; margin-top: 2px; }
+.seg-wrap {
+  background-color: #FFFFFF;
+  padding-top: 8px; padding-bottom: 8px; padding-left: 14px; padding-right: 14px;
+  border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: #E5E6EB;
+}
+.seg-bar {
+  flex-direction: row; background-color: #F2F3F5; border-radius: 8px;
+  padding-top: 3px; padding-bottom: 3px; padding-left: 3px; padding-right: 3px;
+}
+.seg-btn { flex: 1; padding-top: 7px; padding-bottom: 7px; border-radius: 6px; align-items: center; }
+.seg-btn-active { background-color: #FFFFFF; }
+.seg-text { font-size: 12px; color: #4E5969; }
+.seg-text-active { color: #165DFF; font-weight: 600; }
+.scroll-area { flex: 1; }
+.body-pad { padding-top: 12px; padding-bottom: 24px; padding-left: 14px; padding-right: 14px; }
+.empty-card {
+  background-color: #FFFFFF; border-radius: 12px;
+  border-width: 1px; border-style: solid; border-color: #E5E6EB;
+  padding-top: 30px; padding-bottom: 30px; padding-left: 16px; padding-right: 16px;
+  align-items: center;
+}
+.empty-title { font-size: 14px; font-weight: 600; color: #1D2129; margin-top: 8px; }
+.empty-sub { font-size: 12px; color: #86909C; margin-top: 4px; }
+.arco-card {
+  background-color: #FFFFFF; border-radius: 12px;
+  border-width: 1px; border-style: solid; border-color: #E5E6EB;
+  padding-top: 13px; padding-bottom: 13px; padding-left: 14px; padding-right: 14px;
+  margin-bottom: 10px;
+}
+.card-head { flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.card-title { flex: 1; font-size: 14px; font-weight: 600; color: #1D2129; margin-right: 8px; }
+.err-pill { background-color: #FFF7E8; border-radius: 6px; padding-top: 8px; padding-bottom: 8px; padding-left: 10px; padding-right: 10px; margin-bottom: 8px; }
+.err-sent { font-size: 13px; font-weight: 600; color: #1D2129; line-height: 1.5; }
+.err-summary { font-size: 11px; color: #F53F3F; margin-top: 3px; }
+.go-verify-btn {
+  background-color: #165DFF; border-radius: 6px;
+  padding-top: 9px; padding-bottom: 9px; align-items: center;
+}
+.go-verify-btn-text { font-size: 12px; font-weight: 600; color: #FFFFFF; }
+.chip-scroll { height: 34px; margin-bottom: 10px; }
+.chip-row { flex-direction: row; align-items: center; }
+.chip {
+  background-color: #FFFFFF; border-width: 1px; border-style: solid; border-color: #E5E6EB;
+  border-radius: 6px; padding-top: 5px; padding-bottom: 5px; padding-left: 11px; padding-right: 11px;
+  margin-right: 8px;
+}
+.chip-active { background-color: #E8F3FF; border-color: #BEDAFF; }
+.chip-text { font-size: 12px; color: #4E5969; }
+.chip-text-active { color: #165DFF; font-weight: 600; }
+.mistake-card {
+  background-color: #FFFFFF; border-radius: 10px;
+  border-width: 1px; border-style: solid; border-color: #E5E6EB;
+  border-left-width: 3px; border-left-color: #F53F3F;
+  padding-top: 12px; padding-bottom: 12px; padding-left: 12px; padding-right: 12px;
+  margin-bottom: 10px;
+}
+.mistake-card-done { border-left-color: #00B42A; }
+.tag-primary { background-color: #E8F3FF; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
+.tag-primary-text { font-size: 11px; color: #165DFF; font-weight: 500; }
+.tag-warning { background-color: #FFF7E8; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
+.tag-warning-text { font-size: 11px; color: #FF7D00; font-weight: 600; }
+.master-btn {
+  background-color: #F7F8FA; border-width: 1px; border-style: solid; border-color: #C9CDD4;
+  border-radius: 5px; padding-top: 4px; padding-bottom: 4px; padding-left: 8px; padding-right: 8px;
+}
+.master-btn-done { background-color: #E8FFEA; border-color: #00B42A; }
+.master-btn-text { font-size: 11px; color: #4E5969; }
+.master-btn-text-done { color: #00B42A; font-weight: 600; }
+.m-question { font-size: 13px; font-weight: 600; color: #1D2129; margin-bottom: 4px; }
+.m-wrong { font-size: 12px; color: #F53F3F; margin-bottom: 2px; }
+.m-correct { font-size: 12px; color: #00B42A; font-weight: 600; margin-bottom: 6px; }
+.m-exp { font-size: 12px; color: #4E5969; line-height: 1.55; }
+</style>

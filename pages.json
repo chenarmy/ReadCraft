@@ -1,0 +1,98 @@
+{
+  "pages": [
+    {
+      "path": "pages/reading/index",
+      "style": {
+        "navigationBarTitleText": "阅读训练",
+        "navigationBarBackgroundColor": "#FFFFFF",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
+      "path": "pages/reading/capture",
+      "style": {
+        "navigationBarTitleText": "拍照 / 文档录文",
+        "navigationBarBackgroundColor": "#FFFFFF",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
+      "path": "pages/reading/practice",
+      "style": {
+        "navigationBarTitleText": "阅读训练台",
+        "navigationBarBackgroundColor": "#FFFFFF",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
+      "path": "pages/homework/index",
+      "style": {
+        "navigationBarTitleText": "作业检查",
+        "navigationBarBackgroundColor": "#FFFFFF",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
+      "path": "pages/homework/detail",
+      "style": {
+        "navigationBarTitleText": "作业批改解析",
+        "navigationBarBackgroundColor": "#FFFFFF",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
+      "path": "pages/review/index",
+      "style": {
+        "navigationBarTitleText": "复习本",
+        "navigationBarBackgroundColor": "#FFFFFF",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
+      "path": "pages/settings/index",
+      "style": {
+        "navigationBarTitleText": "模型与本地设置",
+        "navigationBarBackgroundColor": "#FFFFFF",
+        "navigationBarTextStyle": "black"
+      }
+    }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "读伴 ReadCraft",
+    "navigationBarBackgroundColor": "#FFFFFF",
+    "backgroundColor": "#F2F3F5"
+  },
+  "tabBar": {
+    "color": "#86909C",
+    "selectedColor": "#165DFF",
+    "borderStyle": "black",
+    "backgroundColor": "#FFFFFF",
+    "list": [
+      {
+        "pagePath": "pages/reading/index",
+        "text": "阅读训练",
+        "iconPath": "static/tabbar/reading.png",
+        "selectedIconPath": "static/tabbar/reading-active.png"
+      },
+      {
+        "pagePath": "pages/homework/index",
+        "text": "作业检查",
+        "iconPath": "static/tabbar/homework.png",
+        "selectedIconPath": "static/tabbar/homework-active.png"
+      },
+      {
+        "pagePath": "pages/review/index",
+        "text": "复习本",
+        "iconPath": "static/tabbar/review.png",
+        "selectedIconPath": "static/tabbar/review-active.png"
+      },
+      {
+        "pagePath": "pages/settings/index",
+        "text": "模型设置",
+        "iconPath": "static/tabbar/settings.png",
+        "selectedIconPath": "static/tabbar/settings-active.png"
+      }
+    ]
+  }
+}

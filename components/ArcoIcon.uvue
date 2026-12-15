@@ -1,0 +1,31 @@
+<template>
+  <image
+    class="arco-icon"
+    :style="{ width: size + 'px', height: size + 'px' }"
+    :src="iconSrc"
+    mode="aspectFit"
+  />
+</template>
+
+<script setup lang="uts">
+import { computed } from 'vue'
+
+const props = withDefaults(defineProps<{
+  name: string
+  tone?: string
+  size?: number
+}>(), {
+  tone: 'default',
+  size: 18
+})
+
+const iconSrc = computed((): string => {
+  return `/static/icons/${props.name}-${props.tone}.svg`
+})
+</script>
+
+<style>
+.arco-icon {
+  flex-shrink: 0;
+}
+</style>

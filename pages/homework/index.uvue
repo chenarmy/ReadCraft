@@ -1,0 +1,309 @@
+<template>
+  <view class="page">
+    <view class="top-bar">
+      <text class="page-title">作业检查</text>
+      <text class="page-sub">拍照即批改 · 结构化解析 · 错题本地沉淀</text>
+    </view>
+
+    <scroll-view class="scroll-area" direction="vertical" @scrolltolower="loadMoreHomeworks">
+      <view class="body-pad">
+        <!-- Grade Action Card -->
+        <view class="arco-card">
+          <text class="section-title">批改引擎通道</text>
+          <view class="seg-bar">
+            <view class="seg-btn" :class="channel == 'vision' ? 'seg-btn-active' : ''" @click="channel = 'vision'">
+              <text class="seg-text" :class="channel == 'vision' ? 'seg-text-active' : ''">视觉直批 ({{ visionModelName }})</text>
+            </view>
+            <view class="seg-btn" :class="channel == 'ocr_reason' ? 'seg-btn-active' : ''" @click="channel = 'ocr_reason'">
+              <text class="seg-text" :class="channel == 'ocr_reason' ? 'seg-text-active' : ''">OCR + 推理</text>
+            </view>
+          </view>
+
+          <scroll-view class="chip-scroll" direction="horizontal" :show-scrollbar="false">
+            <view class="chip-row">
+              <view
+                v-for="sub in subjects"
+                :key="sub"
+                class="chip"
+                :class="selectedSubject == sub ? 'chip-active' : ''"
+                @click="selectedSubject = sub"
+              >
+                <text class="chip-text" :class="selectedSubject == sub ? 'chip-text-active' : ''">{{ sub }}</text>
+              </view>
+            </view>
+          </scroll-view>
+
+          <view class="action-row">
+            <view class="btn-primary-half" @click="startHomeworkCheck('camera')">
+              <ArcoIcon name="camera" tone="white" :size="16" />
+              <text class="btn-primary-text">拍照检查作业</text>
+            </view>
+            <view class="btn-soft-half" @click="startHomeworkCheck('album')">
+              <ArcoIcon name="image" tone="primary" :size="16" />
+              <text class="btn-soft-text">相册选图</text>
+            </view>
+          </view>
+
+          <view v-if="isGrading" class="loading-box">
+            <text class="loading-text">正在智能批改作业，请稍候…</text>
+          </view>
+        </view>
+
+        <text class="list-heading">本地批改历史 ({{ allHomeworks.length }})</text>
+
+        <view v-if="pagedHomeworks.list.length == 0" class="empty-card">
+          <ArcoIcon name="file" tone="muted" :size="30" />
+          <text class="empty-title">暂无作业批改记录</text>
+          <text class="empty-sub">点击上方「拍照检查作业」，结果与解析将自动保存在本机</text>
+        </view>
+
+        <view
+          v-for="hw in pagedHomeworks.list"
+          :key="hw.id"
+          class="hw-card"
+          @click="openDetail(hw.id)"
+        >
+          <view class="hw-top">
+            <text class="hw-title">{{ hw.title }}</text>
+            <view :class="wrongCount(hw) == 0 ? 'tag-success' : 'tag-danger'">
+              <text :class="wrongCount(hw) == 0 ? 'tag-success-text' : 'tag-danger-text'">
+                {{ correctCount(hw) }}/{{ hw.items.length }} 正确
+              </text>
+            </view>
+          </view>
+          <view class="tag-row">
+            <view class="tag-primary">
+              <text class="tag-primary-text">{{ hw.subject }}</text>
+            </view>
+            <view class="tag-gray">
+              <text class="tag-gray-text">{{ hw.modelUsed }}</text>
+            </view>
+          </view>
+          <text class="hw-summary" :lines="2">{{ hw.summary }}</text>
+          <view class="hw-footer">
+            <text class="hw-time">{{ hw.createdAtLabel }}</text>
+            <text class="hw-link">查看分题解析 →</text>
+          </view>
+        </view>
+
+        <PaginationBar
+          v-if="pagedHomeworks.total > 0"
+          mode="loadmore"
+          :page="pagedHomeworks.page"
+          :totalPages="pagedHomeworks.totalPages"
+          :total="pagedHomeworks.total"
+          :shownCount="pagedHomeworks.list.length"
+          :hasMore="pagedHomeworks.hasMore"
+          @load-more="loadMoreHomeworks"
+        />
+      </view>
+    </scroll-view>
+
+    <ImageCropperModal
+      :visible="cropperVisible"
+      :imagePath="pendingCropImagePath"
+      @cancel="cropperVisible = false"
+      @confirm="onHomeworkCropConfirmed"
+    />
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+import PaginationBar from '@/components/PaginationBar.uvue'
+import ImageCropperModal from '@/components/ImageCropperModal.uvue'
+import { HomeworkRecord, PageResult } from '@/types/models.uts'
+import { loadHomeworks, loadSettings, upsertHomework } from '@/services/storage.uts'
+import { gradeHomework, resolveProfile, HomeworkGradeResult } from '@/services/aiClient.uts'
+import { paginateList } from '@/utils/pagination.uts'
+import { formatTimestampLabel } from '@/utils/jsonHelper.uts'
+
+const subjects = ref<Array<string>>(['自动识别', '数学', '英语', '语文', '物理', '化学'])
+const selectedSubject = ref<string>('自动识别')
+const channel = ref<string>('vision')
+const isGrading = ref<boolean>(false)
+const allHomeworks = ref<Array<HomeworkRecord>>([])
+const currentPage = ref<number>(1)
+const pageSize = ref<number>(10)
+const visionModelName = ref<string>('deepseek-flash')
+const cropperVisible = ref<boolean>(false)
+const pendingCropImagePath = ref<string>('')
+
+function refreshList(): void {
+  const settings = loadSettings()
+  pageSize.value = settings.listPageSize > 0 ? settings.listPageSize : 10
+  const vp = resolveProfile(settings, settings.routeVision)
+  visionModelName.value = vp.visionModel.length > 0 ? vp.visionModel : 'deepseek-flash'
+  allHomeworks.value = loadHomeworks()
+}
+
+onShow(() => {
+  refreshList()
+})
+
+const pagedHomeworks = computed((): PageResult<HomeworkRecord> => {
+  return paginateList<HomeworkRecord>(allHomeworks.value, currentPage.value, pageSize.value, true)
+})
+
+function correctCount(hw: HomeworkRecord): number {
+  let c = 0
+  for (let i = 0; i < hw.items.length; i++) {
+    if (hw.items[i].status == 'CORRECT') c++
+  }
+  return c
+}
+
+function wrongCount(hw: HomeworkRecord): number {
+  return hw.items.length - correctCount(hw)
+}
+
+function loadMoreHomeworks(): void {
+  if (pagedHomeworks.value.hasMore) {
+    currentPage.value = currentPage.value + 1
+  }
+}
+
+function startHomeworkCheck(source: string): void {
+  if (isGrading.value) return
+  const sourceTypes: Array<string> = source == 'camera' ? ['camera'] : ['album']
+  uni.chooseImage({
+    count: 1,
+    sourceType: sourceTypes,
+    success: (res) => {
+      if (res.tempFilePaths.length == 0) return
+      pendingCropImagePath.value = res.tempFilePaths[0]
+      cropperVisible.value = true
+    }
+  })
+}
+
+function onHomeworkCropConfirmed(croppedPath: string): void {
+  cropperVisible.value = false
+  runGrade(croppedPath)
+}
+
+function runGrade(imgPath: string): void {
+  const settings = loadSettings()
+  isGrading.value = true
+  gradeHomework(settings, imgPath, channel.value, selectedSubject.value).then((res: HomeworkGradeResult) => {
+    isGrading.value = false
+    const now = Date.now()
+    const record: HomeworkRecord = {
+      id: `hw_${now}`,
+      subject: res.subject,
+      title: res.title,
+      imagePath: imgPath,
+      ocrText: res.ocrText,
+      summary: res.summary,
+      modelUsed: res.modelUsed,
+      createdAt: now,
+      createdAtLabel: formatTimestampLabel(now),
+      items: res.items
+    }
+    upsertHomework(record)
+    currentPage.value = 1
+    refreshList()
+    uni.showToast({ title: '批改完成', icon: 'success' })
+    openDetail(record.id)
+  }).catch((err: Error) => {
+    isGrading.value = false
+    uni.showModal({ title: '批改失败', content: err.message, showCancel: false })
+  })
+}
+
+function openDetail(id: string): void {
+  uni.navigateTo({ url: `/pages/homework/detail?id=${id}` })
+}
+</script>
+
+<style>
+.page { flex: 1; background-color: #F2F3F5; }
+.top-bar {
+  background-color: #FFFFFF;
+  padding-top: 10px; padding-bottom: 12px; padding-left: 16px; padding-right: 16px;
+  border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: #E5E6EB;
+}
+.page-title { font-size: 18px; font-weight: 700; color: #1D2129; }
+.page-sub { font-size: 11px; color: #86909C; margin-top: 2px; }
+.scroll-area { flex: 1; }
+.body-pad { padding-top: 12px; padding-bottom: 24px; padding-left: 14px; padding-right: 14px; }
+.arco-card {
+  background-color: #FFFFFF; border-radius: 12px;
+  border-width: 1px; border-style: solid; border-color: #E5E6EB;
+  padding-top: 14px; padding-bottom: 14px; padding-left: 14px; padding-right: 14px;
+  margin-bottom: 12px;
+}
+.section-title { font-size: 13px; font-weight: 600; color: #1D2129; margin-bottom: 8px; }
+.seg-bar {
+  flex-direction: row; background-color: #F2F3F5; border-radius: 8px;
+  padding-top: 3px; padding-bottom: 3px; padding-left: 3px; padding-right: 3px;
+  margin-bottom: 10px;
+}
+.seg-btn { flex: 1; padding-top: 7px; padding-bottom: 7px; border-radius: 6px; align-items: center; }
+.seg-btn-active { background-color: #FFFFFF; }
+.seg-text { font-size: 12px; color: #4E5969; }
+.seg-text-active { color: #165DFF; font-weight: 600; }
+.chip-scroll { height: 34px; margin-bottom: 12px; }
+.chip-row { flex-direction: row; align-items: center; }
+.chip {
+  background-color: #F7F8FA; border-width: 1px; border-style: solid; border-color: #E5E6EB;
+  border-radius: 6px; padding-top: 5px; padding-bottom: 5px; padding-left: 11px; padding-right: 11px;
+  margin-right: 8px;
+}
+.chip-active { background-color: #E8F3FF; border-color: #BEDAFF; }
+.chip-text { font-size: 12px; color: #4E5969; }
+.chip-text-active { color: #165DFF; font-weight: 600; }
+.action-row { flex-direction: row; }
+.btn-primary-half {
+  flex: 1; background-color: #165DFF; border-radius: 8px;
+  padding-top: 11px; padding-bottom: 11px; margin-right: 8px;
+  flex-direction: row; align-items: center; justify-content: center;
+}
+.btn-primary-text { font-size: 13px; font-weight: 600; color: #FFFFFF; margin-left: 6px; }
+.btn-soft-half {
+  flex: 1; background-color: #E8F3FF; border-radius: 8px;
+  padding-top: 11px; padding-bottom: 11px;
+  flex-direction: row; align-items: center; justify-content: center;
+}
+.btn-soft-text { font-size: 13px; font-weight: 600; color: #165DFF; margin-left: 6px; }
+.loading-box {
+  background-color: #E8F3FF; border-radius: 6px; padding-top: 8px; padding-bottom: 8px;
+  align-items: center; margin-top: 10px;
+}
+.loading-text { font-size: 12px; color: #165DFF; font-weight: 500; }
+.list-heading { font-size: 12px; font-weight: 600; color: #4E5969; margin-bottom: 8px; }
+.empty-card {
+  background-color: #FFFFFF; border-radius: 12px;
+  border-width: 1px; border-style: solid; border-color: #E5E6EB;
+  padding-top: 28px; padding-bottom: 28px; padding-left: 16px; padding-right: 16px;
+  align-items: center;
+}
+.empty-title { font-size: 14px; font-weight: 600; color: #1D2129; margin-top: 8px; }
+.empty-sub { font-size: 12px; color: #86909C; margin-top: 4px; }
+.hw-card {
+  background-color: #FFFFFF; border-radius: 12px;
+  border-width: 1px; border-style: solid; border-color: #E5E6EB;
+  padding-top: 13px; padding-bottom: 11px; padding-left: 14px; padding-right: 14px;
+  margin-bottom: 10px;
+}
+.hw-top { flex-direction: row; align-items: flex-start; justify-content: space-between; }
+.hw-title { flex: 1; font-size: 14px; font-weight: 600; color: #1D2129; margin-right: 8px; }
+.tag-row { flex-direction: row; flex-wrap: wrap; margin-top: 6px; }
+.tag-primary { background-color: #E8F3FF; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; margin-right: 6px; }
+.tag-primary-text { font-size: 11px; color: #165DFF; font-weight: 500; }
+.tag-gray { background-color: #F2F3F5; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
+.tag-gray-text { font-size: 11px; color: #4E5969; }
+.tag-success { background-color: #E8FFEA; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
+.tag-success-text { font-size: 11px; color: #00B42A; font-weight: 600; }
+.tag-danger { background-color: #FFECE8; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
+.tag-danger-text { font-size: 11px; color: #F53F3F; font-weight: 600; }
+.hw-summary { font-size: 12px; color: #4E5969; line-height: 1.6; margin-top: 6px; margin-bottom: 8px; }
+.hw-footer {
+  flex-direction: row; justify-content: space-between; align-items: center;
+  border-top-width: 1px; border-top-style: solid; border-top-color: #F2F3F5; padding-top: 8px;
+}
+.hw-time { font-size: 11px; color: #86909C; }
+.hw-link { font-size: 12px; font-weight: 600; color: #165DFF; }
+</style>

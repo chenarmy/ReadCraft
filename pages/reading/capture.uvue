@@ -1,0 +1,654 @@
+<template>
+  <view class="page">
+    <scroll-view class="scroll-area" direction="vertical">
+      <view class="body-pad">
+
+        <!-- Append Banner when adding segments to an existing article -->
+        <view v-if="targetArticle != null" class="append-banner">
+          <text class="append-banner-title">续录合并模式：正在为《{{ targetArticle!.title }}》追加段落</text>
+          <text class="append-banner-sub">原有 {{ existingSegmentCount }} 段内容和历史朗读记录将完整保留，新录入的段落将自动合并到文末。</text>
+        </view>
+
+        <!-- Source Selection -->
+        <view class="arco-card">
+          <text class="section-title">分段拍照 / 选图录入（可连续追加多段）</text>
+          <view class="source-grid">
+            <view class="source-btn" @click="runImagePick('camera', true)">
+              <ArcoIcon name="camera" tone="primary" :size="20" />
+              <text class="source-btn-text">{{ recognizedPages.length == 0 ? '拍照第1段' : '续拍下一段' }}</text>
+            </view>
+            <view class="source-btn" @click="runImagePick('album', true)">
+              <ArcoIcon name="image" tone="primary" :size="20" />
+              <text class="source-btn-text">{{ recognizedPages.length == 0 ? '相册第1段' : '相册续传' }}</text>
+            </view>
+            <view class="source-btn" @click="addManualBlankSegment">
+              <ArcoIcon name="plus" tone="primary" :size="20" />
+              <text class="source-btn-text">手动加一段</text>
+            </view>
+          </view>
+
+          <view v-if="lastRawPhotoPath.length > 0" class="recrop-bar" @click="reopenCropSamePhoto">
+            <ArcoIcon name="image" tone="primary" :size="15" />
+            <text class="recrop-bar-text">同图再框选下一段（免重复拍照，自动合并）</text>
+          </view>
+
+          <text class="field-label">识别引擎模式</text>
+          <view class="engine-list">
+            <view
+              class="engine-item"
+              :class="engineMode == 'ds_ocr_text' ? 'engine-item-active' : ''"
+              @click="engineMode = 'ds_ocr_text'"
+            >
+              <text class="engine-title">DeepSeek 专用 OCR · 普通文字 (text_recognition)</text>
+              <text class="engine-desc">POST /v1/tools/ocr，按页返回，不占对话上下文</text>
+            </view>
+            <view
+              class="engine-item"
+              :class="engineMode == 'ds_ocr_layout' ? 'engine-item-active' : ''"
+              @click="engineMode = 'ds_ocr_layout'"
+            >
+              <text class="engine-title">DeepSeek 专用 OCR · 富文本版面 (rich_layout_recognition)</text>
+              <text class="engine-desc">保留多栏版面、段落层级与公式表格结构</text>
+            </view>
+            <view
+              class="engine-item"
+              :class="engineMode == 'vision' ? 'engine-item-active' : ''"
+              @click="engineMode = 'vision'"
+            >
+              <text class="engine-title">多模态视觉直读（{{ visionLabel }}）</text>
+              <text class="engine-desc">自动去噪、生成标题并判定语言类型</text>
+            </view>
+          </view>
+
+          <view v-if="isLoading" class="loading-box">
+            <text class="loading-text">正在识别当前段落，请稍候…</text>
+          </view>
+        </view>
+
+        <!-- Multi-Segment Management & Reorder Card -->
+        <view v-if="recognizedPages.length > 0" class="arco-card">
+          <view class="seg-head-row">
+            <text class="section-title">分段校对与合并（已录 {{ recognizedPages.length }} 段）</text>
+            <view class="tag-primary">
+              <text class="tag-primary-text">总字数 {{ content.length }}</text>
+            </view>
+          </view>
+
+          <PaginationBar
+            v-if="recognizedPages.length > 1"
+            mode="pages"
+            :page="editingPage"
+            :totalPages="recognizedPages.length"
+            :total="recognizedPages.length"
+            subtitle="切换段落单独微调 · 保存时自动合并"
+            @change="onSwitchEditPage"
+          />
+
+          <view class="seg-action-row">
+            <view class="seg-mini-btn" @click="moveCurrentSegment(-1)">
+              <text class="seg-mini-btn-text">↑ 上移本段</text>
+            </view>
+            <view class="seg-mini-btn" @click="moveCurrentSegment(1)">
+              <text class="seg-mini-btn-text">↓ 下移本段</text>
+            </view>
+            <view class="seg-mini-btn seg-mini-danger" @click="removeCurrentSegment">
+              <text class="seg-mini-danger-text">删除本段</text>
+            </view>
+          </view>
+
+          <textarea
+            class="arco-textarea"
+            :value="recognizedPages[editingPage - 1]"
+            @input="onEditCurrentPage"
+            placeholder="在此校对或输入当前段文本…"
+          />
+        </view>
+
+        <!-- Article Metadata & Merged Content Preview -->
+        <view class="arco-card">
+          <view class="seg-head-row">
+            <text class="section-title">{{ targetArticle != null ? '本次待追加合并内容预览' : '文章档案与合并全文' }}</text>
+            <view v-if="content.trim().length > 0" class="tool-split-btn" @click="autoSplitByBlankLine">
+              <text class="tool-split-text">按空行拆段</text>
+            </view>
+          </view>
+
+          <view v-if="targetArticle == null">
+            <text class="field-label">文章标题</text>
+            <input
+              class="arco-input"
+              v-model="title"
+              placeholder="请输入或通过拍照识别自动填充标题"
+            />
+
+            <view class="two-col">
+              <view class="col-half">
+                <text class="field-label">语言类型</text>
+                <view class="lang-row">
+                  <view class="lang-chip" :class="lang == 'ZH' ? 'lang-chip-active' : ''" @click="lang = 'ZH'">
+                    <text class="lang-chip-text" :class="lang == 'ZH' ? 'lang-chip-text-active' : ''">中文</text>
+                  </view>
+                  <view class="lang-chip" :class="lang == 'EN' ? 'lang-chip-active' : ''" @click="lang = 'EN'">
+                    <text class="lang-chip-text" :class="lang == 'EN' ? 'lang-chip-text-active' : ''">英文</text>
+                  </view>
+                  <view class="lang-chip" :class="lang == 'MIXED' ? 'lang-chip-active' : ''" @click="lang = 'MIXED'">
+                    <text class="lang-chip-text" :class="lang == 'MIXED' ? 'lang-chip-text-active' : ''">双语</text>
+                  </view>
+                </view>
+              </view>
+              <view class="col-half">
+                <text class="field-label">学习分类标签</text>
+                <input class="arco-input" v-model="tag" placeholder="如：英语精读/古诗文" />
+              </view>
+            </view>
+          </view>
+
+          <text class="field-label">合并正文预览（可直接粘贴长文后点「按空行拆段」）</text>
+          <textarea
+            class="arco-textarea-lg"
+            v-model="content"
+            placeholder="连续拍摄或选图识别的多个段落会自动合并在这里，也可直接粘贴长文章…"
+          />
+
+          <view class="save-btn" @click="saveArticle">
+            <ArcoIcon name="check" tone="white" :size="16" />
+            <text class="save-btn-text">
+              {{ targetArticle != null ? '合并追加到原文章并继续分段朗读' : '合并保存到本地并开始分段朗读' }}
+            </text>
+          </view>
+        </view>
+      </view>
+    </scroll-view>
+
+    <!-- Free-Region Area Cropper Modal -->
+    <ImageCropperModal
+      :visible="cropperVisible"
+      :imagePath="pendingCropImagePath"
+      @cancel="cropperVisible = false"
+      @confirm="onCropConfirmed"
+    />
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+import PaginationBar from '@/components/PaginationBar.uvue'
+import ImageCropperModal from '@/components/ImageCropperModal.uvue'
+import { ArticleItem, ArticleLang } from '@/types/models.uts'
+import { loadSettings, getArticleById, upsertArticle } from '@/services/storage.uts'
+import {
+  resolveProfile,
+  recognizeFileWithDeepSeekOcr,
+  extractArticleWithVision,
+  OcrResult,
+  VisionArticleResult
+} from '@/services/aiClient.uts'
+import { detectLanguage } from '@/utils/readingDiff.uts'
+import {
+  mergeSegmentsContent,
+  splitTextIntoSegmentsByBlankLine,
+  reorderSegments,
+  buildArticlePages
+} from '@/utils/pagination.uts'
+
+const engineMode = ref<string>('ds_ocr_text')
+const title = ref<string>('')
+const lang = ref<ArticleLang>('ZH')
+const tag = ref<string>('日常精读')
+const content = ref<string>('')
+const sourceImagePath = ref<string>('')
+const recognizedPages = ref<Array<string>>([])
+const editingPage = ref<number>(1)
+const isLoading = ref<boolean>(false)
+const targetArticle = ref<ArticleItem | null>(null)
+const cropperVisible = ref<boolean>(false)
+const pendingCropImagePath = ref<string>('')
+const pendingAppendMode = ref<boolean>(true)
+const lastRawPhotoPath = ref<string>('')
+
+onLoad((options) => {
+  const appendId = options['appendToId'] ?? ''
+  if (appendId.length > 0) {
+    const existing = getArticleById(appendId)
+    if (existing != null) {
+      targetArticle.value = existing
+      title.value = existing.title
+      lang.value = existing.lang
+      tag.value = existing.tag
+    }
+  }
+})
+
+const existingSegmentCount = computed((): number => {
+  if (targetArticle.value == null) return 0
+  const settings = loadSettings()
+  return buildArticlePages(targetArticle.value.content, targetArticle.value.pages, settings.sentencesPerPage).length
+})
+
+const visionLabel = computed((): string => {
+  const settings = loadSettings()
+  const vp = resolveProfile(settings, settings.routeVision)
+  return `${vp.name} · ${vp.visionModel}`
+})
+
+function syncMergedContent(): void {
+  const merged = mergeSegmentsContent(recognizedPages.value)
+  content.value = merged
+  if (merged.length > 0) {
+    lang.value = detectLanguage(merged)
+  }
+}
+
+function onSwitchEditPage(nextPage: number): void {
+  editingPage.value = nextPage
+}
+
+function onEditCurrentPage(e: UniInputEvent): void {
+  const idx = editingPage.value - 1
+  if (idx >= 0 && idx < recognizedPages.value.length) {
+    recognizedPages.value[idx] = e.detail.value
+    syncMergedContent()
+  }
+}
+
+function addManualBlankSegment(): void {
+  if (recognizedPages.value.length == 0 && content.value.trim().length > 0) {
+    recognizedPages.value.push(content.value.trim())
+  }
+  recognizedPages.value.push('')
+  editingPage.value = recognizedPages.value.length
+  uni.showToast({ title: `已新增第 ${editingPage.value} 段`, icon: 'none' })
+}
+
+function moveCurrentSegment(direction: number): void {
+  const idx = editingPage.value - 1
+  const nextIdx = idx + direction
+  if (nextIdx < 0 || nextIdx >= recognizedPages.value.length) return
+  recognizedPages.value = reorderSegments(recognizedPages.value, idx, direction)
+  editingPage.value = nextIdx + 1
+  syncMergedContent()
+}
+
+function removeCurrentSegment(): void {
+  const idx = editingPage.value - 1
+  if (idx < 0 || idx >= recognizedPages.value.length) return
+  const next: Array<string> = []
+  for (let i = 0; i < recognizedPages.value.length; i++) {
+    if (i != idx) next.push(recognizedPages.value[i])
+  }
+  recognizedPages.value = next
+  if (editingPage.value > next.length) {
+    editingPage.value = next.length > 0 ? next.length : 1
+  }
+  syncMergedContent()
+}
+
+function autoSplitByBlankLine(): void {
+  const segs = splitTextIntoSegmentsByBlankLine(content.value)
+  if (segs.length == 0) return
+  recognizedPages.value = segs
+  editingPage.value = 1
+  syncMergedContent()
+  uni.showToast({ title: `已拆分为 ${segs.length} 段`, icon: 'success' })
+}
+
+function runImagePick(source: string, appendMode: boolean): void {
+  const sourceTypes: Array<string> = source == 'camera' ? ['camera'] : ['album']
+  uni.chooseImage({
+    count: 1,
+    sourceType: sourceTypes,
+    success: (res) => {
+      if (res.tempFilePaths.length == 0) return
+      const filePath = res.tempFilePaths[0]
+      lastRawPhotoPath.value = filePath
+      if (sourceImagePath.value.length == 0) {
+        sourceImagePath.value = filePath
+      }
+      pendingCropImagePath.value = filePath
+      pendingAppendMode.value = appendMode
+      cropperVisible.value = true
+    }
+  })
+}
+
+function reopenCropSamePhoto(): void {
+  if (lastRawPhotoPath.value.length == 0) return
+  pendingCropImagePath.value = lastRawPhotoPath.value
+  pendingAppendMode.value = true
+  cropperVisible.value = true
+}
+
+function onCropConfirmed(croppedPath: string): void {
+  cropperVisible.value = false
+  recognizeSelectedFile(croppedPath, pendingAppendMode.value)
+}
+
+function recognizeSelectedFile(filePath: string, appendMode: boolean): void {
+  const settings = loadSettings()
+  isLoading.value = true
+
+  if (engineMode.value == 'vision') {
+    const vp = resolveProfile(settings, settings.routeVision)
+    extractArticleWithVision(vp, filePath).then((res: VisionArticleResult) => {
+      isLoading.value = false
+      if (targetArticle.value == null && title.value.trim().length == 0) {
+        title.value = res.title
+      }
+      if (appendMode) {
+        if (recognizedPages.value.length == 0 && content.value.trim().length > 0) {
+          recognizedPages.value.push(content.value.trim())
+        }
+        recognizedPages.value.push(res.content)
+        editingPage.value = recognizedPages.value.length
+        syncMergedContent()
+      } else {
+        recognizedPages.value = [res.content]
+        editingPage.value = 1
+        syncMergedContent()
+      }
+      uni.showToast({ title: `已追加第 ${recognizedPages.value.length} 段`, icon: 'success' })
+    }).catch((err: Error) => {
+      isLoading.value = false
+      uni.showModal({ title: '识别失败', content: err.message, showCancel: false })
+    })
+    return
+  }
+
+  const purpose = engineMode.value == 'ds_ocr_layout'
+    ? 'rich_layout_recognition'
+    : 'text_recognition'
+
+  recognizeFileWithDeepSeekOcr(settings.deepseek, filePath, purpose).then((ocrRes: OcrResult) => {
+    isLoading.value = false
+    if (appendMode) {
+      if (recognizedPages.value.length == 0 && content.value.trim().length > 0) {
+        recognizedPages.value.push(content.value.trim())
+      }
+      for (let i = 0; i < ocrRes.pages.length; i++) {
+        recognizedPages.value.push(ocrRes.pages[i])
+      }
+      editingPage.value = recognizedPages.value.length
+      syncMergedContent()
+    } else {
+      recognizedPages.value = ocrRes.pages
+      editingPage.value = 1
+      syncMergedContent()
+    }
+    if (targetArticle.value == null && title.value.trim().length == 0 && ocrRes.fullText.length > 0) {
+      const firstLine = ocrRes.fullText.split('\n')[0].trim()
+      title.value = firstLine.length > 22 ? firstLine.substring(0, 22) : firstLine
+    }
+    uni.showToast({ title: `识别并合并（当前共 ${recognizedPages.value.length} 段）`, icon: 'success' })
+  }).catch((err: Error) => {
+    isLoading.value = false
+    uni.showModal({ title: 'OCR 识别失败', content: err.message, showCancel: false })
+  })
+}
+
+function saveArticle(): void {
+  const cleanSegments: Array<string> = []
+  if (recognizedPages.value.length > 0) {
+    for (let i = 0; i < recognizedPages.value.length; i++) {
+      const seg = recognizedPages.value[i].trim()
+      if (seg.length > 0) cleanSegments.push(seg)
+    }
+  } else {
+    const fallbackSegs = splitTextIntoSegmentsByBlankLine(content.value)
+    for (let i = 0; i < fallbackSegs.length; i++) {
+      cleanSegments.push(fallbackSegs[i])
+    }
+  }
+
+  const cleanContent = cleanSegments.length > 0 ? mergeSegmentsContent(cleanSegments) : content.value.trim()
+  if (cleanContent.length == 0) {
+    uni.showToast({ title: '请先识别或输入至少一段正文', icon: 'none' })
+    return
+  }
+
+  const now = Date.now()
+
+  // 模式 A：追加合并到已有长文章
+  if (targetArticle.value != null) {
+    const existing = targetArticle.value
+    const settings = loadSettings()
+    const baseBlocks = buildArticlePages(existing.content, existing.pages, settings.sentencesPerPage)
+    const combinedPages: Array<string> = []
+    for (let i = 0; i < baseBlocks.length; i++) {
+      combinedPages.push(baseBlocks[i].text)
+    }
+    const firstNewPageNumber = combinedPages.length + 1
+    for (let i = 0; i < cleanSegments.length; i++) {
+      combinedPages.push(cleanSegments[i])
+    }
+    existing.pages = combinedPages
+    existing.content = mergeSegmentsContent(combinedPages)
+    existing.lang = detectLanguage(existing.content)
+    existing.status = 'PRACTICING'
+    existing.updatedAt = now
+    upsertArticle(existing)
+    uni.showToast({ title: `已追加 ${cleanSegments.length} 段`, icon: 'success' })
+    uni.redirectTo({ url: `/pages/reading/practice?id=${existing.id}&page=${firstNewPageNumber}` })
+    return
+  }
+
+  // 模式 B：新建文章（支持多段合并）
+  const cleanTitle = title.value.trim()
+  const finalTitle = cleanTitle.length > 0
+    ? cleanTitle
+    : (cleanContent.length > 18 ? cleanContent.substring(0, 18) : cleanContent)
+
+  const sourceLabel = engineMode.value == 'ds_ocr_layout'
+    ? 'DeepSeek OCR · rich_layout'
+    : engineMode.value == 'vision'
+      ? `视觉直读 · ${visionLabel.value}`
+      : 'DeepSeek OCR · text_recognition'
+
+  const item: ArticleItem = {
+    id: `art_${now}`,
+    title: finalTitle,
+    lang: lang.value,
+    tag: tag.value.trim().length > 0 ? tag.value.trim() : '日常精读',
+    sourceType: sourceLabel,
+    sourceImagePath: sourceImagePath.value,
+    content: cleanContent,
+    pages: cleanSegments.length > 1 ? cleanSegments : [],
+    status: 'NEW',
+    createdAt: now,
+    updatedAt: now,
+    lastPassedAt: 0,
+    reviewStage: 0,
+    sessions: [],
+    pendingErrors: []
+  }
+
+  upsertArticle(item)
+  uni.showToast({ title: cleanSegments.length > 1 ? `已合并 ${cleanSegments.length} 段并入库` : '已保存到本地文章库', icon: 'success' })
+  uni.redirectTo({ url: `/pages/reading/practice?id=${item.id}` })
+}
+</script>
+
+<style>
+.page { flex: 1; background-color: #F2F3F5; }
+.scroll-area { flex: 1; }
+.body-pad { padding-top: 12px; padding-bottom: 28px; padding-left: 14px; padding-right: 14px; }
+.append-banner {
+  background-color: #E8F3FF;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #BEDAFF;
+  border-radius: 10px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  padding-left: 12px;
+  padding-right: 12px;
+  margin-bottom: 12px;
+}
+.append-banner-title { font-size: 13px; font-weight: 700; color: #165DFF; }
+.append-banner-sub { font-size: 11px; color: #4E5969; margin-top: 3px; line-height: 1.5; }
+.arco-card {
+  background-color: #FFFFFF;
+  border-radius: 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  padding-top: 14px;
+  padding-bottom: 14px;
+  padding-left: 14px;
+  padding-right: 14px;
+  margin-bottom: 12px;
+}
+.seg-head-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.section-title { font-size: 14px; font-weight: 600; color: #1D2129; margin-bottom: 4px; }
+.tag-primary { background-color: #E8F3FF; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
+.tag-primary-text { font-size: 11px; color: #165DFF; font-weight: 600; }
+.tool-split-btn { background-color: #E8F3FF; border-radius: 5px; padding-top: 4px; padding-bottom: 4px; padding-left: 8px; padding-right: 8px; }
+.tool-split-text { font-size: 11px; color: #165DFF; font-weight: 600; }
+.source-grid { flex-direction: row; margin-top: 6px; margin-bottom: 12px; }
+.source-btn {
+  flex: 1;
+  background-color: #F7F8FA;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  border-radius: 8px;
+  padding-top: 11px;
+  padding-bottom: 11px;
+  align-items: center;
+  margin-right: 8px;
+}
+.source-btn-text { font-size: 12px; font-weight: 600; color: #1D2129; margin-top: 6px; }
+.recrop-bar {
+  background-color: #E8F3FF;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #BEDAFF;
+  border-radius: 8px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  padding-left: 12px;
+  padding-right: 12px;
+  margin-bottom: 10px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.recrop-bar-text {
+  font-size: 12px;
+  color: #165DFF;
+  font-weight: 600;
+  margin-left: 6px;
+}
+.field-label { font-size: 12px; font-weight: 500; color: #4E5969; margin-bottom: 6px; margin-top: 8px; }
+.engine-list { margin-bottom: 4px; }
+.engine-item {
+  background-color: #F7F8FA;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  border-radius: 8px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  padding-left: 10px;
+  padding-right: 10px;
+  margin-bottom: 8px;
+}
+.engine-item-active { background-color: #E8F3FF; border-color: #165DFF; }
+.engine-title { font-size: 12px; font-weight: 600; color: #1D2129; }
+.engine-desc { font-size: 11px; color: #86909C; margin-top: 2px; }
+.loading-box { background-color: #E8F3FF; border-radius: 6px; padding-top: 8px; padding-bottom: 8px; align-items: center; margin-top: 6px; }
+.loading-text { font-size: 12px; color: #165DFF; font-weight: 500; }
+.seg-action-row { flex-direction: row; margin-top: 4px; margin-bottom: 8px; }
+.seg-mini-btn {
+  background-color: #F7F8FA;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  border-radius: 5px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  padding-left: 9px;
+  padding-right: 9px;
+  margin-right: 8px;
+}
+.seg-mini-btn-text { font-size: 11px; color: #4E5969; font-weight: 500; }
+.seg-mini-danger { background-color: #FFECE8; border-color: #FDB5B5; }
+.seg-mini-danger-text { font-size: 11px; color: #F53F3F; font-weight: 600; }
+.arco-input {
+  height: 38px;
+  background-color: #FFFFFF;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #C9CDD4;
+  border-radius: 6px;
+  padding-left: 10px;
+  padding-right: 10px;
+  font-size: 13px;
+  color: #1D2129;
+}
+.arco-textarea {
+  width: 100%;
+  height: 112px;
+  background-color: #F7F8FA;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #C9CDD4;
+  border-radius: 6px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: 10px;
+  padding-right: 10px;
+  font-size: 13px;
+  color: #1D2129;
+}
+.arco-textarea-lg {
+  width: 100%;
+  height: 150px;
+  background-color: #FFFFFF;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #C9CDD4;
+  border-radius: 6px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: 10px;
+  padding-right: 10px;
+  font-size: 13px;
+  color: #1D2129;
+}
+.two-col { flex-direction: row; margin-top: 4px; }
+.col-half { flex: 1; margin-right: 8px; }
+.lang-row { flex-direction: row; }
+.lang-chip {
+  flex: 1;
+  height: 38px;
+  background-color: #F7F8FA;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #E5E6EB;
+  border-radius: 6px;
+  align-items: center;
+  justify-content: center;
+  margin-right: 4px;
+}
+.lang-chip-active { background-color: #E8F3FF; border-color: #165DFF; }
+.lang-chip-text { font-size: 12px; color: #4E5969; }
+.lang-chip-text-active { color: #165DFF; font-weight: 600; }
+.save-btn {
+  background-color: #165DFF;
+  border-radius: 8px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  margin-top: 14px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.save-btn-text { font-size: 14px; font-weight: 600; color: #FFFFFF; margin-left: 6px; }
+</style>

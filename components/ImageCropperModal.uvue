@@ -1,0 +1,456 @@
+<template>
+  <view v-if="visible" class="crop-overlay">
+    <!-- Top Toolbar -->
+    <view class="crop-header">
+      <text class="crop-title">框选识别区域</text>
+      <text class="crop-sub">拖动四角自由缩放，或使用下方快捷区域</text>
+    </view>
+
+    <!-- Interactive Crop Stage -->
+    <view class="stage-wrap">
+      <view
+        class="stage-box"
+        :style="{ width: stageWidth + 'px', height: stageHeight + 'px' }"
+      >
+        <image
+          class="stage-img"
+          :style="{ width: stageWidth + 'px', height: stageHeight + 'px' }"
+          :src="imagePath"
+          mode="scaleToFill"
+        />
+
+        <!-- Four Semi-Transparent Masks Outside Crop Box -->
+        <view
+          class="mask-area"
+          :style="{ left: '0px', top: '0px', width: stageWidth + 'px', height: boxTopPx + 'px' }"
+        />
+        <view
+          class="mask-area"
+          :style="{ left: '0px', top: (boxTopPx + boxHeightPx) + 'px', width: stageWidth + 'px', height: (stageHeight - boxTopPx - boxHeightPx) + 'px' }"
+        />
+        <view
+          class="mask-area"
+          :style="{ left: '0px', top: boxTopPx + 'px', width: boxLeftPx + 'px', height: boxHeightPx + 'px' }"
+        />
+        <view
+          class="mask-area"
+          :style="{ left: (boxLeftPx + boxWidthPx) + 'px', top: boxTopPx + 'px', width: (stageWidth - boxLeftPx - boxWidthPx) + 'px', height: boxHeightPx + 'px' }"
+        />
+
+        <!-- Draggable Arco Primary Selection Frame -->
+        <view
+          class="crop-frame"
+          :style="{ left: boxLeftPx + 'px', top: boxTopPx + 'px', width: boxWidthPx + 'px', height: boxHeightPx + 'px' }"
+          @touchstart="onStartDrag('move', $event)"
+          @touchmove.stop.prevent="onMoveDrag($event)"
+          @touchend="onEndDrag"
+        >
+          <!-- 4 Corner Handles -->
+          <view
+            class="corner-handle corner-tl"
+            @touchstart.stop="onStartDrag('tl', $event)"
+            @touchmove.stop.prevent="onMoveDrag($event)"
+            @touchend.stop="onEndDrag"
+          />
+          <view
+            class="corner-handle corner-tr"
+            @touchstart.stop="onStartDrag('tr', $event)"
+            @touchmove.stop.prevent="onMoveDrag($event)"
+            @touchend.stop="onEndDrag"
+          />
+          <view
+            class="corner-handle corner-bl"
+            @touchstart.stop="onStartDrag('bl', $event)"
+            @touchmove.stop.prevent="onMoveDrag($event)"
+            @touchend.stop="onEndDrag"
+          />
+          <view
+            class="corner-handle corner-br"
+            @touchstart.stop="onStartDrag('br', $event)"
+            @touchmove.stop.prevent="onMoveDrag($event)"
+            @touchend.stop="onEndDrag"
+          />
+        </view>
+      </view>
+    </view>
+
+    <!-- Quick Presets -->
+    <view class="preset-row">
+      <view class="preset-btn" @click="applyPreset('free')">
+        <text class="preset-text">默认框选</text>
+      </view>
+      <view class="preset-btn" @click="applyPreset('topHalf')">
+        <text class="preset-text">上半页</text>
+      </view>
+      <view class="preset-btn" @click="applyPreset('bottomHalf')">
+        <text class="preset-text">下半页</text>
+      </view>
+      <view class="preset-btn" @click="applyPreset('centerBand')">
+        <text class="preset-text">中间段落</text>
+      </view>
+      <view class="preset-btn" @click="applyPreset('full')">
+        <text class="preset-text">整页</text>
+      </view>
+    </view>
+
+    <!-- Bottom Action Bar -->
+    <view class="crop-footer">
+      <view class="footer-btn-cancel" @click="onCancel">
+        <text class="footer-btn-cancel-text">取消</text>
+      </view>
+      <view class="footer-btn-skip" @click="onSkipFull">
+        <text class="footer-btn-skip-text">整图识别</text>
+      </view>
+      <view class="footer-btn-confirm" @click="onConfirmCrop">
+        <ArcoIcon name="check" tone="white" :size="15" />
+        <text class="footer-btn-confirm-text">{{ isExporting ? '裁剪中…' : '裁剪并识别' }}</text>
+      </view>
+    </view>
+
+    <!-- Offscreen High-Res Export Viewport for Native takeSnapshot -->
+    <view class="offscreen-holder">
+      <view
+        ref="exportViewportRef"
+        class="export-viewport"
+        :style="{ width: exportLayout.boxWidth + 'px', height: exportLayout.boxHeight + 'px' }"
+      >
+        <image
+          class="export-img"
+          :style="{
+            width: exportLayout.imgWidth + 'px',
+            height: exportLayout.imgHeight + 'px',
+            left: exportLayout.offsetX + 'px',
+            top: exportLayout.offsetY + 'px'
+          }"
+          :src="imagePath"
+          mode="scaleToFill"
+        />
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed, watch } from 'vue'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+import {
+  CropRectPct,
+  CropViewportLayout,
+  normalizeCropRect,
+  getPresetCropRect,
+  computeCropViewportLayout
+} from '@/utils/cropMath.uts'
+
+const props = defineProps<{
+  visible: boolean
+  imagePath: string
+}>()
+
+const emit = defineEmits<{
+  (e: 'cancel'): void
+  (e: 'confirm', croppedPath: string): void
+}>()
+
+const naturalWidth = ref<number>(1000)
+const naturalHeight = ref<number>(1400)
+const stageWidth = ref<number>(300)
+const stageHeight = ref<number>(400)
+const rect = ref<CropRectPct>(getPresetCropRect('free'))
+const isExporting = ref<boolean>(false)
+const exportViewportRef = ref<UniElement | null>(null)
+
+let dragMode: string = ''
+let startTouchX: number = 0
+let startTouchY: number = 0
+let startRect: CropRectPct = getPresetCropRect('free')
+
+watch(() => props.imagePath, (newPath: string) => {
+  if (newPath.length == 0) return
+  rect.value = getPresetCropRect('free')
+  uni.getImageInfo({
+    src: newPath,
+    success: (info) => {
+      naturalWidth.value = info.width > 0 ? info.width : 1000
+      naturalHeight.value = info.height > 0 ? info.height : 1400
+      fitStageSize()
+    },
+    fail: () => {
+      naturalWidth.value = 1000
+      naturalHeight.value = 1400
+      fitStageSize()
+    }
+  })
+})
+
+function fitStageSize(): void {
+  const sys = uni.getSystemInfoSync()
+  const maxW = sys.windowWidth - 32
+  const maxH = sys.windowHeight - 230
+  const safeMaxW = maxW > 220 ? maxW : 280
+  const safeMaxH = maxH > 260 ? maxH : 360
+  const ratio = naturalWidth.value / naturalHeight.value
+
+  let w = safeMaxW
+  let h = Math.round(w / ratio)
+  if (h > safeMaxH) {
+    h = safeMaxH
+    w = Math.round(h * ratio)
+  }
+  stageWidth.value = w
+  stageHeight.value = h
+}
+
+const boxLeftPx = computed((): number => Math.round(rect.value.left * stageWidth.value))
+const boxTopPx = computed((): number => Math.round(rect.value.top * stageHeight.value))
+const boxWidthPx = computed((): number => Math.round((rect.value.right - rect.value.left) * stageWidth.value))
+const boxHeightPx = computed((): number => Math.round((rect.value.bottom - rect.value.top) * stageHeight.value))
+
+const exportLayout = computed((): CropViewportLayout => {
+  return computeCropViewportLayout(naturalWidth.value, naturalHeight.value, rect.value, 960)
+})
+
+function applyPreset(name: string): void {
+  rect.value = getPresetCropRect(name)
+}
+
+function onStartDrag(mode: string, e: UniTouchEvent): void {
+  if (e.touches.length == 0) return
+  dragMode = mode
+  startTouchX = e.touches[0].clientX
+  startTouchY = e.touches[0].clientY
+  startRect = {
+    left: rect.value.left,
+    top: rect.value.top,
+    right: rect.value.right,
+    bottom: rect.value.bottom
+  }
+}
+
+function onMoveDrag(e: UniTouchEvent): void {
+  if (dragMode.length == 0 || e.touches.length == 0) return
+  const dx = (e.touches[0].clientX - startTouchX) / stageWidth.value
+  const dy = (e.touches[0].clientY - startTouchY) / stageHeight.value
+
+  let left = startRect.left
+  let top = startRect.top
+  let right = startRect.right
+  let bottom = startRect.bottom
+
+  if (dragMode == 'move') {
+    const w = right - left
+    const h = bottom - top
+    let nextL = left + dx
+    let nextT = top + dy
+    if (nextL < 0) nextL = 0
+    if (nextL + w > 1) nextL = 1 - w
+    if (nextT < 0) nextT = 0
+    if (nextT + h > 1) nextT = 1 - h
+    rect.value = { left: nextL, top: nextT, right: nextL + w, bottom: nextT + h }
+    return
+  }
+
+  if (dragMode == 'tl') { left = left + dx; top = top + dy }
+  else if (dragMode == 'tr') { right = right + dx; top = top + dy }
+  else if (dragMode == 'bl') { left = left + dx; bottom = bottom + dy }
+  else if (dragMode == 'br') { right = right + dx; bottom = bottom + dy }
+
+  rect.value = normalizeCropRect({ left, top, right, bottom })
+}
+
+function onEndDrag(): void {
+  dragMode = ''
+}
+
+function onCancel(): void {
+  emit('cancel')
+}
+
+function onSkipFull(): void {
+  emit('confirm', props.imagePath)
+}
+
+function onConfirmCrop(): void {
+  if (isExporting.value) return
+  const isAlmostFull = rect.value.left <= 0.01 && rect.value.top <= 0.01 && rect.value.right >= 0.99 && rect.value.bottom >= 0.99
+  if (isAlmostFull) {
+    emit('confirm', props.imagePath)
+    return
+  }
+
+  const el = exportViewportRef.value
+  if (el == null) {
+    emit('confirm', props.imagePath)
+    return
+  }
+
+  isExporting.value = true
+  el.takeSnapshot({
+    type: 'file',
+    format: 'png',
+    success: (res) => {
+      isExporting.value = false
+      emit('confirm', res.tempFilePath)
+    },
+    fail: () => {
+      isExporting.value = false
+      // 若当前运行环境不支持节点截图，优雅回退到原图识别避免阻断
+      uni.showToast({ title: '已使用原图识别', icon: 'none' })
+      emit('confirm', props.imagePath)
+    }
+  })
+}
+</script>
+
+<style>
+.crop-overlay {
+  position: fixed;
+  left: 0px;
+  top: 0px;
+  right: 0px;
+  bottom: 0px;
+  background-color: #1D2129;
+  z-index: 999;
+  justify-content: space-between;
+}
+.crop-header {
+  padding-top: 18px;
+  padding-bottom: 10px;
+  padding-left: 16px;
+  padding-right: 16px;
+  align-items: center;
+}
+.crop-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+.crop-sub {
+  font-size: 11px;
+  color: #C9CDD4;
+  margin-top: 3px;
+}
+.stage-wrap {
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+}
+.stage-box {
+  position: relative;
+  overflow: hidden;
+  background-color: #000000;
+}
+.stage-img {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+}
+.mask-area {
+  position: absolute;
+  background-color: rgba(0, 0, 0, 0.56);
+}
+.crop-frame {
+  position: absolute;
+  border-width: 2px;
+  border-style: solid;
+  border-color: #165DFF;
+}
+.corner-handle {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  background-color: #165DFF;
+  border-width: 2px;
+  border-style: solid;
+  border-color: #FFFFFF;
+  border-radius: 11px;
+}
+.corner-tl { left: -11px; top: -11px; }
+.corner-tr { right: -11px; top: -11px; }
+.corner-bl { left: -11px; bottom: -11px; }
+.corner-br { right: -11px; bottom: -11px; }
+.preset-row {
+  flex-direction: row;
+  justify-content: center;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: 12px;
+  padding-right: 12px;
+}
+.preset-btn {
+  background-color: rgba(255, 255, 255, 0.14);
+  border-radius: 5px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  padding-left: 9px;
+  padding-right: 9px;
+  margin-right: 6px;
+}
+.preset-text {
+  font-size: 11px;
+  color: #FFFFFF;
+}
+.crop-footer {
+  flex-direction: row;
+  padding-top: 10px;
+  padding-bottom: 22px;
+  padding-left: 14px;
+  padding-right: 14px;
+  background-color: #14171D;
+}
+.footer-btn-cancel {
+  padding-top: 11px;
+  padding-bottom: 11px;
+  padding-left: 14px;
+  padding-right: 14px;
+  border-radius: 8px;
+  background-color: rgba(255, 255, 255, 0.12);
+  margin-right: 8px;
+}
+.footer-btn-cancel-text {
+  font-size: 13px;
+  color: #E5E6EB;
+}
+.footer-btn-skip {
+  padding-top: 11px;
+  padding-bottom: 11px;
+  padding-left: 14px;
+  padding-right: 14px;
+  border-radius: 8px;
+  background-color: rgba(22, 93, 255, 0.22);
+  margin-right: 8px;
+}
+.footer-btn-skip-text {
+  font-size: 13px;
+  color: #94BFFF;
+  font-weight: 600;
+}
+.footer-btn-confirm {
+  flex: 1;
+  padding-top: 11px;
+  padding-bottom: 11px;
+  border-radius: 8px;
+  background-color: #165DFF;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.footer-btn-confirm-text {
+  font-size: 13px;
+  color: #FFFFFF;
+  font-weight: 600;
+  margin-left: 5px;
+}
+.offscreen-holder {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+}
+.export-viewport {
+  position: relative;
+  overflow: hidden;
+  background-color: #FFFFFF;
+}
+.export-img {
+  position: absolute;
+}
+</style>

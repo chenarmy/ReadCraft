@@ -1,0 +1,17 @@
+<script lang="uts">
+import { ensureInitialized } from '@/services/storage.uts'
+
+export default {
+  onLaunch: function () {
+    ensureInitialized()
+  },
+  onShow: function () {},
+  onHide: function () {}
+}
+</script>
+
+<style>
+.uni-app-page {
+  background-color: #F2F3F5;
+}
+</style>
