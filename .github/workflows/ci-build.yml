@@ -71,7 +71,7 @@ jobs:
   build-ios-ipa:
     name: Build iOS IPA (Unsigned for Self-Signing)
     needs: verify-uniappx
-    runs-on: macos-15
+    runs-on: macos-latest
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     steps:
       - name: Checkout repository
