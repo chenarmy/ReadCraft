@@ -15,6 +15,8 @@ jobs:
   verify-uniappx:
     name: Verify UTS Algorithms, Pagination & Assets
     runs-on: ubuntu-latest
+    outputs:
+      has_shell: ${{ steps.detect_shell.outputs.has_shell }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -27,13 +29,22 @@ jobs:
       - name: Run Unit & Project Integrity Tests
         run: npm test
 
+      - name: Detect Android Offline Shell
+        id: detect_shell
+        run: |
+          if [ -f "android-shell/gradlew" ]; then
+            echo "has_shell=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_shell=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # 当你在仓库中放入 uni-app x Android 离线打包壳工程（android-shell/）后，
   # 该 Job 会在云端自动编译并输出可安装的 .apk（完全无需本机安装 Android SDK）
   build-android-offline-apk:
     name: Build Android APK (Offline Shell)
     needs: verify-uniappx
     runs-on: ubuntu-latest
-    if: hashFiles('android-shell/gradlew') != ''
+    if: needs.verify-uniappx.outputs.has_shell == 'true'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
