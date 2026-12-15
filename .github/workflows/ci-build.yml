@@ -1,4 +1,4 @@
-name: ReadCraft CI & Android APK Release
+name: ReadCraft CI & Multi-Platform Release (APK + IPA)
 
 on:
   push:
@@ -28,7 +28,7 @@ jobs:
         run: npm test
 
   build-android-apk:
-    name: Build & Release Android APK
+    name: Build Android APK
     needs: verify-uniappx
     runs-on: ubuntu-latest
     steps:
@@ -54,34 +54,102 @@ jobs:
         working-directory: android-app
         run: gradle assembleDebug --stacktrace
 
-      - name: Prepare Release APK Filename
+      - name: Package Android Artifact
         run: |
           mkdir -p release-artifacts
           VERSION_TAG="${GITHUB_REF_NAME:-latest}"
           cp android-app/app/build/outputs/apk/debug/app-debug.apk "release-artifacts/ReadCraft-${VERSION_TAG}-android.apk"
           ls -lh release-artifacts/
 
-      - name: Upload APK Artifact
+      - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ReadCraft-Android-APK
           path: release-artifacts/*.apk
           retention-days: 30
 
-      - name: Publish GitHub Release on Tag
-        if: startsWith(github.ref, 'refs/tags/v')
+  build-ios-ipa:
+    name: Build iOS IPA (Unsigned for Self-Signing)
+    needs: verify-uniappx
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        working-directory: ios-app
+        run: xcodegen generate
+
+      - name: Build iOS App Bundle (iphoneos, Unsigned)
+        working-directory: ios-app
+        run: |
+          xcodebuild \
+            -project ReadCraft.xcodeproj \
+            -scheme ReadCraft \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p release-artifacts/Payload
+          cp -R ios-app/build/Build/Products/Release-iphoneos/ReadCraft.app release-artifacts/Payload/
+          VERSION_TAG="${GITHUB_REF_NAME:-latest}"
+          cd release-artifacts
+          zip -qry "ReadCraft-${VERSION_TAG}-ios-unsigned.ipa" Payload
+          rm -rf Payload
+          ls -lh "ReadCraft-${VERSION_TAG}-ios-unsigned.ipa"
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReadCraft-iOS-IPA
+          path: release-artifacts/*.ipa
+          retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release (APK + IPA)
+    needs: [ build-android-apk, build-ios-ipa ]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Download Android APK Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ReadCraft-Android-APK
+          path: release-files
+
+      - name: Download iOS IPA Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ReadCraft-iOS-IPA
+          path: release-files
+
+      - name: List Release Assets
+        run: ls -lh release-files/
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: "读伴 ReadCraft ${{ github.ref_name }}"
           generate_release_notes: true
           body: |
-            ## 读伴 ReadCraft（Android APK）
+            ## 读伴 ReadCraft（Android APK + iOS IPA 双端发行版）
+
+            ### 安装说明
+            - **Android**：下载 `ReadCraft-${{ github.ref_name }}-android.apk` 直接安装到安卓手机即可。
+            - **iOS**：下载 `ReadCraft-${{ github.ref_name }}-ios-unsigned.ipa`（未签名包），使用 **Sideloadly / AltStore / 爱思助手** 自签或通过 **TrollStore** 安装到 iPhone。
 
             ### 核心功能
             - **拍照/文档分段录文 + 自由区域裁剪**：支持 DeepSeek 专用 OCR（`POST /v1/tools/ocr`）与多模态视觉（`deepseek-flash` / 智谱 `glm-4.6v`），支持**同图再框选下一段**与多段调序合并。
             - **录音阅读查错 + 复读验证闭环**：16kHz PCM WAV 录音（超长自动分段），对接 DeepSeek 专用 ASR（`POST /v1/tools/asr`），中英文逐字词高亮查错、本地录音回放、AI 深度点评、错句靶向逐句销项过关。
             - **拍照检查作业 & 复习本**：支持视觉直批 / OCR+推理双通道，结构化分题解析，一键收入本地错题本。
-            - **全本地隐私存储 & 双模型配置**：内置 DeepSeek 与智谱 GLM Coding Plan 配置、测速与 JSON 本地备份导入导出。
-
-            > 提示：直接下载下方 `.apk` 文件安装到安卓手机即可，首次打开后在「模型设置」填入 DeepSeek 或智谱 GLM Coding Plan API Key。
-          files: release-artifacts/*.apk
+            - **全本地隐私存储 & 双模型配置**：内置 DeepSeek 与智谱 GLM Coding Plan 配置、测速与本地 JSON 备份导入导出。
+          files: release-files/*
