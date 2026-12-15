@@ -1,4 +1,4 @@
-name: ReadCraft CI & APK Build
+name: ReadCraft CI & Android APK Release
 
 on:
   push:
@@ -13,10 +13,8 @@ permissions:
 
 jobs:
   verify-uniappx:
-    name: Verify UTS Algorithms, Pagination & Assets
+    name: Verify UTS & Prototype Integrity
     runs-on: ubuntu-latest
-    outputs:
-      has_shell: ${{ steps.detect_shell.outputs.has_shell }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,25 +24,13 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Run Unit & Project Integrity Tests
+      - name: Run UTS Unit & Asset Tests
         run: npm test
 
-      - name: Detect Android Offline Shell
-        id: detect_shell
-        run: |
-          if [ -f "android-shell/gradlew" ]; then
-            echo "has_shell=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_shell=false" >> "$GITHUB_OUTPUT"
-          fi
-
-  # 当你在仓库中放入 uni-app x Android 离线打包壳工程（android-shell/）后，
-  # 该 Job 会在云端自动编译并输出可安装的 .apk（完全无需本机安装 Android SDK）
-  build-android-offline-apk:
-    name: Build Android APK (Offline Shell)
+  build-android-apk:
+    name: Build & Release Android APK
     needs: verify-uniappx
     runs-on: ubuntu-latest
-    if: needs.verify-uniappx.outputs.has_shell == 'true'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -55,19 +41,47 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle Cache
+      - name: Set up Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
 
-      - name: Make gradlew executable
-        run: chmod +x ./android-shell/gradlew
+      - name: Run Android Unit Tests
+        working-directory: android-app
+        run: gradle testDebugUnitTest --stacktrace
 
-      - name: Assemble Debug APK
-        working-directory: android-shell
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Assemble Installable Android APK
+        working-directory: android-app
+        run: gradle assembleDebug --stacktrace
+
+      - name: Prepare Release APK Filename
+        run: |
+          mkdir -p release-artifacts
+          VERSION_TAG="${GITHUB_REF_NAME:-latest}"
+          cp android-app/app/build/outputs/apk/debug/app-debug.apk "release-artifacts/ReadCraft-${VERSION_TAG}-android.apk"
+          ls -lh release-artifacts/
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ReadCraft-APK
-          path: android-shell/app/build/outputs/apk/debug/*.apk
+          name: ReadCraft-Android-APK
+          path: release-artifacts/*.apk
           retention-days: 30
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "读伴 ReadCraft ${{ github.ref_name }}"
+          generate_release_notes: true
+          body: |
+            ## 读伴 ReadCraft（Android APK）
+
+            ### 核心功能
+            - **拍照/文档分段录文 + 自由区域裁剪**：支持 DeepSeek 专用 OCR（`POST /v1/tools/ocr`）与多模态视觉（`deepseek-flash` / 智谱 `glm-4.6v`），支持**同图再框选下一段**与多段调序合并。
+            - **录音阅读查错 + 复读验证闭环**：16kHz PCM WAV 录音（超长自动分段），对接 DeepSeek 专用 ASR（`POST /v1/tools/asr`），中英文逐字词高亮查错、本地录音回放、AI 深度点评、错句靶向逐句销项过关。
+            - **拍照检查作业 & 复习本**：支持视觉直批 / OCR+推理双通道，结构化分题解析，一键收入本地错题本。
+            - **全本地隐私存储 & 双模型配置**：内置 DeepSeek 与智谱 GLM Coding Plan 配置、测速与 JSON 本地备份导入导出。
+
+            > 提示：直接下载下方 `.apk` 文件安装到安卓手机即可，首次打开后在「模型设置」填入 DeepSeek 或智谱 GLM Coding Plan API Key。
+          files: release-artifacts/*.apk

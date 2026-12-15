@@ -1,0 +1,177 @@
+package com.readcraft.app.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class PendingReadingError(
+    val sentenceIndex: Int,
+    val pageIndex: Int = 0,
+    val text: String,
+    val summary: String,
+    val resolved: Boolean = false,
+    val lastVerifyAccuracy: Int = 0
+)
+
+@Serializable
+data class ReadingSession(
+    val id: String,
+    val articleId: String,
+    val createdAt: Long,
+    val createdAtLabel: String,
+    val mode: String,
+    val pageIndex: Int = 0,
+    val audioPath: String = "",
+    val durationSec: Int = 0,
+    val wpm: Int = 0,
+    val recognizedText: String,
+    val accuracy: Int,
+    val errorCount: Int,
+    val aiFeedback: String = ""
+)
+
+@Serializable
+data class ArticleItem(
+    val id: String,
+    val title: String,
+    val lang: String = "ZH", // ZH | EN | MIXED
+    val tag: String = "日常精读",
+    val sourceType: String = "DeepSeek OCR",
+    val sourceImagePath: String = "",
+    val content: String,
+    val pages: List<String> = emptyList(),
+    val status: String = "NEW", // NEW | PRACTICING | PASSED
+    val createdAt: Long,
+    val updatedAt: Long,
+    val lastPassedAt: Long = 0L,
+    val reviewStage: Int = 0,
+    val sessions: List<ReadingSession> = emptyList(),
+    val pendingErrors: List<PendingReadingError> = emptyList()
+)
+
+@Serializable
+data class HomeworkQuestionItem(
+    val id: String,
+    val no: String,
+    val question: String,
+    val userAnswer: String,
+    val correctAnswer: String,
+    val status: String = "WRONG", // CORRECT | WRONG | PARTIAL
+    val explanation: String,
+    val knowledge: String = "综合",
+    val inMistakeBook: Boolean = false,
+    val mastered: Boolean = false
+)
+
+@Serializable
+data class HomeworkRecord(
+    val id: String,
+    val subject: String,
+    val title: String,
+    val imagePath: String = "",
+    val ocrText: String = "",
+    val summary: String,
+    val modelUsed: String,
+    val createdAt: Long,
+    val createdAtLabel: String,
+    val items: List<HomeworkQuestionItem> = emptyList()
+)
+
+@Serializable
+data class LlmProfile(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val apiKey: String = "",
+    val textModel: String,
+    val visionModel: String,
+    val ocrPurpose: String = "text_recognition"
+)
+
+@Serializable
+data class AppSettings(
+    val passThreshold: Int = 95,
+    val sentencesPerPage: Int = 5,
+    val listPageSize: Int = 10,
+    val routeVision: String = "deepseek",
+    val routeText: String = "deepseek",
+    val deepseek: LlmProfile = LlmProfile(
+        id = "deepseek",
+        name = "DeepSeek（主力）",
+        baseUrl = "https://api.deepseek.com",
+        apiKey = "",
+        textModel = "deepseek-chat",
+        visionModel = "deepseek-flash",
+        ocrPurpose = "text_recognition"
+    ),
+    val zhipu: LlmProfile = LlmProfile(
+        id = "zhipu",
+        name = "智谱 GLM Coding Plan",
+        baseUrl = "https://open.bigmodel.cn/api/coding/paas/v4",
+        apiKey = "",
+        textModel = "glm-4.7",
+        visionModel = "glm-4.6v",
+        ocrPurpose = "vision_fallback"
+    )
+)
+
+@Serializable
+data class LocalDatabaseSnapshot(
+    val version: String = "1.0.0",
+    val articles: List<ArticleItem> = emptyList(),
+    val homeworks: List<HomeworkRecord> = emptyList(),
+    val settings: AppSettings = AppSettings()
+)
+
+enum class DiffOpType { OK, MISS, SUB, EXTRA }
+
+data class DiffToken(
+    val type: DiffOpType,
+    val expected: String,
+    val actual: String,
+    val isEn: Boolean
+)
+
+data class ReadingDiffResult(
+    val ops: List<DiffToken>,
+    val ok: Int,
+    val miss: Int,
+    val sub: Int,
+    val extra: Int,
+    val totalExpected: Int,
+    val accuracy: Int,
+    val completeness: Int
+)
+
+data class PageResult<T>(
+    val list: List<T>,
+    val page: Int,
+    val pageSize: Int,
+    val total: Int,
+    val totalPages: Int,
+    val hasMore: Boolean
+)
+
+data class ArticlePageBlock(
+    val pageIndex: Int,
+    val pageNumber: Int,
+    val text: String,
+    val sentences: List<String>,
+    val sentenceStartIndex: Int
+)
+
+data class SegmentProgress(
+    val pageIndex: Int,
+    val pageNumber: Int,
+    val bestAccuracy: Int,
+    val attemptCount: Int,
+    val pendingErrorCount: Int,
+    val passed: Boolean
+)
+
+data class MistakeEntry(
+    val homeworkId: String,
+    val subject: String,
+    val homeworkTitle: String,
+    val itemIndex: Int,
+    val item: HomeworkQuestionItem
+)

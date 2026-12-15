@@ -1,0 +1,1628 @@
+package com.readcraft.app.ui.screens
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.readcraft.app.audio.WavAudioPlayer
+import com.readcraft.app.audio.WavAudioRecorder
+import com.readcraft.app.data.LocalStoreRepository
+import com.readcraft.app.domain.PaginationEngine
+import com.readcraft.app.domain.ReadingDiffEngine
+import com.readcraft.app.media.ImageFileHelper
+import com.readcraft.app.model.AppSettings
+import com.readcraft.app.model.ArticleItem
+import com.readcraft.app.model.DiffOpType
+import com.readcraft.app.model.LocalDatabaseSnapshot
+import com.readcraft.app.model.ReadingSession
+import com.readcraft.app.network.AiClient
+import com.readcraft.app.ui.components.ArcoCard
+import com.readcraft.app.ui.components.ArcoSegmentedBar
+import com.readcraft.app.ui.components.ArcoTag
+import com.readcraft.app.ui.components.ImageCropperDialog
+import com.readcraft.app.ui.components.LoadMoreFooter
+import com.readcraft.app.ui.components.PageSwitcherBar
+import com.readcraft.app.ui.theme.ArcoColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+
+@Composable
+fun ReadingHomeScreen(
+    snapshot: LocalDatabaseSnapshot,
+    onOpenCapture: () -> Unit,
+    onOpenArticle: (String, Int, Int) -> Unit
+) {
+    var activeFilter by remember { mutableStateOf("all") }
+    var currentPage by remember { mutableIntStateOf(1) }
+    val nowMs = remember(snapshot) { System.currentTimeMillis() }
+
+    val articles = snapshot.articles
+    val pendingSentencesTotal = articles.sumOf { a -> a.pendingErrors.count { !it.resolved } }
+    val pendingArticlesCount = articles.count { it.status != "PASSED" }
+    val dueCount = articles.count { PaginationEngine.isDueForReview(it.lastPassedAt, it.reviewStage, nowMs) }
+    val allSessions = articles.flatMap { it.sessions }
+    val avgAcc = if (allSessions.isEmpty()) 0 else allSessions.map { it.accuracy }.average().toInt()
+
+    val filtered = remember(articles, activeFilter, nowMs) {
+        articles.filter { a ->
+            when (activeFilter) {
+                "pending" -> a.status != "PASSED"
+                "passed" -> a.status == "PASSED"
+                "due" -> PaginationEngine.isDueForReview(a.lastPassedAt, a.reviewStage, nowMs)
+                else -> true
+            }
+        }
+    }
+    val paged = PaginationEngine.paginateList(filtered, currentPage, snapshot.settings.listPageSize, cumulative = true)
+
+    Column(modifier = Modifier.fillMaxSize().background(ArcoColors.PageBg)) {
+        // Top Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text("阅读训练", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
+                Text("拍照裁剪记文 · 录音查错 · 分段复读验证", fontSize = 11.sp, color = ArcoColors.TextMuted)
+            }
+            Button(
+                onClick = onOpenCapture,
+                colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
+                shape = RoundedCornerShape(6.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("录文", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Arco Brand Hero Card
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ArcoColors.Primary)
+                        .padding(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("专注阅读训练台", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("DeepSeek ASR + OCR · 数据 100% 存本机", fontSize = 11.sp, color = Color(0xFFD6E4FF))
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0x33FFFFFF))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("今日复习 $dueCount", fontSize = 11.sp, color = Color.White)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HeroStatBox(articles.size.toString(), "本地文章", Modifier.weight(1f))
+                        HeroStatBox(pendingSentencesTotal.toString(), "待验错句", Modifier.weight(1f))
+                        HeroStatBox("$avgAcc%", "平均准确度", Modifier.weight(1f))
+                    }
+                }
+            }
+
+            // Filter Chips
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "all" to "全部 (${articles.size})",
+                        "pending" to "待验证 ($pendingArticlesCount)",
+                        "due" to "今日复习 ($dueCount)",
+                        "passed" to "已通关 (${articles.size - pendingArticlesCount})"
+                    ).forEach { (key, label) ->
+                        val sel = activeFilter == key
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (sel) ArcoColors.PrimaryLight else Color.White)
+                                .border(1.dp, if (sel) ArcoColors.PrimaryBorder else ArcoColors.Border, RoundedCornerShape(6.dp))
+                                .clickable { activeFilter = key; currentPage = 1 }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 12.sp,
+                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (sel) ArcoColors.Primary else ArcoColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (paged.list.isEmpty()) {
+                item {
+                    ArcoCard {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("该分类暂无文章", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextPrimary)
+                            Spacer(Modifier.height(4.dp))
+                            Text("拍照框选书页或导入 PDF/Word 文档开始训练", fontSize = 12.sp, color = ArcoColors.TextMuted)
+                            Spacer(Modifier.height(12.dp))
+                            Button(
+                                onClick = onOpenCapture,
+                                colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text("立即录文", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(paged.list, key = { it.id }) { art ->
+                val pendingCnt = art.pendingErrors.count { !it.resolved }
+                val latest = art.sessions.lastOrNull()
+                val segCount = PaginationEngine.buildArticlePages(art.content, art.pages, snapshot.settings.sentencesPerPage).size
+                ArcoCard(onClick = { onOpenArticle(art.id, 0, 1) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            art.title,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ArcoColors.TextPrimary,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        when {
+                            art.status == "PASSED" -> ArcoTag("已通关", ArcoColors.SuccessLight, ArcoColors.Success)
+                            pendingCnt > 0 -> ArcoTag("待验 $pendingCnt 句", ArcoColors.WarningLight, ArcoColors.Warning)
+                            else -> ArcoTag("新录入", ArcoColors.PrimaryLight, ArcoColors.Primary)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ArcoTag(when (art.lang) { "ZH" -> "中文"; "EN" -> "英文"; else -> "中英混合" })
+                        ArcoTag(art.tag)
+                        if (segCount > 1) ArcoTag("共 $segCount 段", ArcoColors.PrimaryLight, ArcoColors.Primary)
+                        if (PaginationEngine.isDueForReview(art.lastPassedAt, art.reviewStage, nowMs)) {
+                            ArcoTag(PaginationEngine.reviewLabel(art.lastPassedAt, art.reviewStage, nowMs), ArcoColors.PrimaryLight, ArcoColors.Primary)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        art.content,
+                        fontSize = 12.sp,
+                        color = ArcoColors.TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.PageBg))
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            if (latest != null) "最近准确度 ${latest.accuracy}% · 练过 ${art.sessions.size} 次" else "尚未开始朗读",
+                            fontSize = 11.sp,
+                            color = ArcoColors.TextMuted
+                        )
+                        Text(
+                            if (pendingCnt > 0) "去复读验证 →" else "开始训练 →",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ArcoColors.Primary
+                        )
+                    }
+                }
+            }
+
+            if (paged.total > 0) {
+                item {
+                    LoadMoreFooter(
+                        shownCount = paged.list.size,
+                        total = paged.total,
+                        hasMore = paged.hasMore,
+                        onLoadMore = { currentPage++ }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroStatBox(value: String, label: String, modifier: Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0x26FFFFFF))
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Text(label, fontSize = 10.sp, color = Color(0xFFE8F3FF))
+    }
+}
+
+@Composable
+fun ArticleCaptureScreen(
+    repo: LocalStoreRepository,
+    aiClient: AiClient,
+    settings: AppSettings,
+    appendToArticle: ArticleItem?,
+    onBack: () -> Unit,
+    onSaved: (String, Int) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var engineMode by remember { mutableStateOf("ds_ocr_text") }
+    var title by remember { mutableStateOf(appendToArticle?.title.orEmpty()) }
+    var lang by remember { mutableStateOf(appendToArticle?.lang ?: "ZH") }
+    var tag by remember { mutableStateOf(appendToArticle?.tag ?: "日常精读") }
+    var segments by remember { mutableStateOf<List<String>>(emptyList()) }
+    var editingPage by remember { mutableIntStateOf(1) }
+    var content by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
+
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var lastRawPhotoFile by remember { mutableStateOf<File?>(null) }
+    var cropSourceFile by remember { mutableStateOf<File?>(null) }
+
+    fun syncMerged(newSegs: List<String>) {
+        segments = newSegs
+        val merged = PaginationEngine.mergeSegments(newSegs)
+        content = merged
+        if (merged.isNotEmpty()) lang = ReadingDiffEngine.detectLanguage(merged)
+    }
+
+    fun recognizeFile(file: File, isDoc: Boolean = false) {
+        isLoading = true
+        scope.launch {
+            runCatching {
+                if (!isDoc && engineMode == "vision") {
+                    val vp = aiClient.resolveProfile(settings, settings.routeVision)
+                    val res = aiClient.extractArticleVision(vp, file)
+                    if (appendToArticle == null && title.isBlank()) title = res.title
+                    val base = if (segments.isEmpty() && content.isNotBlank()) listOf(content.trim()) else segments
+                    val updated = base + res.content
+                    editingPage = updated.size
+                    syncMerged(updated)
+                    "视觉识别已追加第 ${updated.size} 段"
+                } else {
+                    val purpose = if (engineMode == "ds_ocr_layout") "rich_layout_recognition" else "text_recognition"
+                    val res = aiClient.recognizeFileOcr(settings.deepseek, file, purpose)
+                    val base = if (segments.isEmpty() && content.isNotBlank()) listOf(content.trim()) else segments
+                    val updated = base + res.pages
+                    editingPage = updated.size.coerceAtLeast(1)
+                    syncMerged(updated)
+                    if (appendToArticle == null && title.isBlank() && res.fullText.isNotBlank()) {
+                        title = res.fullText.lineSequence().firstOrNull()?.trim()?.take(22).orEmpty()
+                    }
+                    "OCR 识别完成（当前共 ${updated.size} 段）"
+                }
+            }.onSuccess { msg ->
+                isLoading = false
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                isLoading = false
+                Toast.makeText(context, "识别失败：${err.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val file = pendingCameraFile
+        if (ok && file != null && file.exists()) {
+            lastRawPhotoFile = file
+            cropSourceFile = file
+        }
+    }
+
+    val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            val file = repo.newImageFile("cam")
+            pendingCameraFile = file
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            takePictureLauncher.launch(uri)
+        } else {
+            Toast.makeText(context, "需要相机权限才能拍照", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            val copied = ImageFileHelper.copyUriToFile(context, uri, repo.newImageFile("gal"))
+            if (copied != null) {
+                lastRawPhotoFile = copied
+                cropSourceFile = copied
+            }
+        }
+    }
+
+    val docLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            val copied = ImageFileHelper.copyUriToFile(context, uri, File(context.cacheDir, "doc_${System.currentTimeMillis()}.pdf"))
+            if (copied != null) {
+                recognizeFile(copied, isDoc = true)
+            }
+        }
+    }
+
+    fun launchCamera() {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            val file = repo.newImageFile("cam")
+            pendingCameraFile = file
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            takePictureLauncher.launch(uri)
+        } else {
+            cameraPermLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(ArcoColors.PageBg)) {
+        // Top Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = ArcoColors.TextPrimary)
+            }
+            Text(
+                if (appendToArticle != null) "续录合并新段落" else "拍照 / 文档分段录文",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = ArcoColors.TextPrimary
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (appendToArticle != null) {
+                ArcoCard(borderColor = ArcoColors.PrimaryBorder, containerColor = ArcoColors.PrimaryLight) {
+                    Text("续录合并模式：《${appendToArticle.title}》", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ArcoColors.Primary)
+                    Text("新录入的段落将自动追加到原文章末尾，原有朗读历史与错句记录完整保留。", fontSize = 11.sp, color = ArcoColors.TextSecondary)
+                }
+            }
+
+            ArcoCard {
+                Text("分段拍照 / 选图 / 文档录入", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextPrimary)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CaptureActionTile(
+                        icon = Icons.Rounded.CameraAlt,
+                        label = if (segments.isEmpty()) "拍照裁剪" else "续拍下段",
+                        modifier = Modifier.weight(1f),
+                        onClick = { launchCamera() }
+                    )
+                    CaptureActionTile(
+                        icon = Icons.Rounded.PhotoLibrary,
+                        label = if (segments.isEmpty()) "相册裁剪" else "相册续传",
+                        modifier = Modifier.weight(1f),
+                        onClick = { galleryLauncher.launch("image/*") }
+                    )
+                    CaptureActionTile(
+                        icon = Icons.Rounded.Description,
+                        label = "PDF/文档",
+                        modifier = Modifier.weight(1f),
+                        onClick = { docLauncher.launch(arrayOf("application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "image/*")) }
+                    )
+                }
+
+                if (lastRawPhotoFile != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { cropSourceFile = lastRawPhotoFile },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.PrimaryLight, contentColor = ArcoColors.Primary),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("同图再框选下一段（免重复拍照，自动合并）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Text("识别引擎模式", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ArcoColors.TextSecondary)
+                Spacer(Modifier.height(6.dp))
+                val vp = aiClient.resolveProfile(settings, settings.routeVision)
+                listOf(
+                    "ds_ocr_text" to "DeepSeek 专用 OCR · 普通文字 (text_recognition)",
+                    "ds_ocr_layout" to "DeepSeek 专用 OCR · 富文本版面 (rich_layout)",
+                    "vision" to "多模态视觉直读（${vp.name} · ${vp.visionModel}）"
+                ).forEach { (key, label) ->
+                    val sel = engineMode == key
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) ArcoColors.PrimaryLight else ArcoColors.FillSubtle)
+                            .border(1.dp, if (sel) ArcoColors.Primary else ArcoColors.Border, RoundedCornerShape(8.dp))
+                            .clickable { engineMode = key }
+                            .padding(10.dp)
+                    ) {
+                        Text(label, fontSize = 12.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, color = ArcoColors.TextPrimary)
+                    }
+                }
+
+                if (isLoading) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ArcoColors.Primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在识别并解析文本…", fontSize = 12.sp, color = ArcoColors.Primary)
+                    }
+                }
+            }
+
+            // Multi-segment editor
+            if (segments.isNotEmpty()) {
+                ArcoCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("分段校对与调序（已录 ${segments.size} 段）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        ArcoTag("总字数 ${content.length}", ArcoColors.PrimaryLight, ArcoColors.Primary)
+                    }
+                    if (segments.size > 1) {
+                        Spacer(Modifier.height(8.dp))
+                        PageSwitcherBar(
+                            page = editingPage,
+                            totalPages = segments.size,
+                            subtitle = "切换段落逐段校对 · 保存自动合并",
+                            onPageChange = { editingPage = it }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val idx = editingPage - 1
+                                if (idx > 0) {
+                                    syncMerged(PaginationEngine.reorderSegments(segments, idx, -1))
+                                    editingPage = idx
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) { Text("↑ 上移", fontSize = 11.sp) }
+
+                        OutlinedButton(
+                            onClick = {
+                                val idx = editingPage - 1
+                                if (idx < segments.lastIndex) {
+                                    syncMerged(PaginationEngine.reorderSegments(segments, idx, 1))
+                                    editingPage = idx + 2
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) { Text("↓ 下移", fontSize = 11.sp) }
+
+                        OutlinedButton(
+                            onClick = {
+                                val updated = segments + ""
+                                segments = updated
+                                editingPage = updated.size
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) { Text("+ 加段", fontSize = 11.sp) }
+
+                        OutlinedButton(
+                            onClick = {
+                                val idx = editingPage - 1
+                                val updated = segments.filterIndexed { i, _ -> i != idx }
+                                editingPage = editingPage.coerceAtMost(updated.size.coerceAtLeast(1))
+                                syncMerged(updated)
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ArcoColors.Danger),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) { Text("删除", fontSize = 11.sp) }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    val curIdx = (editingPage - 1).coerceIn(0, segments.lastIndex)
+                    OutlinedTextField(
+                        value = segments[curIdx],
+                        onValueChange = { newText ->
+                            val mutable = segments.toMutableList()
+                            mutable[curIdx] = newText
+                            syncMerged(mutable)
+                        },
+                        modifier = Modifier.fillMaxWidth().height(110.dp),
+                        label = { Text("第 $editingPage 段文本", fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            // Metadata & merged content
+            ArcoCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(if (appendToArticle != null) "待追加合并正文" else "文章档案与合并全文", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    if (content.isNotBlank()) {
+                        Text(
+                            "按空行拆段",
+                            fontSize = 12.sp,
+                            color = ArcoColors.Primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable {
+                                val split = PaginationEngine.splitByBlankLine(content)
+                                if (split.isNotEmpty()) {
+                                    editingPage = 1
+                                    syncMerged(split)
+                                    Toast.makeText(context, "已拆分为 ${split.size} 段", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                    }
+                }
+
+                if (appendToArticle == null) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("文章标题") }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ArcoSegmentedBar(
+                            options = listOf("中文", "英文", "双语"),
+                            selectedIndex = when (lang) { "EN" -> 1; "MIXED" -> 2; else -> 0 },
+                            onSelect = { idx -> lang = when (idx) { 1 -> "EN"; 2 -> "MIXED"; else -> "ZH" } },
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = tag,
+                            onValueChange = { tag = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("分类标签") }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    modifier = Modifier.fillMaxWidth().height(150.dp),
+                    label = { Text("合并全文（也可直接粘贴长文）") }
+                )
+
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        val cleanSegs = (if (segments.isNotEmpty()) segments else PaginationEngine.splitByBlankLine(content))
+                            .map { it.trim() }.filter { it.isNotEmpty() }
+                        val finalContent = if (cleanSegs.isNotEmpty()) PaginationEngine.mergeSegments(cleanSegs) else content.trim()
+                        if (finalContent.isEmpty()) {
+                            Toast.makeText(context, "请先识别或输入文章正文", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        val now = System.currentTimeMillis()
+                        if (appendToArticle != null) {
+                            val baseBlocks = PaginationEngine.buildArticlePages(appendToArticle.content, appendToArticle.pages, settings.sentencesPerPage)
+                            val combined = baseBlocks.map { it.text } + cleanSegs
+                            val firstNewPage = baseBlocks.size + 1
+                            val updated = appendToArticle.copy(
+                                pages = combined,
+                                content = PaginationEngine.mergeSegments(combined),
+                                lang = ReadingDiffEngine.detectLanguage(PaginationEngine.mergeSegments(combined)),
+                                status = "PRACTICING",
+                                updatedAt = now
+                            )
+                            repo.upsertArticle(updated)
+                            onSaved(updated.id, firstNewPage)
+                        } else {
+                            val newArt = ArticleItem(
+                                id = "art_$now",
+                                title = title.trim().ifBlank { finalContent.take(18) },
+                                lang = lang,
+                                tag = tag.trim().ifBlank { "日常精读" },
+                                sourceType = when (engineMode) {
+                                    "ds_ocr_layout" -> "DeepSeek OCR · rich_layout"
+                                    "vision" -> "视觉直读"
+                                    else -> "DeepSeek OCR · text_recognition"
+                                },
+                                sourceImagePath = lastRawPhotoFile?.absolutePath.orEmpty(),
+                                content = finalContent,
+                                pages = if (cleanSegs.size > 1) cleanSegs else emptyList(),
+                                status = "NEW",
+                                createdAt = now,
+                                updatedAt = now
+                            )
+                            repo.upsertArticle(newArt)
+                            onSaved(newArt.id, 1)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp)
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (appendToArticle != null) "合并追加到原文章并继续朗读" else "保存到本地文章库并开始训练",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+
+    cropSourceFile?.let { src ->
+        ImageCropperDialog(
+            sourceFile = src,
+            outputFileProvider = { repo.newImageFile("crop") },
+            onCancel = { cropSourceFile = null },
+            onConfirm = { cropped ->
+                cropSourceFile = null
+                recognizeFile(cropped, isDoc = false)
+            }
+        )
+    }
+}
+
+@Composable
+private fun CaptureActionTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(ArcoColors.FillSubtle)
+            .border(1.dp, ArcoColors.Border, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, contentDescription = label, tint = ArcoColors.Primary, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(6.dp))
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextPrimary)
+    }
+}
+
+@Composable
+fun ArticlePracticeScreen(
+    article: ArticleItem,
+    settings: AppSettings,
+    repo: LocalStoreRepository,
+    aiClient: AiClient,
+    initialSubTab: Int,
+    initialPage: Int,
+    onBack: () -> Unit,
+    onAppendSegment: (ArticleItem) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val recorder = remember { WavAudioRecorder() }
+    val player = remember { WavAudioPlayer() }
+    DisposableEffect(Unit) {
+        onDispose {
+            recorder.stop()
+            player.stop()
+        }
+    }
+
+    val articlePages = remember(article.content, article.pages, settings.sentencesPerPage) {
+        PaginationEngine.buildArticlePages(article.content, article.pages, settings.sentencesPerPage)
+    }
+    val segmentProgressList = remember(articlePages.size, article.sessions, article.pendingErrors, settings.passThreshold) {
+        PaginationEngine.computeSegmentProgressList(
+            articlePages.size,
+            article.sessions,
+            article.pendingErrors,
+            settings.passThreshold
+        )
+    }
+
+    var subTab by remember(article.id) { mutableIntStateOf(initialSubTab) }
+    var readingPage by remember(article.id) { mutableIntStateOf(initialPage.coerceIn(1, articlePages.size.coerceAtLeast(1))) }
+    var maskMode by remember { mutableIntStateOf(0) } // 0=原文, 1=首字提示, 2=全遮背诵
+    var isPeeking by remember { mutableStateOf(false) }
+    var fontSizeSp by remember { mutableIntStateOf(16) }
+
+    var isFullRecording by remember { mutableStateOf(false) }
+    var recSentenceIndex by remember { mutableIntStateOf(-1) }
+    var recordSec by remember { mutableIntStateOf(0) }
+    var isBusy by remember { mutableStateOf(false) }
+    var isAiLoading by remember { mutableStateOf(false) }
+    var playingAudioPath by remember { mutableStateOf("") }
+
+    var verifyPage by remember { mutableIntStateOf(1) }
+    var historyPage by remember { mutableIntStateOf(1) }
+
+    val latestSession = article.sessions.lastOrNull()
+    var editableTranscript by remember(latestSession?.id) { mutableStateOf(latestSession?.recognizedText.orEmpty()) }
+
+    LaunchedEffect(isFullRecording, recSentenceIndex) {
+        if (isFullRecording || recSentenceIndex >= 0) {
+            recordSec = 0
+            while (isFullRecording || recSentenceIndex >= 0) {
+                delay(1000)
+                recordSec++
+            }
+        }
+    }
+
+    val audioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) Toast.makeText(context, "需要麦克风权限才能录音朗读", Toast.LENGTH_SHORT).show()
+    }
+
+    fun hasAudioPerm(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    fun processRecordedWav(file: File, durationSec: Int, targetSentenceIdx: Int) {
+        isBusy = true
+        scope.launch {
+            runCatching {
+                aiClient.transcribeAudio(settings.deepseek, file)
+            }.onSuccess { recognized ->
+                isBusy = false
+                if (recognized.isBlank()) {
+                    Toast.makeText(context, "未识别到清晰语音，请靠近麦克风重试", Toast.LENGTH_SHORT).show()
+                    return@onSuccess
+                }
+
+                if (targetSentenceIdx >= 0) {
+                    val targetErr = article.pendingErrors.firstOrNull { it.sentenceIndex == targetSentenceIdx } ?: return@onSuccess
+                    val diff = ReadingDiffEngine.computeDiff(targetErr.text, recognized)
+                    val passedThis = diff.accuracy >= settings.passThreshold
+                    val updatedErrors = article.pendingErrors.map { e ->
+                        if (e.sentenceIndex == targetSentenceIdx) {
+                            e.copy(resolved = passedThis || e.resolved, lastVerifyAccuracy = diff.accuracy)
+                        } else e
+                    }
+                    val segList = PaginationEngine.computeSegmentProgressList(
+                        articlePages.size, article.sessions, updatedErrors, settings.passThreshold
+                    )
+                    val allPassed = segList.isNotEmpty() && segList.all { it.passed }
+                    val now = System.currentTimeMillis()
+                    repo.upsertArticle(
+                        article.copy(
+                            pendingErrors = updatedErrors,
+                            status = if (allPassed) "PASSED" else "PRACTICING",
+                            lastPassedAt = if (allPassed) now else article.lastPassedAt,
+                            reviewStage = if (allPassed) article.reviewStage + 1 else article.reviewStage,
+                            updatedAt = now
+                        )
+                    )
+                    Toast.makeText(
+                        context,
+                        if (passedThis) "验证通过 (${diff.accuracy}%)" else "准确度 ${diff.accuracy}%，未达 ${settings.passThreshold}%，请再试",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@onSuccess
+                }
+
+                val block = articlePages.getOrNull(readingPage - 1) ?: articlePages.first()
+                val diff = ReadingDiffEngine.computeDiff(block.text, recognized)
+                val errCount = diff.miss + diff.sub + diff.extra
+                val tokens = ReadingDiffEngine.countTokens(recognized)
+                val wpm = if (durationSec > 0) (tokens * 60) / durationSec else tokens
+                val now = System.currentTimeMillis()
+
+                val newSession = ReadingSession(
+                    id = "sess_$now",
+                    articleId = article.id,
+                    createdAt = now,
+                    createdAtLabel = LocalStoreRepository.formatTime(now),
+                    mode = if (maskMode == 0) "分段朗读" else "背诵遮盖",
+                    pageIndex = block.pageIndex,
+                    audioPath = file.absolutePath,
+                    durationSec = durationSec,
+                    wpm = wpm,
+                    recognizedText = recognized,
+                    accuracy = diff.accuracy,
+                    errorCount = errCount
+                )
+                val newPageErrors = ReadingDiffEngine.detectErrorSentences(
+                    block.text, recognized, block.pageIndex, block.sentenceStartIndex
+                )
+                val mergedErrors = article.pendingErrors.filter { it.pageIndex != block.pageIndex && !it.resolved } + newPageErrors
+                val updatedSessions = article.sessions + newSession
+                val segList = PaginationEngine.computeSegmentProgressList(
+                    articlePages.size, updatedSessions, mergedErrors, settings.passThreshold
+                )
+                val allPassed = segList.isNotEmpty() && segList.all { it.passed }
+
+                repo.upsertArticle(
+                    article.copy(
+                        sessions = updatedSessions,
+                        pendingErrors = mergedErrors,
+                        status = if (allPassed) "PASSED" else "PRACTICING",
+                        lastPassedAt = if (allPassed) now else article.lastPassedAt,
+                        updatedAt = now
+                    )
+                )
+                editableTranscript = recognized
+                subTab = 1
+                Toast.makeText(context, "查错完成 · 准确度 ${diff.accuracy}%", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                isBusy = false
+                Toast.makeText(context, "语音转写失败：${err.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val pendingCount = article.pendingErrors.count { !it.resolved }
+    val passedSegCount = segmentProgressList.count { it.passed }
+
+    Column(modifier = Modifier.fillMaxSize().background(ArcoColors.PageBg)) {
+        // Top Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = ArcoColors.TextPrimary)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(article.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("共 ${articlePages.size} 段 · 已过 $passedSegCount/${articlePages.size}", fontSize = 11.sp, color = ArcoColors.TextMuted)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(ArcoColors.PrimaryLight)
+                    .clickable { onAppendSegment(article) }
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+            ) {
+                Text("+ 追加段", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary)
+            }
+            Spacer(Modifier.width(6.dp))
+            if (article.status == "PASSED") {
+                ArcoTag("全篇通关", ArcoColors.SuccessLight, ArcoColors.Success)
+            } else {
+                ArcoTag("待验 $pendingCount", ArcoColors.WarningLight, ArcoColors.Warning)
+            }
+            Spacer(Modifier.width(6.dp))
+        }
+
+        // Sub-tabs
+        Box(modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 14.dp, vertical = 6.dp)) {
+            ArcoSegmentedBar(
+                options = listOf("朗读背诵", "查错报告", "验证($pendingCount)", "轨迹"),
+                selectedIndex = subTab,
+                onSelect = { subTab = it }
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
+
+        // Main Content
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            when (subTab) {
+                0 -> {
+                    // Segment mastery pills + paginator
+                    if (articlePages.size > 1) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            segmentProgressList.forEach { seg ->
+                                val active = readingPage == seg.pageNumber
+                                val bg = when {
+                                    active -> ArcoColors.Primary
+                                    seg.passed -> ArcoColors.SuccessLight
+                                    else -> Color.White
+                                }
+                                val fg = when {
+                                    active -> Color.White
+                                    seg.passed -> ArcoColors.Success
+                                    else -> ArcoColors.TextSecondary
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(bg)
+                                        .border(1.dp, if (active) ArcoColors.Primary else ArcoColors.Border, RoundedCornerShape(6.dp))
+                                        .clickable { readingPage = seg.pageNumber }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    val st = when {
+                                        seg.passed -> "✓"
+                                        seg.attemptCount > 0 -> "${seg.bestAccuracy}%"
+                                        else -> "未读"
+                                    }
+                                    Text("第${seg.pageNumber}段 $st", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg)
+                                }
+                            }
+                        }
+                        PageSwitcherBar(
+                            page = readingPage,
+                            totalPages = articlePages.size,
+                            subtitle = "分段朗读 · 超长自动切片适配 DeepSeek ASR",
+                            onPageChange = { readingPage = it }
+                        )
+                    }
+
+                    // Paper card
+                    val curBlock = articlePages.getOrNull(readingPage - 1) ?: articlePages.first()
+                    ArcoCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("原文", "首字提示", "全遮背诵").forEachIndexed { idx, label ->
+                                    val sel = maskMode == idx
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(if (sel) ArcoColors.Primary else ArcoColors.FillSubtle)
+                                            .clickable { maskMode = idx }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(label, fontSize = 11.sp, color = if (sel) Color.White else ArcoColors.TextSecondary)
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(ArcoColors.FillSubtle)
+                                        .clickable { fontSizeSp = (fontSizeSp - 2).coerceAtLeast(13) }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) { Text("A-", fontSize = 11.sp) }
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(ArcoColors.FillSubtle)
+                                        .clickable { fontSizeSp = (fontSizeSp + 2).coerceAtMost(24) }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) { Text("A+", fontSize = 11.sp) }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.PageBg))
+                        Spacer(Modifier.height(10.dp))
+
+                        val displayText = if (maskMode == 0 || isPeeking) {
+                            curBlock.text
+                        } else {
+                            curBlock.sentences.joinToString("\n") { s ->
+                                if (maskMode == 2) "████████████"
+                                else s.take(2) + " ████████…"
+                            }
+                        }
+                        Text(displayText, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp * 1.75f).sp, color = ArcoColors.TextPrimary)
+
+                        if (maskMode != 0) {
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(ArcoColors.PrimaryLight)
+                                    .pointerInput(Unit) {
+                                        detectTapGestures(
+                                            onPress = {
+                                                isPeeking = true
+                                                tryAwaitRelease()
+                                                isPeeking = false
+                                            }
+                                        )
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Visibility, contentDescription = null, tint = ArcoColors.Primary, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("按住临时偷看原文", fontSize = 12.sp, color = ArcoColors.Primary, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+
+                    // Recorder Card
+                    ArcoCard {
+                        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                if (isFullRecording) "正在录制 WAV · ${formatSec(recordSec)}" else "点击开始录音，结束后自动 DeepSeek ASR 查错",
+                                fontSize = 12.sp,
+                                color = ArcoColors.TextSecondary
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isFullRecording) ArcoColors.Danger else ArcoColors.Primary)
+                                    .clickable(enabled = !isBusy) {
+                                        if (isFullRecording) {
+                                            val (file, dur) = recorder.stop()
+                                            isFullRecording = false
+                                            if (file != null) processRecordedWav(file, dur, -1)
+                                        } else {
+                                            if (!hasAudioPerm()) {
+                                                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                return@clickable
+                                            }
+                                            player.stop(); playingAudioPath = ""
+                                            val ok = recorder.start(repo.newAudioFile()) { err ->
+                                                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                            }
+                                            if (ok) isFullRecording = true
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    if (isFullRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                    contentDescription = "录音",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text("16kHz PCM WAV · 超长自动分段 · POST /v1/tools/asr", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                            if (isBusy) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = ArcoColors.Primary)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("正在上传语音并计算精确查错…", fontSize = 12.sp, color = ArcoColors.Primary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                1 -> {
+                    if (latestSession == null) {
+                        ArcoCard {
+                            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("还没有朗读记录", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(4.dp))
+                                Text("先录制一段朗读，即可生成逐字词高亮纠错报告", fontSize = 12.sp, color = ArcoColors.TextMuted)
+                                Spacer(Modifier.height(10.dp))
+                                Button(onClick = { subTab = 0 }, colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary)) {
+                                    Text("去录音朗读")
+                                }
+                            }
+                        }
+                    } else {
+                        val expectedBlock = articlePages.getOrNull(latestSession.pageIndex) ?: articlePages.first()
+                        val diff = remember(latestSession.recognizedText, expectedBlock.text) {
+                            ReadingDiffEngine.computeDiff(expectedBlock.text, latestSession.recognizedText)
+                        }
+                        ArcoCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text("${latestSession.createdAtLabel} · ${latestSession.mode} · 第${latestSession.pageIndex + 1}段", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                                    Text(
+                                        "${latestSession.accuracy}%",
+                                        fontSize = 28.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (latestSession.accuracy >= settings.passThreshold) ArcoColors.Success else ArcoColors.Primary
+                                    )
+                                }
+                                ArcoTag(
+                                    if (latestSession.accuracy >= settings.passThreshold) "已达合格线" else "目标 ≥${settings.passThreshold}%",
+                                    if (latestSession.accuracy >= settings.passThreshold) ArcoColors.SuccessLight else ArcoColors.WarningLight,
+                                    if (latestSession.accuracy >= settings.passThreshold) ArcoColors.Success else ArcoColors.Warning
+                                )
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                MiniStatTile(diff.ok.toString(), "读对", ArcoColors.Success, Modifier.weight(1f))
+                                MiniStatTile(diff.miss.toString(), "漏读", ArcoColors.Danger, Modifier.weight(1f))
+                                MiniStatTile(diff.sub.toString(), "错读", ArcoColors.Warning, Modifier.weight(1f))
+                                MiniStatTile(diff.extra.toString(), "多读", ArcoColors.Cyan, Modifier.weight(1f))
+                            }
+
+                            if (latestSession.audioPath.isNotEmpty() && File(latestSession.audioPath).exists()) {
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ArcoColors.FillSubtle)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier.clickable {
+                                            if (playingAudioPath == latestSession.audioPath) {
+                                                player.stop(); playingAudioPath = ""
+                                            } else {
+                                                playingAudioPath = latestSession.audioPath
+                                                player.play(latestSession.audioPath) { playingAudioPath = "" }
+                                            }
+                                        },
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            if (playingAudioPath == latestSession.audioPath) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            tint = ArcoColors.Primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            if (playingAudioPath == latestSession.audioPath) "停止回放" else "回听本次录音",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ArcoColors.Primary
+                                        )
+                                    }
+                                    Text("${latestSession.durationSec}s · ${latestSession.wpm}/分", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("绿=正确", fontSize = 11.sp, color = ArcoColors.Success)
+                                Text("红删除=漏读", fontSize = 11.sp, color = ArcoColors.Danger)
+                                Text("橙=错读", fontSize = 11.sp, color = ArcoColors.Warning)
+                                Text("青=多读", fontSize = 11.sp, color = ArcoColors.Cyan)
+                            }
+                            Spacer(Modifier.height(6.dp))
+
+                            val annotated = remember(diff) {
+                                buildAnnotatedString {
+                                    for (op in diff.ops) {
+                                        val sp = if (op.isEn) " " else ""
+                                        when (op.type) {
+                                            DiffOpType.OK -> withStyle(SpanStyle(color = Color(0xFF007A1C))) {
+                                                append(op.expected); append(sp)
+                                            }
+                                            DiffOpType.MISS -> {
+                                                withStyle(SpanStyle(color = ArcoColors.Danger, background = ArcoColors.DangerLight, textDecoration = TextDecoration.LineThrough, fontWeight = FontWeight.SemiBold)) {
+                                                    append(op.expected)
+                                                }
+                                                append(sp)
+                                            }
+                                            DiffOpType.SUB -> {
+                                                withStyle(SpanStyle(color = ArcoColors.Warning, background = ArcoColors.WarningLight, fontWeight = FontWeight.SemiBold)) {
+                                                    append("${op.expected}→${op.actual}")
+                                                }
+                                                append(sp)
+                                            }
+                                            DiffOpType.EXTRA -> {
+                                                withStyle(SpanStyle(color = ArcoColors.Cyan, background = ArcoColors.CyanLight)) {
+                                                    append("+${op.actual}")
+                                                }
+                                                append(sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(ArcoColors.FillSubtle)
+                                    .border(1.dp, ArcoColors.Border, RoundedCornerShape(8.dp))
+                                    .padding(12.dp)
+                            ) {
+                                Text(annotated, fontSize = 14.sp, lineHeight = 24.sp)
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = editableTranscript,
+                                onValueChange = { editableTranscript = it },
+                                modifier = Modifier.fillMaxWidth().height(84.dp),
+                                label = { Text("转写文本（可微调重算 Diff）", fontSize = 12.sp) }
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val clean = editableTranscript.trim()
+                                        val newDiff = ReadingDiffEngine.computeDiff(expectedBlock.text, clean)
+                                        val newErrs = ReadingDiffEngine.detectErrorSentences(expectedBlock.text, clean, expectedBlock.pageIndex, expectedBlock.sentenceStartIndex)
+                                        val updatedSessions = article.sessions.dropLast(1) + latestSession.copy(
+                                            recognizedText = clean,
+                                            accuracy = newDiff.accuracy,
+                                            errorCount = newDiff.miss + newDiff.sub + newDiff.extra
+                                        )
+                                        val mergedErrs = article.pendingErrors.filter { it.pageIndex != expectedBlock.pageIndex && !it.resolved } + newErrs
+                                        repo.upsertArticle(article.copy(sessions = updatedSessions, pendingErrors = mergedErrs))
+                                        Toast.makeText(context, "重算准确度：${newDiff.accuracy}%", Toast.LENGTH_SHORT).show()
+                                    }
+                                ) { Text("重新比对", fontSize = 12.sp) }
+
+                                Button(
+                                    onClick = {
+                                        if (isAiLoading) return@Button
+                                        isAiLoading = true
+                                        scope.launch {
+                                            val tp = aiClient.resolveProfile(settings, settings.routeText)
+                                            runCatching {
+                                                aiClient.analyzeReadingErrors(tp, expectedBlock.text, latestSession.recognizedText, latestSession.accuracy)
+                                            }.onSuccess { reply ->
+                                                isAiLoading = false
+                                                val updated = article.sessions.dropLast(1) + latestSession.copy(
+                                                    aiFeedback = "[${tp.name} · ${tp.textModel}]\n$reply"
+                                                )
+                                                repo.upsertArticle(article.copy(sessions = updated))
+                                            }.onFailure { err ->
+                                                isAiLoading = false
+                                                Toast.makeText(context, "AI 点评失败：${err.message}", Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.PrimaryLight, contentColor = ArcoColors.Primary)
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isAiLoading) "分析中…" else "AI 深度点评", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+
+                            if (latestSession.aiFeedback.isNotEmpty()) {
+                                Spacer(Modifier.height(10.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ArcoColors.FillSubtle)
+                                        .border(1.dp, ArcoColors.Border, RoundedCornerShape(8.dp))
+                                        .padding(10.dp)
+                                ) {
+                                    Column {
+                                        Text("AI 深度纠错点评", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(latestSession.aiFeedback, fontSize = 12.sp, color = ArcoColors.TextSecondary, lineHeight = 18.sp)
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(12.dp))
+                            if (pendingCount > 0) {
+                                Button(
+                                    onClick = { subTab = 2 },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("进入错句复读验证（剩 $pendingCount 句）", fontWeight = FontWeight.SemiBold)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            if (latestSession.accuracy >= settings.passThreshold && latestSession.pageIndex + 1 < articlePages.size) {
+                                Button(
+                                    onClick = {
+                                        readingPage = latestSession.pageIndex + 2
+                                        subTab = 0
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Success),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text("本段通过 · 进入第 ${latestSession.pageIndex + 2} 段继续朗读 →", fontWeight = FontWeight.SemiBold)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            OutlinedButton(
+                                onClick = { subTab = 0 },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("返回本段再读一遍")
+                            }
+                        }
+                    }
+                }
+
+                2 -> {
+                    val pagedErrs = PaginationEngine.paginateList(article.pendingErrors, verifyPage, 6, cumulative = true)
+                    if (article.pendingErrors.isEmpty()) {
+                        ArcoCard {
+                            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = ArcoColors.Success, modifier = Modifier.size(34.dp))
+                                Spacer(Modifier.height(6.dp))
+                                Text("当前无待验证错句", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Success)
+                                Text("可以切换「全遮背诵」脱稿巩固全文", fontSize = 12.sp, color = ArcoColors.TextMuted)
+                            }
+                        }
+                    } else {
+                        val resolvedCnt = article.pendingErrors.count { it.resolved }
+                        ArcoCard(borderColor = ArcoColors.PrimaryBorder, containerColor = ArcoColors.PrimaryLight) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("错句靶向销项进度", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text("$resolvedCnt / ${article.pendingErrors.size} 句", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ArcoColors.Primary)
+                            }
+                            Text("单句重录准确度 ≥ ${settings.passThreshold}% 自动销项", fontSize = 11.sp, color = ArcoColors.TextSecondary)
+                        }
+
+                        pagedErrs.list.forEach { err ->
+                            val isThisRec = recSentenceIndex == err.sentenceIndex
+                            ArcoCard(
+                                borderColor = if (err.resolved) ArcoColors.Success else ArcoColors.Warning,
+                                containerColor = if (err.resolved) Color(0xFFFAFFFB) else Color.White
+                            ) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    ArcoTag(
+                                        if (err.resolved) "已验证通过 (${err.lastVerifyAccuracy}%)" else "第${err.pageIndex + 1}段 · 第${err.sentenceIndex + 1}句",
+                                        if (err.resolved) ArcoColors.SuccessLight else ArcoColors.WarningLight,
+                                        if (err.resolved) ArcoColors.Success else ArcoColors.Warning
+                                    )
+                                    if (err.resolved) {
+                                        Text(
+                                            "重测",
+                                            fontSize = 11.sp,
+                                            color = ArcoColors.Primary,
+                                            modifier = Modifier.clickable {
+                                                val updated = article.pendingErrors.map {
+                                                    if (it.sentenceIndex == err.sentenceIndex) it.copy(resolved = false) else it
+                                                }
+                                                repo.upsertArticle(article.copy(pendingErrors = updated, status = "PRACTICING"))
+                                            }
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(err.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp)
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    if (err.resolved) "上次错处已在复读中完全修复" else "上次错处：${err.summary}",
+                                    fontSize = 12.sp,
+                                    color = if (err.resolved) ArcoColors.Success else ArcoColors.Danger
+                                )
+                                if (!err.resolved) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Button(
+                                        onClick = {
+                                            if (isThisRec) {
+                                                val (file, dur) = recorder.stop()
+                                                recSentenceIndex = -1
+                                                if (file != null) processRecordedWav(file, dur, err.sentenceIndex)
+                                            } else {
+                                                if (!hasAudioPerm()) {
+                                                    audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                    return@Button
+                                                }
+                                                player.stop(); playingAudioPath = ""
+                                                if (recorder.start(repo.newAudioFile()) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }) {
+                                                    recSentenceIndex = err.sentenceIndex
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.buttonColors(containerColor = if (isThisRec) ArcoColors.Danger else ArcoColors.Primary),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Icon(if (isThisRec) Icons.Rounded.Stop else Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isThisRec) "停止并验证 (${formatSec(recordSec)})" else "录音复读验证此句", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+
+                        LoadMoreFooter(
+                            shownCount = pagedErrs.list.size,
+                            total = pagedErrs.total,
+                            hasMore = pagedErrs.hasMore,
+                            onLoadMore = { verifyPage++ }
+                        )
+                    }
+                }
+
+                else -> {
+                    val rev = remember(article.sessions) { article.sessions.reversed() }
+                    val pagedHist = PaginationEngine.paginateList(rev, historyPage, 8, cumulative = true)
+                    if (rev.isEmpty()) {
+                        ArcoCard {
+                            Text("暂无历史训练记录", fontSize = 13.sp, color = ArcoColors.TextMuted)
+                        }
+                    } else {
+                        pagedHist.list.forEach { sess ->
+                            ArcoCard {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("${sess.mode} · 第${sess.pageIndex + 1}段 · ${sess.accuracy}%", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    ArcoTag(
+                                        if (sess.errorCount == 0) "零错误" else "${sess.errorCount} 处错误",
+                                        if (sess.accuracy >= settings.passThreshold) ArcoColors.SuccessLight else ArcoColors.WarningLight,
+                                        if (sess.accuracy >= settings.passThreshold) ArcoColors.Success else ArcoColors.Warning
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${sess.createdAtLabel} · ${sess.durationSec}s · ${sess.wpm}/分", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                                    if (sess.audioPath.isNotEmpty() && File(sess.audioPath).exists()) {
+                                        Text(
+                                            if (playingAudioPath == sess.audioPath) "停止" else "回听录音",
+                                            fontSize = 12.sp,
+                                            color = ArcoColors.Primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.clickable {
+                                                if (playingAudioPath == sess.audioPath) {
+                                                    player.stop(); playingAudioPath = ""
+                                                } else {
+                                                    playingAudioPath = sess.audioPath
+                                                    player.play(sess.audioPath) { playingAudioPath = "" }
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        LoadMoreFooter(
+                            shownCount = pagedHist.list.size,
+                            total = pagedHist.total,
+                            hasMore = pagedHist.hasMore,
+                            onLoadMore = { historyPage++ }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniStatTile(value: String, label: String, color: Color, modifier: Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(ArcoColors.FillSubtle)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = color)
+        Text(label, fontSize = 10.sp, color = ArcoColors.TextMuted)
+    }
+}
+
+private fun formatSec(sec: Int): String = "%02d:%02d".format(sec / 60, sec % 60)

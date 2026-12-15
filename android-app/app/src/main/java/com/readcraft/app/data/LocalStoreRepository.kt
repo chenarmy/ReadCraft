@@ -1,0 +1,163 @@
+package com.readcraft.app.data
+
+import android.content.Context
+import com.readcraft.app.model.AppSettings
+import com.readcraft.app.model.ArticleItem
+import com.readcraft.app.model.HomeworkRecord
+import com.readcraft.app.model.LocalDatabaseSnapshot
+import com.readcraft.app.model.PendingReadingError
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class LocalStoreRepository(private val context: Context) {
+
+    private val json = Json {
+        prettyPrint = true
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private val dbFile = File(context.filesDir, "readcraft_db.json")
+    val imagesDir = File(context.filesDir, "images").apply { mkdirs() }
+    val audioDir = File(context.filesDir, "audio").apply { mkdirs() }
+
+    private val _state = MutableStateFlow(loadInitial())
+    val state: StateFlow<LocalDatabaseSnapshot> = _state.asStateFlow()
+
+    private fun loadInitial(): LocalDatabaseSnapshot {
+        if (dbFile.exists()) {
+            runCatching {
+                return json.decodeFromString<LocalDatabaseSnapshot>(dbFile.readText())
+            }
+        }
+        val seeded = createSeedSnapshot()
+        persist(seeded)
+        return seeded
+    }
+
+    private fun createSeedSnapshot(): LocalDatabaseSnapshot {
+        val now = System.currentTimeMillis()
+        val demoEn = ArticleItem(
+            id = "art_demo_en",
+            title = "The Power of Deliberate Reading",
+            lang = "EN",
+            tag = "英语精读",
+            sourceType = "DeepSeek OCR · text_recognition",
+            content = "Deliberate reading is not merely moving your eyes across lines of text. When you read aloud and listen carefully for mistakes, your brain builds stronger memory pathways. Repeating difficult sentences turns hesitation into lasting fluency.\n\nShort daily sessions beat occasional marathons. Keep your voice steady and verify every correction until it feels natural.",
+            pages = listOf(
+                "Deliberate reading is not merely moving your eyes across lines of text. When you read aloud and listen carefully for mistakes, your brain builds stronger memory pathways. Repeating difficult sentences turns hesitation into lasting fluency.",
+                "Short daily sessions beat occasional marathons. Keep your voice steady and verify every correction until it feels natural."
+            ),
+            status = "PRACTICING",
+            createdAt = now - 3600_000L,
+            updatedAt = now - 1800_000L,
+            pendingErrors = listOf(
+                PendingReadingError(
+                    sentenceIndex = 0,
+                    pageIndex = 0,
+                    text = "Deliberate reading is not merely moving your eyes across lines of text.",
+                    summary = "漏读「merely」"
+                )
+            )
+        )
+        val demoZh = ArticleItem(
+            id = "art_demo_zh",
+            title = "《岳阳楼记》名段背诵",
+            lang = "ZH",
+            tag = "古诗文",
+            sourceType = "拍照 · deepseek-flash",
+            content = "予观夫巴陵胜状，在洞庭一湖。衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。",
+            status = "PRACTICING",
+            createdAt = now - 7200_000L,
+            updatedAt = now - 3600_000L,
+            pendingErrors = listOf(
+                PendingReadingError(
+                    sentenceIndex = 1,
+                    pageIndex = 0,
+                    text = "衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。",
+                    summary = "误读「汤 → 荡」 · 误读「阴 → 阳」"
+                )
+            )
+        )
+        return LocalDatabaseSnapshot(
+            articles = listOf(demoEn, demoZh),
+            homeworks = emptyList(),
+            settings = AppSettings()
+        )
+    }
+
+    @Synchronized
+    private fun persist(snapshot: LocalDatabaseSnapshot) {
+        val tmp = File(context.filesDir, "readcraft_db.json.tmp")
+        tmp.writeText(json.encodeToString(snapshot))
+        tmp.renameTo(dbFile)
+    }
+
+    private fun update(block: (LocalDatabaseSnapshot) -> LocalDatabaseSnapshot) {
+        val next = block(_state.value)
+        _state.value = next
+        persist(next)
+    }
+
+    fun upsertArticle(article: ArticleItem) {
+        update { snap ->
+            val exists = snap.articles.any { it.id == article.id }
+            val nextList = if (exists) {
+                snap.articles.map { if (it.id == article.id) article else it }
+            } else {
+                listOf(article) + snap.articles
+            }
+            snap.copy(articles = nextList)
+        }
+    }
+
+    fun deleteArticle(id: String) {
+        update { snap ->
+            snap.copy(articles = snap.articles.filterNot { it.id == id })
+        }
+    }
+
+    fun upsertHomework(hw: HomeworkRecord) {
+        update { snap ->
+            val exists = snap.homeworks.any { it.id == hw.id }
+            val nextList = if (exists) {
+                snap.homeworks.map { if (it.id == hw.id) hw else it }
+            } else {
+                listOf(hw) + snap.homeworks
+            }
+            snap.copy(homeworks = nextList)
+        }
+    }
+
+    fun saveSettings(settings: AppSettings) {
+        update { snap -> snap.copy(settings = settings) }
+    }
+
+    fun exportBackupJson(): String = json.encodeToString(_state.value)
+
+    fun importBackupJson(raw: String): Boolean {
+        return runCatching {
+            val parsed = json.decodeFromString<LocalDatabaseSnapshot>(raw)
+            _state.value = parsed
+            persist(parsed)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun newAudioFile(): File = File(audioDir, "rec_${System.currentTimeMillis()}.wav")
+
+    fun newImageFile(prefix: String = "img"): File = File(imagesDir, "${prefix}_${System.currentTimeMillis()}.jpg")
+
+    companion object {
+        fun formatTime(ts: Long): String {
+            return SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ts))
+        }
+    }
+}

@@ -1,0 +1,238 @@
+package com.readcraft.app.domain
+
+import com.readcraft.app.model.DiffOpType
+import com.readcraft.app.model.DiffToken
+import com.readcraft.app.model.PendingReadingError
+import com.readcraft.app.model.ReadingDiffResult
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+object ReadingDiffEngine {
+
+    private data class Token(val raw: String, val norm: String, val isEn: Boolean)
+
+    fun isCjk(ch: Char): Boolean {
+        val code = ch.code
+        return (code in 0x4E00..0x9FFF) || (code in 0x3400..0x4DBF)
+    }
+
+    private fun isWordChar(ch: Char): Boolean {
+        return ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '\'' || ch == '-'
+    }
+
+    fun detectLanguage(text: String): String {
+        var cjk = 0
+        var latin = 0
+        for (ch in text) {
+            if (isCjk(ch)) cjk++
+            else if (ch in 'a'..'z' || ch in 'A'..'Z') latin++
+        }
+        return when {
+            cjk > 0 && latin >= 6 -> "MIXED"
+            cjk >= latin -> "ZH"
+            else -> "EN"
+        }
+    }
+
+    fun splitSentences(text: String): List<String> {
+        val result = mutableListOf<String>()
+        val sb = StringBuilder()
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            if (ch == '\r') {
+                i++
+                continue
+            }
+            if (ch == '\n') {
+                val trimmed = sb.toString().trim()
+                if (trimmed.isNotEmpty()) result.add(trimmed)
+                sb.clear()
+                i++
+                continue
+            }
+            sb.append(ch)
+            if (ch == '。' || ch == '！' || ch == '？' || ch == '.' || ch == '!' || ch == '?') {
+                val nextCh = if (i + 1 < text.length) text[i + 1] else ' '
+                if (ch == '.' && nextCh in '0'..'9') {
+                    i++
+                    continue
+                }
+                val trimmed = sb.toString().trim()
+                if (trimmed.isNotEmpty()) result.add(trimmed)
+                sb.clear()
+            }
+            i++
+        }
+        val tail = sb.toString().trim()
+        if (tail.isNotEmpty()) result.add(tail)
+        return result
+    }
+
+    fun countTokens(text: String): Int = tokenize(text).size
+
+    private fun tokenize(text: String): List<Token> {
+        val tokens = mutableListOf<Token>()
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            if (isCjk(ch)) {
+                val s = ch.toString()
+                tokens.add(Token(s, s, false))
+                i++
+            } else if (isWordChar(ch) && ch != '-') {
+                var j = i
+                while (j < text.length && isWordChar(text[j])) j++
+                val word = text.substring(i, j).trim('\'', '-')
+                if (word.isNotEmpty()) {
+                    tokens.add(Token(word, word.lowercase(), true))
+                }
+                i = j
+            } else {
+                i++
+            }
+        }
+        return tokens
+    }
+
+    fun computeDiff(expectedText: String, actualText: String): ReadingDiffResult {
+        val exp = tokenize(expectedText)
+        val act = tokenize(actualText)
+        val m = exp.size
+        val n = act.size
+
+        val dp = Array(m + 1) { IntArray(n + 1) }
+        for (i in m - 1 downTo 0) {
+            for (j in n - 1 downTo 0) {
+                dp[i][j] = if (exp[i].norm == act[j].norm) {
+                    dp[i + 1][j + 1] + 1
+                } else {
+                    maxOf(dp[i + 1][j], dp[i][j + 1])
+                }
+            }
+        }
+
+        val rawOps = mutableListOf<DiffToken>()
+        var i = 0
+        var j = 0
+        while (i < m && j < n) {
+            when {
+                exp[i].norm == act[j].norm -> {
+                    rawOps.add(DiffToken(DiffOpType.OK, exp[i].raw, act[j].raw, exp[i].isEn))
+                    i++; j++
+                }
+                dp[i + 1][j] >= dp[i][j + 1] -> {
+                    rawOps.add(DiffToken(DiffOpType.MISS, exp[i].raw, "", exp[i].isEn))
+                    i++
+                }
+                else -> {
+                    rawOps.add(DiffToken(DiffOpType.EXTRA, "", act[j].raw, act[j].isEn))
+                    j++
+                }
+            }
+        }
+        while (i < m) {
+            rawOps.add(DiffToken(DiffOpType.MISS, exp[i].raw, "", exp[i].isEn))
+            i++
+        }
+        while (j < n) {
+            rawOps.add(DiffToken(DiffOpType.EXTRA, "", act[j].raw, act[j].isEn))
+            j++
+        }
+
+        val ops = mutableListOf<DiffToken>()
+        var k = 0
+        while (k < rawOps.size) {
+            if (rawOps[k].type == DiffOpType.OK) {
+                ops.add(rawOps[k])
+                k++
+                continue
+            }
+            val misses = mutableListOf<DiffToken>()
+            val extras = mutableListOf<DiffToken>()
+            while (k < rawOps.size && rawOps[k].type != DiffOpType.OK) {
+                if (rawOps[k].type == DiffOpType.MISS) misses.add(rawOps[k])
+                else extras.add(rawOps[k])
+                k++
+            }
+            val pairs = min(misses.size, extras.size)
+            for (p in 0 until pairs) {
+                ops.add(DiffToken(DiffOpType.SUB, misses[p].expected, extras[p].actual, misses[p].isEn))
+            }
+            for (p in pairs until misses.size) ops.add(misses[p])
+            for (p in pairs until extras.size) ops.add(extras[p])
+        }
+
+        val ok = ops.count { it.type == DiffOpType.OK }
+        val miss = ops.count { it.type == DiffOpType.MISS }
+        val sub = ops.count { it.type == DiffOpType.SUB }
+        val extra = ops.count { it.type == DiffOpType.EXTRA }
+        val denom = (m + extra).coerceAtLeast(1)
+        val accuracy = ((ok * 100.0) / denom).roundToInt().coerceIn(0, 100)
+        val completeness = if (m == 0) 100 else (((ok + sub) * 100.0) / m).roundToInt().coerceIn(0, 100)
+
+        return ReadingDiffResult(
+            ops = ops,
+            ok = ok,
+            miss = miss,
+            sub = sub,
+            extra = extra,
+            totalExpected = m,
+            accuracy = accuracy,
+            completeness = completeness
+        )
+    }
+
+    fun detectErrorSentences(
+        expectedText: String,
+        actualText: String,
+        pageIndex: Int,
+        sentenceOffset: Int
+    ): List<PendingReadingError> {
+        val sentences = splitSentences(expectedText)
+        if (sentences.isEmpty()) return emptyList()
+
+        val diff = computeDiff(expectedText, actualText)
+        val tokenSentMap = mutableListOf<Int>()
+        sentences.forEachIndexed { idx, sent ->
+            repeat(tokenize(sent).size) { tokenSentMap.add(idx) }
+        }
+
+        val details = List(sentences.size) { mutableListOf<String>() }
+        var expCursor = 0
+        val maxCursor = (tokenSentMap.size - 1).coerceAtLeast(0)
+
+        for (op in diff.ops) {
+            val sIdx = if (tokenSentMap.isNotEmpty()) tokenSentMap[expCursor.coerceAtMost(maxCursor)] else 0
+            when (op.type) {
+                DiffOpType.OK -> expCursor++
+                DiffOpType.MISS -> {
+                    details[sIdx].add("漏读「${op.expected}」")
+                    expCursor++
+                }
+                DiffOpType.SUB -> {
+                    details[sIdx].add("误读「${op.expected} → ${op.actual}」")
+                    expCursor++
+                }
+                DiffOpType.EXTRA -> details[sIdx].add("多读「${op.actual}」")
+            }
+        }
+
+        return sentences.mapIndexedNotNull { idx, sent ->
+            val list = details[idx]
+            if (list.isEmpty()) null
+            else {
+                val head = list.take(3).joinToString(" · ")
+                val suffix = if (list.size > 3) " 等${list.size}处" else ""
+                PendingReadingError(
+                    sentenceIndex = sentenceOffset + idx,
+                    pageIndex = pageIndex,
+                    text = sent,
+                    summary = head + suffix,
+                    resolved = false,
+                    lastVerifyAccuracy = 0
+                )
+            }
+        }
+    }
+}
