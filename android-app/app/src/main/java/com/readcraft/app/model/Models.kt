@@ -10,7 +10,8 @@ data class PendingReadingError(
     val summary: String,
     val resolved: Boolean = false,
     val lastVerifyAccuracy: Int = 0,
-    val lastRecognizedText: String = ""
+    val lastRecognizedText: String = "",
+    val lastAudioPath: String = ""
 )
 
 @Serializable
@@ -98,6 +99,7 @@ data class AppSettings(
     val routeText: String = "deepseek",
     val ttsMode: String = "deepseek", // deepseek | system
     val ttsVoice: String = "stella", // stella (海星女声) | tide (暗潮男声)
+    val homophoneTolerance: Boolean = true, // 中文同音字 ASR 容错（如“雹→暴”）
     val updateProxyUrl: String = "",
     val deepseek: LlmProfile = LlmProfile(
         id = "deepseek",
@@ -127,7 +129,7 @@ data class LocalDatabaseSnapshot(
     val settings: AppSettings = AppSettings()
 )
 
-enum class DiffOpType { OK, MISS, SUB, EXTRA }
+enum class DiffOpType { OK, HOMOPHONE, MISS, SUB, EXTRA }
 
 data class DiffToken(
     val type: DiffOpType,
@@ -144,7 +146,8 @@ data class ReadingDiffResult(
     val extra: Int,
     val totalExpected: Int,
     val accuracy: Int,
-    val completeness: Int
+    val completeness: Int,
+    val homophone: Int = 0
 )
 
 data class PageResult<T>(

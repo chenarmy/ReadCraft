@@ -95,19 +95,31 @@ object ReadingDiffEngine {
         return tokens
     }
 
-    fun computeDiff(expectedText: String, actualText: String): ReadingDiffResult {
+    private fun isHomophoneToken(expTok: Token, actTok: Token): Boolean {
+        if (expTok.isEn || actTok.isEn) return false
+        if (expTok.norm.length != 1 || actTok.norm.length != 1) return false
+        return ChinesePinyinHelper.isHomophoneChar(expTok.norm[0], actTok.norm[0])
+    }
+
+    fun computeDiff(
+        expectedText: String,
+        actualText: String,
+        homophoneTolerance: Boolean = false
+    ): ReadingDiffResult {
         val exp = tokenize(expectedText)
         val act = tokenize(actualText)
         val m = exp.size
         val n = act.size
 
+        // 精确字匹配权重 100，同音字容错匹配权重 99，确保精确匹配始终优先于同音匹配
         val dp = Array(m + 1) { IntArray(n + 1) }
         for (i in m - 1 downTo 0) {
             for (j in n - 1 downTo 0) {
-                dp[i][j] = if (exp[i].norm == act[j].norm) {
-                    dp[i + 1][j + 1] + 1
-                } else {
-                    maxOf(dp[i + 1][j], dp[i][j + 1])
+                val skipBest = maxOf(dp[i + 1][j], dp[i][j + 1])
+                dp[i][j] = when {
+                    exp[i].norm == act[j].norm -> maxOf(dp[i + 1][j + 1] + 100, skipBest)
+                    homophoneTolerance && isHomophoneToken(exp[i], act[j]) -> maxOf(dp[i + 1][j + 1] + 99, skipBest)
+                    else -> skipBest
                 }
             }
         }
@@ -116,9 +128,15 @@ object ReadingDiffEngine {
         var i = 0
         var j = 0
         while (i < m && j < n) {
+            val isExact = exp[i].norm == act[j].norm
+            val isHomo = !isExact && homophoneTolerance && isHomophoneToken(exp[i], act[j])
             when {
-                exp[i].norm == act[j].norm -> {
+                isExact && dp[i][j] == dp[i + 1][j + 1] + 100 -> {
                     rawOps.add(DiffToken(DiffOpType.OK, exp[i].raw, act[j].raw, exp[i].isEn))
+                    i++; j++
+                }
+                isHomo && dp[i][j] == dp[i + 1][j + 1] + 99 -> {
+                    rawOps.add(DiffToken(DiffOpType.HOMOPHONE, exp[i].raw, act[j].raw, exp[i].isEn))
                     i++; j++
                 }
                 dp[i + 1][j] >= dp[i][j + 1] -> {
@@ -143,14 +161,14 @@ object ReadingDiffEngine {
         val ops = mutableListOf<DiffToken>()
         var k = 0
         while (k < rawOps.size) {
-            if (rawOps[k].type == DiffOpType.OK) {
+            if (rawOps[k].type == DiffOpType.OK || rawOps[k].type == DiffOpType.HOMOPHONE) {
                 ops.add(rawOps[k])
                 k++
                 continue
             }
             val misses = mutableListOf<DiffToken>()
             val extras = mutableListOf<DiffToken>()
-            while (k < rawOps.size && rawOps[k].type != DiffOpType.OK) {
+            while (k < rawOps.size && rawOps[k].type != DiffOpType.OK && rawOps[k].type != DiffOpType.HOMOPHONE) {
                 if (rawOps[k].type == DiffOpType.MISS) misses.add(rawOps[k])
                 else extras.add(rawOps[k])
                 k++
@@ -163,7 +181,9 @@ object ReadingDiffEngine {
             for (p in pairs until extras.size) ops.add(extras[p])
         }
 
-        val ok = ops.count { it.type == DiffOpType.OK }
+        val exactOk = ops.count { it.type == DiffOpType.OK }
+        val homophoneCnt = ops.count { it.type == DiffOpType.HOMOPHONE }
+        val ok = exactOk + homophoneCnt
         val miss = ops.count { it.type == DiffOpType.MISS }
         val sub = ops.count { it.type == DiffOpType.SUB }
         val extra = ops.count { it.type == DiffOpType.EXTRA }
@@ -179,7 +199,8 @@ object ReadingDiffEngine {
             extra = extra,
             totalExpected = m,
             accuracy = accuracy,
-            completeness = completeness
+            completeness = completeness,
+            homophone = homophoneCnt
         )
     }
 
@@ -190,7 +211,7 @@ object ReadingDiffEngine {
                 DiffOpType.MISS -> parts.add("漏读「${op.expected}」")
                 DiffOpType.SUB -> parts.add("误读「${op.expected} → ${op.actual}」")
                 DiffOpType.EXTRA -> parts.add("多读「${op.actual}」")
-                DiffOpType.OK -> Unit
+                DiffOpType.OK, DiffOpType.HOMOPHONE -> Unit
             }
         }
         if (parts.isEmpty()) return "发音基本准确，可再放慢语速巩固"
@@ -202,12 +223,13 @@ object ReadingDiffEngine {
         expectedText: String,
         actualText: String,
         pageIndex: Int,
-        sentenceOffset: Int
+        sentenceOffset: Int,
+        homophoneTolerance: Boolean = false
     ): List<PendingReadingError> {
         val sentences = splitSentences(expectedText)
         if (sentences.isEmpty()) return emptyList()
 
-        val diff = computeDiff(expectedText, actualText)
+        val diff = computeDiff(expectedText, actualText, homophoneTolerance = homophoneTolerance)
         val tokenSentMap = mutableListOf<Int>()
         sentences.forEachIndexed { idx, sent ->
             repeat(tokenize(sent).size) { tokenSentMap.add(idx) }
@@ -220,7 +242,7 @@ object ReadingDiffEngine {
         for (op in diff.ops) {
             val sIdx = if (tokenSentMap.isNotEmpty()) tokenSentMap[expCursor.coerceAtMost(maxCursor)] else 0
             when (op.type) {
-                DiffOpType.OK -> expCursor++
+                DiffOpType.OK, DiffOpType.HOMOPHONE -> expCursor++
                 DiffOpType.MISS -> {
                     details[sIdx].add("漏读「${op.expected}」")
                     expCursor++

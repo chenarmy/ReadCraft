@@ -396,6 +396,21 @@ fun SettingsScreen(
                     onMinus = { settings = settings.copy(listPageSize = (settings.listPageSize - 5).coerceAtLeast(5)) },
                     onPlus = { settings = settings.copy(listPageSize = (settings.listPageSize + 5).coerceAtMost(30)) }
                 )
+                Spacer(Modifier.height(8.dp))
+                Text("中文同音字 ASR 容错（生僻词/古文防误判）", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ArcoColors.TextPrimary)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "开启后，当 ASR 将「雹→暴」「汤→商」等同音字转偏时自动放行，不再死卡验证",
+                    fontSize = 11.sp,
+                    color = ArcoColors.TextMuted,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                ArcoSegmentedBar(
+                    options = listOf("开启（推荐）", "关闭（严格逐字）"),
+                    selectedIndex = if (settings.homophoneTolerance) 0 else 1,
+                    onSelect = { settings = settings.copy(homophoneTolerance = it == 0) }
+                )
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = {

@@ -185,4 +185,34 @@ class CoreEngineTest {
         assertEquals("一叶篇舟，不亦悦乎", ChinesePolyphoneNormalizer.normalizeForTts("一叶扁舟，不亦说乎"))
         assertEquals("Deliberate reading is great.", ChinesePolyphoneNormalizer.normalizeForTts("Deliberate reading is great."))
     }
+
+    @Test
+    fun homophoneTolerance_acceptsAsrHomophonesWhileStillCatchingRealErrors() {
+        // “雹雨交加”被 ASR 转成“暴雨交加”：开启同音容错后应自动放行
+        val tolerated = ReadingDiffEngine.computeDiff("雹雨交加", "暴雨交加", homophoneTolerance = true)
+        assertEquals(100, tolerated.accuracy)
+        assertEquals(1, tolerated.homophone)
+        assertEquals(0, tolerated.sub)
+        assertTrue(ReadingDiffEngine.detectErrorSentences("雹雨交加。", "暴雨交加。", 0, 0, homophoneTolerance = true).isEmpty())
+
+        // 关闭同音容错时仍按严格字面判错
+        val strict = ReadingDiffEngine.computeDiff("雹雨交加", "暴雨交加", homophoneTolerance = false)
+        assertEquals(75, strict.accuracy)
+        assertEquals(1, strict.sub)
+
+        // 古文“浩浩汤汤(shāng shāng)”若被 ASR 转成“浩浩商商”应放行，但读成“浩浩荡荡”仍须判错
+        val shangOk = ReadingDiffEngine.computeDiff("浩浩汤汤", "浩浩商商", homophoneTolerance = true)
+        assertEquals(100, shangOk.accuracy)
+        assertEquals(2, shangOk.homophone)
+
+        val realErr = ReadingDiffEngine.computeDiff("浩浩汤汤，朝晖夕阴", "浩浩荡荡，朝晖夕阳", homophoneTolerance = true)
+        assertEquals(3, realErr.sub)
+        assertEquals(0, realErr.homophone)
+
+        // 精确字匹配优先于同音匹配
+        val exactPriority = ReadingDiffEngine.computeDiff("雹暴", "暴", homophoneTolerance = true)
+        assertEquals(0, exactPriority.homophone)
+        assertEquals(1, exactPriority.ok)
+        assertEquals(1, exactPriority.miss)
+    }
 }

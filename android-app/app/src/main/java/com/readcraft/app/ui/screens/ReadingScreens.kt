@@ -1060,6 +1060,34 @@ fun ArticlePracticeScreen(
     fun hasAudioPerm(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    fun markErrorManuallyResolved(targetSentenceIdx: Int) {
+        val updatedErrors = article.pendingErrors.map { e ->
+            if (e.sentenceIndex == targetSentenceIdx) {
+                e.copy(
+                    resolved = true,
+                    lastVerifyAccuracy = maxOf(e.lastVerifyAccuracy, settings.passThreshold),
+                    lastRecognizedText = "",
+                    summary = "已人工复核确认读对（同音/ASR 识别偏差）"
+                )
+            } else e
+        }
+        val segList = PaginationEngine.computeSegmentProgressList(
+            articlePages.size, article.sessions, updatedErrors, settings.passThreshold
+        )
+        val allPassed = segList.isNotEmpty() && segList.all { it.passed }
+        val now = System.currentTimeMillis()
+        repo.upsertArticle(
+            article.copy(
+                pendingErrors = updatedErrors,
+                status = if (allPassed) "PASSED" else "PRACTICING",
+                lastPassedAt = if (allPassed) now else article.lastPassedAt,
+                reviewStage = if (allPassed) article.reviewStage + 1 else article.reviewStage,
+                updatedAt = now
+            )
+        )
+        Toast.makeText(context, "已确认读对并手动销项", Toast.LENGTH_SHORT).show()
+    }
+
     fun processRecordedWav(file: File, durationSec: Int, targetSentenceIdx: Int) {
         isBusy = true
         scope.launch {
@@ -1074,7 +1102,11 @@ fun ArticlePracticeScreen(
 
                 if (targetSentenceIdx >= 0) {
                     val targetErr = article.pendingErrors.firstOrNull { it.sentenceIndex == targetSentenceIdx } ?: return@onSuccess
-                    val diff = ReadingDiffEngine.computeDiff(targetErr.text, recognized)
+                    val diff = ReadingDiffEngine.computeDiff(
+                        targetErr.text,
+                        recognized,
+                        homophoneTolerance = settings.homophoneTolerance
+                    )
                     val passedThis = diff.accuracy >= settings.passThreshold
                     val errSummary = ReadingDiffEngine.summarizeDiffErrors(diff)
                     val updatedErrors = article.pendingErrors.map { e ->
@@ -1083,7 +1115,10 @@ fun ArticlePracticeScreen(
                                 resolved = passedThis || e.resolved,
                                 lastVerifyAccuracy = diff.accuracy,
                                 lastRecognizedText = if (passedThis) "" else recognized,
-                                summary = if (passedThis) e.summary else errSummary
+                                lastAudioPath = file.absolutePath,
+                                summary = if (passedThis) {
+                                    if (diff.homophone > 0) "验证通过（含 ${diff.homophone} 处同音转写自动放行）" else e.summary
+                                } else errSummary
                             )
                         } else e
                     }
@@ -1103,14 +1138,20 @@ fun ArticlePracticeScreen(
                     )
                     Toast.makeText(
                         context,
-                        if (passedThis) "验证通过 (${diff.accuracy}%)" else "未通过 (${diff.accuracy}%)：$errSummary",
+                        if (passedThis) {
+                            if (diff.homophone > 0) "验证通过 (${diff.accuracy}% · 含${diff.homophone}处同音放行)" else "验证通过 (${diff.accuracy}%)"
+                        } else "未通过 (${diff.accuracy}%)：$errSummary",
                         Toast.LENGTH_LONG
                     ).show()
                     return@onSuccess
                 }
 
                 val block = articlePages.getOrNull(readingPage - 1) ?: articlePages.first()
-                val diff = ReadingDiffEngine.computeDiff(block.text, recognized)
+                val diff = ReadingDiffEngine.computeDiff(
+                    block.text,
+                    recognized,
+                    homophoneTolerance = settings.homophoneTolerance
+                )
                 val errCount = diff.miss + diff.sub + diff.extra
                 val tokens = ReadingDiffEngine.countTokens(recognized)
                 val wpm = if (durationSec > 0) (tokens * 60) / durationSec else tokens
@@ -1131,7 +1172,11 @@ fun ArticlePracticeScreen(
                     errorCount = errCount
                 )
                 val newPageErrors = ReadingDiffEngine.detectErrorSentences(
-                    block.text, recognized, block.pageIndex, block.sentenceStartIndex
+                    block.text,
+                    recognized,
+                    block.pageIndex,
+                    block.sentenceStartIndex,
+                    homophoneTolerance = settings.homophoneTolerance
                 )
                 val mergedErrors = article.pendingErrors.filter { it.pageIndex != block.pageIndex && !it.resolved } + newPageErrors
                 val updatedSessions = article.sessions + newSession
@@ -1528,8 +1573,12 @@ fun ArticlePracticeScreen(
                         }
                     } else {
                         val expectedBlock = articlePages.getOrNull(latestSession.pageIndex) ?: articlePages.first()
-                        val diff = remember(latestSession.recognizedText, expectedBlock.text) {
-                            ReadingDiffEngine.computeDiff(expectedBlock.text, latestSession.recognizedText)
+                        val diff = remember(latestSession.recognizedText, expectedBlock.text, settings.homophoneTolerance) {
+                            ReadingDiffEngine.computeDiff(
+                                expectedBlock.text,
+                                latestSession.recognizedText,
+                                homophoneTolerance = settings.homophoneTolerance
+                            )
                         }
                         ArcoCard {
                             Row(
@@ -1602,8 +1651,14 @@ fun ArticlePracticeScreen(
                             }
 
                             Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 Text("绿=正确", fontSize = 11.sp, color = ArcoColors.Success)
+                                if (diff.homophone > 0) {
+                                    Text("蓝=同音放行(${diff.homophone})", fontSize = 11.sp, color = ArcoColors.Primary)
+                                }
                                 Text("红删除=漏读", fontSize = 11.sp, color = ArcoColors.Danger)
                                 Text("橙=错读", fontSize = 11.sp, color = ArcoColors.Warning)
                                 Text("青=多读", fontSize = 11.sp, color = ArcoColors.Cyan)
@@ -1634,8 +1689,18 @@ fun ArticlePracticeScreen(
                                 OutlinedButton(
                                     onClick = {
                                         val clean = editableTranscript.trim()
-                                        val newDiff = ReadingDiffEngine.computeDiff(expectedBlock.text, clean)
-                                        val newErrs = ReadingDiffEngine.detectErrorSentences(expectedBlock.text, clean, expectedBlock.pageIndex, expectedBlock.sentenceStartIndex)
+                                        val newDiff = ReadingDiffEngine.computeDiff(
+                                            expectedBlock.text,
+                                            clean,
+                                            homophoneTolerance = settings.homophoneTolerance
+                                        )
+                                        val newErrs = ReadingDiffEngine.detectErrorSentences(
+                                            expectedBlock.text,
+                                            clean,
+                                            expectedBlock.pageIndex,
+                                            expectedBlock.sentenceStartIndex,
+                                            homophoneTolerance = settings.homophoneTolerance
+                                        )
                                         val updatedSessions = article.sessions.dropLast(1) + latestSession.copy(
                                             recognizedText = clean,
                                             accuracy = newDiff.accuracy,
@@ -1823,10 +1888,14 @@ fun ArticlePracticeScreen(
                                     color = if (err.resolved) ArcoColors.Success else ArcoColors.Danger
                                 )
 
-                                // 验证未通过时：逐字词高亮展示究竟哪里读错了
+                                // 验证未通过时：逐字词高亮展示究竟哪里读错了 + 回听本次录音
                                 if (isFailedAttempt) {
-                                    val verifyDiff = remember(err.text, err.lastRecognizedText) {
-                                        ReadingDiffEngine.computeDiff(err.text, err.lastRecognizedText)
+                                    val verifyDiff = remember(err.text, err.lastRecognizedText, settings.homophoneTolerance) {
+                                        ReadingDiffEngine.computeDiff(
+                                            err.text,
+                                            err.lastRecognizedText,
+                                            homophoneTolerance = settings.homophoneTolerance
+                                        )
                                     }
                                     Spacer(Modifier.height(8.dp))
                                     Column(
@@ -1844,8 +1913,14 @@ fun ArticlePracticeScreen(
                                             fontWeight = FontWeight.Bold,
                                             color = ArcoColors.Danger
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
                                             Text("绿=正确", fontSize = 10.sp, color = ArcoColors.Success)
+                                            if (verifyDiff.homophone > 0) {
+                                                Text("蓝=同音放行", fontSize = 10.sp, color = ArcoColors.Primary)
+                                            }
                                             Text("红删=漏读", fontSize = 10.sp, color = ArcoColors.Danger)
                                             Text("橙=错读", fontSize = 10.sp, color = ArcoColors.Warning)
                                             Text("青=多读", fontSize = 10.sp, color = ArcoColors.Cyan)
@@ -1860,10 +1935,47 @@ fun ArticlePracticeScreen(
                                             Text(buildDiffAnnotatedString(verifyDiff), fontSize = 13.sp, lineHeight = 22.sp)
                                         }
                                         Text(
-                                            "你刚刚读作：${err.lastRecognizedText}",
+                                            "ASR 转写结果：${err.lastRecognizedText}",
                                             fontSize = 11.sp,
                                             color = ArcoColors.TextSecondary
                                         )
+                                        if (err.lastAudioPath.isNotEmpty() && File(err.lastAudioPath).exists()) {
+                                            val isPlayingThis = playingAudioPath == err.lastAudioPath
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .background(Color.White)
+                                                    .border(1.dp, ArcoColors.PrimaryBorder, RoundedCornerShape(5.dp))
+                                                    .clickable {
+                                                        if (isPlayingThis) {
+                                                            player.stop()
+                                                            playingAudioPath = ""
+                                                        } else {
+                                                            ttsPlayer.stop()
+                                                            ttsActiveKey = ""
+                                                            ttsLoadingKey = ""
+                                                            playingAudioPath = err.lastAudioPath
+                                                            player.play(err.lastAudioPath) { playingAudioPath = "" }
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    if (isPlayingThis) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                    contentDescription = null,
+                                                    tint = ArcoColors.Primary,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    if (isPlayingThis) "停止回放录音" else "回听我刚才的录音",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = ArcoColors.Primary
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
@@ -2055,6 +2167,23 @@ fun ArticlePracticeScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text(if (isThisRec) "停止并验证 (${formatSec(recordSec)})" else if (isFailedAttempt) "再次录音复读验证此句" else "录音复读验证此句", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedButton(
+                                        onClick = { markErrorManuallyResolved(err.sentenceIndex) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(1.dp, ArcoColors.BorderStrong),
+                                        contentPadding = PaddingValues(vertical = 7.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = ArcoColors.Success, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            "识别偏差 · 我已读对，手动销项",
+                                            fontSize = 12.sp,
+                                            color = ArcoColors.TextSecondary,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2149,6 +2278,18 @@ private fun buildDiffAnnotatedString(diff: ReadingDiffResult) = buildAnnotatedSt
         when (op.type) {
             DiffOpType.OK -> withStyle(SpanStyle(color = Color(0xFF007A1C))) {
                 append(op.expected); append(sp)
+            }
+            DiffOpType.HOMOPHONE -> {
+                withStyle(
+                    SpanStyle(
+                        color = ArcoColors.Primary,
+                        background = ArcoColors.PrimaryLight,
+                        fontWeight = FontWeight.Medium
+                    )
+                ) {
+                    append("${op.expected}(≈${op.actual})")
+                }
+                append(sp)
             }
             DiffOpType.MISS -> {
                 withStyle(
