@@ -61,7 +61,7 @@ jobs:
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "Fixed Android release keystore detected; building signed release APK..."
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release.jks
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 --decode > release.jks
             export READCRAFT_KEYSTORE_PATH="$(pwd)/release.jks"
             gradle assembleRelease --stacktrace
           else
