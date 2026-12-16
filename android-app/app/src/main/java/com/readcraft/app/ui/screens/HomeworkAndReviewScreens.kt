@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -176,16 +178,17 @@ fun HomeworkHomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.White)
+                .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Text("作业检查", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
-            Text("拍照框选批改 · 结构化解析 · 本地错题沉淀", fontSize = 11.sp, color = ArcoColors.TextMuted)
+            Text("拍照框选批改 · 结构化解析 · 本地错题沉淀", fontSize = 11.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(14.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
@@ -226,7 +229,7 @@ fun HomeworkHomeScreen(
                         ) {
                             Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("拍照批改", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("拍照批改", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                         }
                         Button(
                             onClick = { if (!isGrading) galleryLauncher.launch("image/*") },
@@ -236,7 +239,7 @@ fun HomeworkHomeScreen(
                         ) {
                             Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("相册选图", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("相册选图", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                         }
                     }
 
@@ -280,7 +283,10 @@ fun HomeworkHomeScreen(
                         )
                     }
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         ArcoTag(rescued.subject, ArcoColors.PrimaryLight, ArcoColors.Primary)
                         ArcoTag(rescued.modelUsed)
                     }
@@ -378,17 +384,26 @@ fun HomeworkDetailScreen(
         } else null
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(ArcoColors.PageBg)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ArcoColors.PageBg)
+            .navigationBarsPadding()
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White)
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
                 Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = ArcoColors.TextPrimary)
             }
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                 Text(displayRecord.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${displayRecord.subject} · ${displayRecord.modelUsed}", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                Text("${displayRecord.subject} · ${displayRecord.modelUsed}", fontSize = 11.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = { showDeleteConfirm = true }) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除记录", tint = ArcoColors.Danger)
@@ -398,7 +413,7 @@ fun HomeworkDetailScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(14.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
@@ -452,7 +467,9 @@ fun HomeworkDetailScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        ArcoTag(item.knowledge)
+                        Box(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            ArcoTag(item.knowledge)
+                        }
                         if (item.status != "CORRECT") {
                             Row(
                                 modifier = Modifier
@@ -555,10 +572,14 @@ fun ReviewBookScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(ArcoColors.PageBg)) {
         Column(
-            modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 12.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Text("复习本", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
-            Text("待复读验证错句 · 本地作业错题库", fontSize = 11.sp, color = ArcoColors.TextMuted)
+            Text("待复读验证错句 · 本地作业错题库", fontSize = 11.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 14.dp, vertical = 6.dp)) {
             ArcoSegmentedBar(
@@ -571,7 +592,7 @@ fun ReviewBookScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(14.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (activeTab == 0) {
@@ -655,7 +676,9 @@ fun ReviewBookScreen(
                 items(pagedMistakes.list, key = { it.item.id }) { entry ->
                     ArcoCard(borderColor = if (entry.item.mastered) ArcoColors.Success else ArcoColors.Danger) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            ArcoTag("${entry.subject} · ${entry.item.knowledge}", ArcoColors.PrimaryLight, ArcoColors.Primary)
+                            Box(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                ArcoTag("${entry.subject} · ${entry.item.knowledge}", ArcoColors.PrimaryLight, ArcoColors.Primary)
+                            }
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(5.dp))

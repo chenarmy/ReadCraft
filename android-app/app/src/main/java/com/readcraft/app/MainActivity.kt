@@ -1,10 +1,19 @@
 package com.readcraft.app
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmarks
@@ -29,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.readcraft.app.data.LocalStoreRepository
@@ -57,6 +67,10 @@ private sealed interface ScreenRoute {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(AndroidColor.WHITE, AndroidColor.WHITE)
+        )
         val repo = LocalStoreRepository(applicationContext)
         val aiClient = AiClient(cacheDir)
         val appUpdater = AppUpdater(applicationContext)
@@ -151,62 +165,66 @@ private fun ReadCraftAppRoot(
         ScreenRoute.Tabs -> {
             Scaffold(
                 containerColor = ArcoColors.PageBg,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
-                    NavigationBar(
-                        containerColor = Color.White,
-                        tonalElevation = 0.dp
-                    ) {
-                        val navColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = ArcoColors.Primary,
-                            selectedTextColor = ArcoColors.Primary,
-                            indicatorColor = ArcoColors.PrimaryLight,
-                            unselectedIconColor = ArcoColors.TextMuted,
-                            unselectedTextColor = ArcoColors.TextMuted
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == 0,
-                            onClick = { activeTab = 0 },
-                            icon = { Icon(Icons.Rounded.MenuBook, contentDescription = "阅读训练") },
-                            label = { Text("阅读训练", fontSize = 11.sp) },
-                            colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == 1,
-                            onClick = { activeTab = 1 },
-                            icon = { Icon(Icons.Rounded.FactCheck, contentDescription = "作业检查") },
-                            label = { Text("作业检查", fontSize = 11.sp) },
-                            colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == 2,
-                            onClick = { activeTab = 2 },
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (pendingReviewBadge > 0) {
-                                            Badge(containerColor = ArcoColors.Danger, contentColor = Color.White) {
-                                                Text(pendingReviewBadge.toString())
+                    Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
+                        NavigationBar(
+                            containerColor = Color.White,
+                            tonalElevation = 0.dp
+                        ) {
+                            val navColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = ArcoColors.Primary,
+                                selectedTextColor = ArcoColors.Primary,
+                                indicatorColor = ArcoColors.PrimaryLight,
+                                unselectedIconColor = ArcoColors.TextMuted,
+                                unselectedTextColor = ArcoColors.TextMuted
+                            )
+                            NavigationBarItem(
+                                selected = activeTab == 0,
+                                onClick = { activeTab = 0 },
+                                icon = { Icon(Icons.Rounded.MenuBook, contentDescription = "阅读训练") },
+                                label = { Text("阅读训练", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                                colors = navColors
+                            )
+                            NavigationBarItem(
+                                selected = activeTab == 1,
+                                onClick = { activeTab = 1 },
+                                icon = { Icon(Icons.Rounded.FactCheck, contentDescription = "作业检查") },
+                                label = { Text("作业检查", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                                colors = navColors
+                            )
+                            NavigationBarItem(
+                                selected = activeTab == 2,
+                                onClick = { activeTab = 2 },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (pendingReviewBadge > 0) {
+                                                Badge(containerColor = ArcoColors.Danger, contentColor = Color.White) {
+                                                    Text(pendingReviewBadge.toString())
+                                                }
                                             }
                                         }
+                                    ) {
+                                        Icon(Icons.Rounded.Bookmarks, contentDescription = "复习本")
                                     }
-                                ) {
-                                    Icon(Icons.Rounded.Bookmarks, contentDescription = "复习本")
-                                }
-                            },
-                            label = { Text("复习本", fontSize = 11.sp) },
-                            colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == 3,
-                            onClick = { activeTab = 3 },
-                            icon = { Icon(Icons.Rounded.Settings, contentDescription = "模型设置") },
-                            label = { Text("模型设置", fontSize = 11.sp) },
-                            colors = navColors
-                        )
+                                },
+                                label = { Text("复习本", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                                colors = navColors
+                            )
+                            NavigationBarItem(
+                                selected = activeTab == 3,
+                                onClick = { activeTab = 3 },
+                                icon = { Icon(Icons.Rounded.Settings, contentDescription = "模型设置") },
+                                label = { Text("模型设置", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                                colors = navColors
+                            )
+                        }
                     }
                 }
             ) { innerPadding ->
-                Box(modifier = Modifier.padding(innerPadding)) {
+                Box(modifier = Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding())) {
                     when (activeTab) {
                         0 -> ReadingHomeScreen(
                             snapshot = snapshot,

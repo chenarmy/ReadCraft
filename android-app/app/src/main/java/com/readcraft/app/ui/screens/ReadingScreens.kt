@@ -22,8 +22,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -154,13 +157,14 @@ fun ReadingHomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.White)
+                .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                 Text("阅读训练", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
-                Text("拍照裁剪记文 · 录音查错 · 分段复读验证", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                Text("拍照裁剪记文 · 录音查错 · 分段复读验证", fontSize = 11.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Button(
                 onClick = onOpenCapture,
@@ -170,14 +174,14 @@ fun ReadingHomeScreen(
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("录文", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("录文", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(14.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Arco Brand Hero Card
@@ -301,7 +305,10 @@ fun ReadingHomeScreen(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         ArcoTag(when (art.lang) { "ZH" -> "中文"; "EN" -> "英文"; else -> "中英混合" })
                         ArcoTag(art.tag)
                         if (segCount > 1) ArcoTag("共 $segCount 段", ArcoColors.PrimaryLight, ArcoColors.Primary)
@@ -329,10 +336,13 @@ fun ReadingHomeScreen(
                         Text(
                             if (latest != null) "最近 ${latest.accuracy}% · ${art.sessions.size}次" else "尚未开始朗读",
                             fontSize = 11.sp,
-                            color = ArcoColors.TextMuted
+                            color = ArcoColors.TextMuted,
+                            modifier = Modifier.weight(1f).padding(end = 6.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
@@ -557,13 +567,20 @@ fun ArticleCaptureScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(ArcoColors.PageBg)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ArcoColors.PageBg)
+            .navigationBarsPadding()
+            .imePadding()
+    ) {
         // Top Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.White)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
@@ -573,7 +590,10 @@ fun ArticleCaptureScreen(
                 if (appendToArticle != null) "续录合并新段落" else "拍照 / 文档分段录文",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
-                color = ArcoColors.TextPrimary
+                color = ArcoColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
@@ -582,7 +602,7 @@ fun ArticleCaptureScreen(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(14.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (appendToArticle != null) {
@@ -688,7 +708,10 @@ fun ArticleCaptureScreen(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         OutlinedButton(
                             onClick = {
                                 val idx = editingPage - 1
@@ -697,8 +720,10 @@ fun ArticleCaptureScreen(
                                     editingPage = idx
                                 }
                             },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) { Text("↑ 上移", fontSize = 11.sp) }
+                            modifier = Modifier.weight(1f).height(34.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) { Text("↑ 上移", fontSize = 11.sp, maxLines = 1, softWrap = false) }
 
                         OutlinedButton(
                             onClick = {
@@ -708,8 +733,10 @@ fun ArticleCaptureScreen(
                                     editingPage = idx + 2
                                 }
                             },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) { Text("↓ 下移", fontSize = 11.sp) }
+                            modifier = Modifier.weight(1f).height(34.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) { Text("↓ 下移", fontSize = 11.sp, maxLines = 1, softWrap = false) }
 
                         OutlinedButton(
                             onClick = {
@@ -717,8 +744,10 @@ fun ArticleCaptureScreen(
                                 segments = updated
                                 editingPage = updated.size
                             },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) { Text("+ 加段", fontSize = 11.sp) }
+                            modifier = Modifier.weight(1f).height(34.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) { Text("+ 加段", fontSize = 11.sp, maxLines = 1, softWrap = false) }
 
                         OutlinedButton(
                             onClick = {
@@ -727,9 +756,11 @@ fun ArticleCaptureScreen(
                                 editingPage = editingPage.coerceAtMost(updated.size.coerceAtLeast(1))
                                 syncMerged(updated)
                             },
+                            modifier = Modifier.weight(1f).height(34.dp),
+                            shape = RoundedCornerShape(6.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = ArcoColors.Danger),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) { Text("删除", fontSize = 11.sp) }
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) { Text("删除", fontSize = 11.sp, maxLines = 1, softWrap = false) }
                     }
 
                     Spacer(Modifier.height(8.dp))
@@ -783,21 +814,22 @@ fun ArticleCaptureScreen(
                         label = { Text("文章标题") }
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ArcoSegmentedBar(
-                            options = listOf("中文", "英文", "双语"),
-                            selectedIndex = when (lang) { "EN" -> 1; "MIXED" -> 2; else -> 0 },
-                            onSelect = { idx -> lang = when (idx) { 1 -> "EN"; 2 -> "MIXED"; else -> "ZH" } },
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = tag,
-                            onValueChange = { tag = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            label = { Text("分类标签") }
-                        )
-                    }
+                    Text("文章语种", fontSize = 11.sp, color = ArcoColors.TextSecondary)
+                    Spacer(Modifier.height(4.dp))
+                    ArcoSegmentedBar(
+                        options = listOf("中文", "英文", "中英双语"),
+                        selectedIndex = when (lang) { "EN" -> 1; "MIXED" -> 2; else -> 0 },
+                        onSelect = { idx -> lang = when (idx) { 1 -> "EN"; 2 -> "MIXED"; else -> "ZH" } },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = tag,
+                        onValueChange = { tag = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("分类标签（如古诗文、英语精读）") }
+                    )
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -922,8 +954,8 @@ fun ArticlePracticeScreen(
 
     val recorder = remember { WavAudioRecorder() }
     val player = remember { WavAudioPlayer() }
-    val ttsPlayer = remember { TtsPronunciationPlayer(context) }
-    DisposableEffect(Unit) {
+    val ttsPlayer = remember(aiClient) { TtsPronunciationPlayer(context, aiClient) }
+    DisposableEffect(ttsPlayer) {
         onDispose {
             recorder.stop()
             player.stop()
@@ -956,6 +988,7 @@ fun ArticlePracticeScreen(
     var isAiLoading by remember { mutableStateOf(false) }
     var playingAudioPath by remember { mutableStateOf("") }
     var ttsActiveKey by remember { mutableStateOf("") }
+    var ttsLoadingKey by remember { mutableStateOf("") }
     var ttsSlowMode by remember { mutableStateOf(false) }
     var ttsLoopMode by remember { mutableStateOf(false) }
     var expandedParaSentIdx by remember { mutableIntStateOf(-1) }
@@ -964,17 +997,27 @@ fun ArticlePracticeScreen(
     var verifyPage by remember { mutableIntStateOf(1) }
     var historyPage by remember { mutableIntStateOf(1) }
 
+    val voiceEngineBadge = remember(settings.ttsMode, settings.ttsVoice, settings.deepseek.apiKey) {
+        if (settings.ttsMode != "system" && settings.deepseek.apiKey.isNotBlank()) {
+            if (settings.ttsVoice == "tide") "AI 暗潮" else "AI 海星"
+        } else {
+            "系统语音"
+        }
+    }
+
     fun stopAllPlayback() {
         player.stop()
         playingAudioPath = ""
         ttsPlayer.stop()
         ttsActiveKey = ""
+        ttsLoadingKey = ""
     }
 
     fun toggleTtsPlay(key: String, text: String) {
-        if (ttsActiveKey == key) {
+        if (ttsActiveKey == key || ttsLoadingKey == key) {
             ttsPlayer.stop()
             ttsActiveKey = ""
+            ttsLoadingKey = ""
             return
         }
         player.stop()
@@ -984,11 +1027,17 @@ fun ArticlePracticeScreen(
             key = key,
             text = text,
             lang = lang,
+            settings = settings,
             slow = ttsSlowMode,
-            loop = ttsLoopMode
-        ) { active ->
-            ttsActiveKey = active
-        }
+            loop = ttsLoopMode,
+            onState = { active, loading ->
+                ttsActiveKey = active
+                ttsLoadingKey = if (loading) active else ""
+            },
+            onNotice = { msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 
     val latestSession = article.sessions.lastOrNull()
@@ -1113,21 +1162,28 @@ fun ArticlePracticeScreen(
     val pendingCount = article.pendingErrors.count { !it.resolved }
     val passedSegCount = segmentProgressList.count { it.passed }
 
-    Column(modifier = Modifier.fillMaxSize().background(ArcoColors.PageBg)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ArcoColors.PageBg)
+            .navigationBarsPadding()
+            .imePadding()
+    ) {
         // Top Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.White)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .statusBarsPadding()
+                .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
                 Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = ArcoColors.TextPrimary)
             }
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                 Text(article.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("共 ${articlePages.size} 段 · 已过 $passedSegCount/${articlePages.size}", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                Text("共 ${articlePages.size} 段 · 已过 $passedSegCount/${articlePages.size}", fontSize = 11.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(
                 modifier = Modifier
@@ -1136,8 +1192,9 @@ fun ArticlePracticeScreen(
                     .clickable { onAppendSegment(article) }
                     .padding(horizontal = 8.dp, vertical = 5.dp)
             ) {
-                Text("+ 追加段", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary)
+                Text("+ 追加段", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary, maxLines = 1, softWrap = false)
             }
+            Spacer(Modifier.width(2.dp))
             IconButton(
                 onClick = {
                     val nextArchived = !article.archived
@@ -1164,7 +1221,6 @@ fun ArticlePracticeScreen(
                     modifier = Modifier.size(19.dp)
                 )
             }
-            Spacer(Modifier.width(4.dp))
         }
 
         // Sub-tabs
@@ -1182,7 +1238,7 @@ fun ArticlePracticeScreen(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(14.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (subTab) {
@@ -1232,7 +1288,11 @@ fun ArticlePracticeScreen(
 
                     // Paper card
                     val curBlock = articlePages.getOrNull(readingPage - 1) ?: articlePages.first()
+                    val readParaKey = "read_para_${curBlock.pageIndex}"
+                    val isReadingPara = ttsActiveKey == readParaKey
+                    val isLoadingPara = ttsLoadingKey == readParaKey
                     ArcoCard {
+                        // Row 1: Display mode & font size (spacious, never wraps)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1246,48 +1306,116 @@ fun ArticlePracticeScreen(
                                             .clip(RoundedCornerShape(5.dp))
                                             .background(if (sel) ArcoColors.Primary else ArcoColors.FillSubtle)
                                             .clickable { maskMode = idx }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            .padding(horizontal = 9.dp, vertical = 5.dp)
                                     ) {
-                                        Text(label, fontSize = 11.sp, color = if (sel) Color.White else ArcoColors.TextSecondary)
+                                        Text(
+                                            label,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (sel) Color.White else ArcoColors.TextSecondary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                val readParaKey = "read_para_${curBlock.pageIndex}"
-                                val isReadingPara = ttsActiveKey == readParaKey
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(5.dp))
-                                        .background(if (isReadingPara) ArcoColors.Primary else ArcoColors.PrimaryLight)
-                                        .clickable { toggleTtsPlay(readParaKey, curBlock.text) }
-                                        .padding(horizontal = 7.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        if (isReadingPara) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
-                                        contentDescription = "听本段读音",
-                                        tint = if (isReadingPara) Color.White else ArcoColors.Primary,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Spacer(Modifier.width(2.dp))
-                                    Text(
-                                        if (isReadingPara) "停" else "听读",
-                                        fontSize = 11.sp,
-                                        color = if (isReadingPara) Color.White else ArcoColors.Primary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(ArcoColors.FillSubtle)
                                         .clickable { fontSizeSp = (fontSizeSp - 2).coerceAtLeast(13) }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) { Text("A-", fontSize = 11.sp) }
+                                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) { Text("A-", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ArcoColors.TextSecondary) }
                                 Box(
                                     modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(ArcoColors.FillSubtle)
                                         .clickable { fontSizeSp = (fontSizeSp + 2).coerceAtMost(24) }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) { Text("A+", fontSize = 11.sp) }
+                                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) { Text("A+", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ArcoColors.TextSecondary) }
                             }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        // Row 2: Dedicated Pronunciation Bar (AI Voice / Slow / Loop)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ArcoColors.FillSubtle)
+                                .border(1.dp, ArcoColors.Border, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isReadingPara) ArcoColors.Primary else ArcoColors.PrimaryLight)
+                                        .clickable { toggleTtsPlay(readParaKey, curBlock.text) }
+                                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isLoadingPara) {
+                                        CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.8.dp, color = Color.White)
+                                    } else {
+                                        Icon(
+                                            if (isReadingPara) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                            contentDescription = "听本段读音",
+                                            tint = if (isReadingPara) Color.White else ArcoColors.Primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        when {
+                                            isLoadingPara -> "合成中…"
+                                            isReadingPara -> "停止朗读"
+                                            else -> "听本段"
+                                        },
+                                        fontSize = 11.sp,
+                                        color = if (isReadingPara) Color.White else ArcoColors.Primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(if (ttsSlowMode) ArcoColors.PrimaryLight else Color.White)
+                                        .border(1.dp, if (ttsSlowMode) ArcoColors.PrimaryBorder else ArcoColors.Border, RoundedCornerShape(5.dp))
+                                        .clickable {
+                                            ttsSlowMode = !ttsSlowMode
+                                            ttsPlayer.updateSpeed(ttsSlowMode)
+                                        }
+                                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Speed, contentDescription = null, tint = if (ttsSlowMode) ArcoColors.Primary else ArcoColors.TextSecondary, modifier = Modifier.size(12.dp))
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(if (ttsSlowMode) "慢速" else "常速", fontSize = 10.sp, color = if (ttsSlowMode) ArcoColors.Primary else ArcoColors.TextSecondary, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(if (ttsLoopMode) ArcoColors.PrimaryLight else Color.White)
+                                        .border(1.dp, if (ttsLoopMode) ArcoColors.PrimaryBorder else ArcoColors.Border, RoundedCornerShape(5.dp))
+                                        .clickable {
+                                            ttsLoopMode = !ttsLoopMode
+                                            ttsPlayer.updateLoop(ttsLoopMode)
+                                        }
+                                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Repeat, contentDescription = null, tint = if (ttsLoopMode) ArcoColors.Primary else ArcoColors.TextSecondary, modifier = Modifier.size(12.dp))
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(if (ttsLoopMode) "循环:开" else "循环", fontSize = 10.sp, color = if (ttsLoopMode) ArcoColors.Primary else ArcoColors.TextSecondary, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                                }
+                            }
+                            ArcoTag(voiceEngineBadge, Color.White, ArcoColors.TextMuted)
                         }
 
                         Spacer(Modifier.height(10.dp))
@@ -1502,7 +1630,7 @@ fun ArticlePracticeScreen(
                                 label = { Text("转写文本（可微调重算 Diff）", fontSize = 12.sp) }
                             )
                             Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = {
                                         val clean = editableTranscript.trim()
@@ -1516,8 +1644,10 @@ fun ArticlePracticeScreen(
                                         val mergedErrs = article.pendingErrors.filter { it.pageIndex != expectedBlock.pageIndex && !it.resolved } + newErrs
                                         repo.upsertArticle(article.copy(sessions = updatedSessions, pendingErrors = mergedErrs))
                                         Toast.makeText(context, "重算准确度：${newDiff.accuracy}%", Toast.LENGTH_SHORT).show()
-                                    }
-                                ) { Text("重新比对", fontSize = 12.sp) }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) { Text("重新比对", fontSize = 12.sp, maxLines = 1, softWrap = false) }
 
                                 Button(
                                     onClick = {
@@ -1539,11 +1669,13 @@ fun ArticlePracticeScreen(
                                             }
                                         }
                                     },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(8.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.PrimaryLight, contentColor = ArcoColors.Primary)
                                 ) {
                                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(if (isAiLoading) "分析中…" else "AI 深度点评", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(if (isAiLoading) "分析中…" else "AI 深度点评", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                                 }
                             }
 
@@ -1634,7 +1766,9 @@ fun ArticlePracticeScreen(
                             val sentTtsKey = "verify_sent_${err.sentenceIndex}"
                             val paraTtsKey = "verify_para_${err.sentenceIndex}"
                             val isPlayingSent = ttsActiveKey == sentTtsKey
+                            val isLoadingSent = ttsLoadingKey == sentTtsKey
                             val isPlayingPara = ttsActiveKey == paraTtsKey
+                            val isLoadingPara = ttsLoadingKey == paraTtsKey
                             val isFailedAttempt = !err.resolved && err.lastRecognizedText.isNotBlank()
                             val isParaExpanded = expandedParaSentIdx == err.sentenceIndex
 
@@ -1647,23 +1781,25 @@ fun ArticlePracticeScreen(
                                 containerColor = if (err.resolved) Color(0xFFFAFFFB) else Color.White
                             ) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    ArcoTag(
-                                        when {
-                                            err.resolved -> "已验证通过 (${err.lastVerifyAccuracy}%)"
-                                            isFailedAttempt -> "未通过 (${err.lastVerifyAccuracy}%) · 第${err.pageIndex + 1}段第${err.sentenceIndex + 1}句"
-                                            else -> "第${err.pageIndex + 1}段 · 第${err.sentenceIndex + 1}句"
-                                        },
-                                        when {
-                                            err.resolved -> ArcoColors.SuccessLight
-                                            isFailedAttempt -> ArcoColors.DangerLight
-                                            else -> ArcoColors.WarningLight
-                                        },
-                                        when {
-                                            err.resolved -> ArcoColors.Success
-                                            isFailedAttempt -> ArcoColors.Danger
-                                            else -> ArcoColors.Warning
-                                        }
-                                    )
+                                    Box(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                        ArcoTag(
+                                            when {
+                                                err.resolved -> "已验证通过 (${err.lastVerifyAccuracy}%)"
+                                                isFailedAttempt -> "未通过 (${err.lastVerifyAccuracy}%) · 第${err.pageIndex + 1}段第${err.sentenceIndex + 1}句"
+                                                else -> "第${err.pageIndex + 1}段 · 第${err.sentenceIndex + 1}句"
+                                            },
+                                            when {
+                                                err.resolved -> ArcoColors.SuccessLight
+                                                isFailedAttempt -> ArcoColors.DangerLight
+                                                else -> ArcoColors.WarningLight
+                                            },
+                                            when {
+                                                err.resolved -> ArcoColors.Success
+                                                isFailedAttempt -> ArcoColors.Danger
+                                                else -> ArcoColors.Warning
+                                            }
+                                        )
+                                    }
                                     if (err.resolved) {
                                         Text(
                                             "重测",
@@ -1757,18 +1893,28 @@ fun ArticlePracticeScreen(
                                                 horizontalArrangement = Arrangement.Center,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Icon(
-                                                    if (isPlayingSent) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
-                                                    contentDescription = null,
-                                                    tint = if (isPlayingSent) Color.White else ArcoColors.Primary,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
+                                                if (isLoadingSent) {
+                                                    CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.8.dp, color = Color.White)
+                                                } else {
+                                                    Icon(
+                                                        if (isPlayingSent) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                                        contentDescription = null,
+                                                        tint = if (isPlayingSent) Color.White else ArcoColors.Primary,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                }
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(
-                                                    if (isPlayingSent) "停止本句" else "听本句读音",
+                                                    when {
+                                                        isLoadingSent -> "合成中…"
+                                                        isPlayingSent -> "停止本句"
+                                                        else -> "听本句读音"
+                                                    },
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = if (isPlayingSent) Color.White else ArcoColors.Primary
+                                                    color = if (isPlayingSent) Color.White else ArcoColors.Primary,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
                                             }
                                             Row(
@@ -1782,18 +1928,28 @@ fun ArticlePracticeScreen(
                                                 horizontalArrangement = Arrangement.Center,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Icon(
-                                                    if (isPlayingPara) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
-                                                    contentDescription = null,
-                                                    tint = if (isPlayingPara) Color.White else ArcoColors.TextPrimary,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
+                                                if (isLoadingPara) {
+                                                    CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.8.dp, color = Color.White)
+                                                } else {
+                                                    Icon(
+                                                        if (isPlayingPara) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                                        contentDescription = null,
+                                                        tint = if (isPlayingPara) Color.White else ArcoColors.TextPrimary,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                }
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(
-                                                    if (isPlayingPara) "停止本段" else "听本段读音",
+                                                    when {
+                                                        isLoadingPara -> "合成中…"
+                                                        isPlayingPara -> "停止本段"
+                                                        else -> "听本段读音"
+                                                    },
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = if (isPlayingPara) Color.White else ArcoColors.TextPrimary
+                                                    color = if (isPlayingPara) Color.White else ArcoColors.TextPrimary,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
                                             }
                                         }
@@ -1809,13 +1965,16 @@ fun ArticlePracticeScreen(
                                                         .clip(RoundedCornerShape(5.dp))
                                                         .background(if (ttsSlowMode) ArcoColors.PrimaryLight else Color.White)
                                                         .border(1.dp, if (ttsSlowMode) ArcoColors.PrimaryBorder else ArcoColors.Border, RoundedCornerShape(5.dp))
-                                                        .clickable { ttsSlowMode = !ttsSlowMode }
+                                                        .clickable {
+                                                            ttsSlowMode = !ttsSlowMode
+                                                            ttsPlayer.updateSpeed(ttsSlowMode)
+                                                        }
                                                         .padding(horizontal = 7.dp, vertical = 4.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Icon(Icons.Rounded.Speed, contentDescription = null, tint = if (ttsSlowMode) ArcoColors.Primary else ArcoColors.TextSecondary, modifier = Modifier.size(13.dp))
                                                     Spacer(Modifier.width(3.dp))
-                                                    Text(if (ttsSlowMode) "慢速 0.7x" else "常速", fontSize = 10.sp, color = if (ttsSlowMode) ArcoColors.Primary else ArcoColors.TextSecondary, fontWeight = FontWeight.Medium)
+                                                    Text(if (ttsSlowMode) "慢速 0.78x" else "常速", fontSize = 10.sp, color = if (ttsSlowMode) ArcoColors.Primary else ArcoColors.TextSecondary, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                                                 }
                                                 Row(
                                                     modifier = Modifier
@@ -1831,7 +1990,7 @@ fun ArticlePracticeScreen(
                                                 ) {
                                                     Icon(Icons.Rounded.Repeat, contentDescription = null, tint = if (ttsLoopMode) ArcoColors.Primary else ArcoColors.TextSecondary, modifier = Modifier.size(13.dp))
                                                     Spacer(Modifier.width(3.dp))
-                                                    Text(if (ttsLoopMode) "循环播放:开" else "循环播放", fontSize = 10.sp, color = if (ttsLoopMode) ArcoColors.Primary else ArcoColors.TextSecondary, fontWeight = FontWeight.Medium)
+                                                    Text(if (ttsLoopMode) "循环:开" else "循环", fontSize = 10.sp, color = if (ttsLoopMode) ArcoColors.Primary else ArcoColors.TextSecondary, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                                                 }
                                             }
                                             Row(
@@ -1842,7 +2001,7 @@ fun ArticlePracticeScreen(
                                                     .padding(horizontal = 4.dp, vertical = 2.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text(if (isParaExpanded) "收起段落" else "查看所在段落", fontSize = 11.sp, color = ArcoColors.Primary, fontWeight = FontWeight.Medium)
+                                                Text(if (isParaExpanded) "收起段落" else "原段落", fontSize = 11.sp, color = ArcoColors.Primary, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                                                 Icon(
                                                     if (isParaExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                                     contentDescription = null,

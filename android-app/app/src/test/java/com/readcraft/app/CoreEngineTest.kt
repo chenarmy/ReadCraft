@@ -1,5 +1,6 @@
 package com.readcraft.app
 
+import com.readcraft.app.audio.ChinesePolyphoneNormalizer
 import com.readcraft.app.audio.WavHeaderUtils
 import com.readcraft.app.domain.PaginationEngine
 import com.readcraft.app.domain.ReadingDiffEngine
@@ -90,6 +91,10 @@ class CoreEngineTest {
             ApiUrlUtils.deepSeekToolUrl("https://api.deepseek.com/", "/tools/asr")
         )
         assertEquals(
+            "https://api.deepseek.com/v1/tools/tts",
+            ApiUrlUtils.deepSeekToolUrl("https://api.deepseek.com/", "/tools/tts")
+        )
+        assertEquals(
             """{"ok":true}""",
             ApiUrlUtils.extractJsonBlock("```json\n{\"ok\":true}\n```")
         )
@@ -166,5 +171,18 @@ class CoreEngineTest {
             "https://ghfast.top/https://github.com/chenarmy/ReadCraft/releases/latest/download/version.json",
             VersionUtils.applyProxyPrefix(VersionUtils.VERSION_MANIFEST_URL, "https://ghfast.top")
         )
+    }
+
+    @Test
+    fun chinesePolyphoneNormalizer_fixesYueyangloujiAndClassicalPhrases() {
+        val sample = "予观夫巴陵胜状，在洞庭一湖。衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千。"
+        val normalized = ChinesePolyphoneNormalizer.normalizeForTts(sample)
+        assertTrue(normalized.contains("于观扶"))
+        assertTrue(normalized.contains("浩浩商商"))
+        assertTrue(normalized.contains("招晖夕阴"))
+        assertFalse(normalized.contains("浩浩汤汤"))
+
+        assertEquals("一叶篇舟，不亦悦乎", ChinesePolyphoneNormalizer.normalizeForTts("一叶扁舟，不亦说乎"))
+        assertEquals("Deliberate reading is great.", ChinesePolyphoneNormalizer.normalizeForTts("Deliberate reading is great."))
     }
 }

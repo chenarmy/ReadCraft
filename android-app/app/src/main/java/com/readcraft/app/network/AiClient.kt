@@ -28,6 +28,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class OcrResult(val pages: List<String>, val fullText: String)
@@ -470,6 +471,77 @@ class AiClient(private val cacheDir: File) {
 
     fun resolveProfile(settings: AppSettings, routeKey: String): LlmProfile =
         if (routeKey == "zhipu") settings.zhipu else settings.deepseek
+
+    /**
+     * DeepSeek 专用 TTS：POST /v1/tools/tts（返回 24kHz WAV 真人神经语音，自动本地磁盘缓存复听零延迟）
+     */
+    suspend fun synthesizeSpeech(
+        profile: LlmProfile,
+        text: String,
+        voiceId: String = "stella"
+    ): File = withContext(Dispatchers.IO) {
+        require(profile.apiKey.isNotBlank()) { "请先在「模型设置」中配置 DeepSeek API Key" }
+        val cleanText = text.trim()
+        require(cleanText.isNotEmpty()) { "朗读文本为空" }
+
+        val safeVoice = if (voiceId == "tide") "tide" else "stella"
+        val ttsCacheDir = File(cacheDir, "tts_cache").apply { mkdirs() }
+        val hash = sha256Hex("$safeVoice|$cleanText").take(24)
+        val cachedFile = File(ttsCacheDir, "tts_$hash.wav")
+        if (cachedFile.exists() && cachedFile.length() > 44L) {
+            cachedFile.setLastModified(System.currentTimeMillis())
+            return@withContext cachedFile
+        }
+
+        val url = ApiUrlUtils.deepSeekToolUrl(profile.baseUrl, "/tools/tts")
+        val payload = buildJsonObject {
+            put("text", cleanText.take(4000))
+            put("voice_id", safeVoice)
+            put("format", "wav")
+            put("filter_markdown", true)
+        }
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${profile.apiKey.trim()}")
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        val tmpFile = File(ttsCacheDir, "tts_$hash.wav.tmp")
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val errBody = resp.body?.string()?.take(200).orEmpty()
+                error("TTS 请求失败 (${resp.code}): $errBody")
+            }
+            val contentType = resp.header("Content-Type").orEmpty().lowercase()
+            val bytes = resp.body?.bytes() ?: error("TTS 返回音频为空")
+            if (contentType.contains("json") || bytes.size <= 44) {
+                val preview = runCatching { String(bytes, Charsets.UTF_8).take(160) }.getOrDefault("")
+                error("TTS 未返回有效音频: $preview")
+            }
+            tmpFile.writeBytes(bytes)
+        }
+        if (cachedFile.exists()) cachedFile.delete()
+        if (!tmpFile.renameTo(cachedFile)) {
+            tmpFile.copyTo(cachedFile, overwrite = true)
+            tmpFile.delete()
+        }
+        pruneTtsCache(ttsCacheDir, maxFiles = 80)
+        cachedFile
+    }
+
+    private fun pruneTtsCache(dir: File, maxFiles: Int) {
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".wav") } ?: return
+        if (files.size <= maxFiles) return
+        files.sortedBy { it.lastModified() }
+            .take(files.size - maxFiles)
+            .forEach { runCatching { it.delete() } }
+    }
+
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
 
     /**
      * DeepSeek 专用 ASR：POST /v1/tools/asr（超长录音自动分段上传并拼接）

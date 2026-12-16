@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,8 +27,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,8 +56,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.readcraft.app.audio.TtsPronunciationPlayer
 import com.readcraft.app.data.LocalStoreRepository
 import com.readcraft.app.model.LocalDatabaseSnapshot
 import com.readcraft.app.network.AiClient
@@ -80,6 +87,12 @@ fun SettingsScreen(
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var foundUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     val currentVer = remember { appUpdater.currentVersionName() }
+    val ttsPreviewPlayer = remember { TtsPronunciationPlayer(context, aiClient) }
+    var ttsPreviewActive by remember { mutableStateOf(false) }
+    var ttsPreviewLoading by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose { ttsPreviewPlayer.release() }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -131,26 +144,31 @@ fun SettingsScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(ArcoColors.PageBg)) {
         Column(
-            modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 12.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Text("模型与本地设置", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
-            Text("DeepSeek + 智谱 GLM Coding Plan · 100% 本地隐私存储", fontSize = 11.sp, color = ArcoColors.TextMuted)
+            Text("DeepSeek + 智谱 GLM Coding Plan · 100% 本地隐私存储", fontSize = 11.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
 
         Column(
             modifier = Modifier
                 .weight(1f)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(14.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // DeepSeek Profile
             ArcoCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text("DeepSeek（主力全能配置）", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ArcoColors.Primary)
-                        Text("支持 /v1/tools/asr、/v1/tools/ocr、deepseek-flash 与推理", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                        Text("支持 /v1/tools/asr、ocr、tts 真人语音与推理", fontSize = 11.sp, color = ArcoColors.TextMuted)
                     }
                     TestChipButton(isTesting = testingKey == "deepseek") { testProvider("deepseek") }
                 }
@@ -193,7 +211,7 @@ fun SettingsScreen(
             // Zhipu GLM Coding Plan Profile
             ArcoCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text("智谱 GLM Coding Plan", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         Text("默认 Coding Plan 通道，可一键切换标准端点", fontSize = 11.sp, color = ArcoColors.TextMuted)
                     }
@@ -271,6 +289,89 @@ fun SettingsScreen(
                     selectedIndex = if (settings.routeText == "zhipu") 1 else 0,
                     onSelect = { settings = settings.copy(routeText = if (it == 1) "zhipu" else "deepseek") }
                 )
+            }
+
+            // TTS Pronunciation Settings
+            ArcoCard {
+                Text("朗读语音设置（TTS）", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "推荐开启 DeepSeek AI 真人语音（带本地音频缓存、慢速不变调）；离线或未填 Key 时自动回退系统高质量音色，并修正《岳阳楼记》“浩浩汤汤(shāng shāng)”等古文多音字。",
+                    fontSize = 11.sp,
+                    color = ArcoColors.TextMuted,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                ArcoSegmentedBar(
+                    options = listOf("DeepSeek 真人语音", "仅系统离线语音"),
+                    selectedIndex = if (settings.ttsMode == "system") 1 else 0,
+                    onSelect = { settings = settings.copy(ttsMode = if (it == 1) "system" else "deepseek") }
+                )
+                if (settings.ttsMode != "system") {
+                    Spacer(Modifier.height(8.dp))
+                    Text("AI 播报音色", fontSize = 11.sp, color = ArcoColors.TextSecondary)
+                    Spacer(Modifier.height(4.dp))
+                    ArcoSegmentedBar(
+                        options = listOf("海星女声 (stella)", "暗潮男声 (tide)"),
+                        selectedIndex = if (settings.ttsVoice == "tide") 1 else 0,
+                        onSelect = { settings = settings.copy(ttsVoice = if (it == 1) "tide" else "stella") }
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        if (ttsPreviewActive || ttsPreviewLoading) {
+                            ttsPreviewPlayer.stop()
+                            ttsPreviewActive = false
+                            ttsPreviewLoading = false
+                            return@Button
+                        }
+                        repo.saveSettings(settings)
+                        ttsPreviewPlayer.speak(
+                            key = "settings_preview",
+                            text = "予观夫巴陵胜状，在洞庭一湖。衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千。",
+                            lang = "ZH",
+                            settings = settings,
+                            slow = false,
+                            loop = false,
+                            onState = { activeKey, loading ->
+                                ttsPreviewActive = activeKey.isNotEmpty()
+                                ttsPreviewLoading = loading
+                            },
+                            onNotice = { msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (ttsPreviewActive || ttsPreviewLoading) ArcoColors.Primary else ArcoColors.PrimaryLight,
+                        contentColor = if (ttsPreviewActive || ttsPreviewLoading) Color.White else ArcoColors.Primary
+                    ),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    if (ttsPreviewLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                    } else {
+                        Icon(
+                            if (ttsPreviewActive) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        when {
+                            ttsPreviewLoading -> "正在合成真人语音…"
+                            ttsPreviewActive -> "停止试听"
+                            else -> "试听《岳阳楼记》· 校验「浩浩汤汤」读音"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             // Reading & Pagination Settings
@@ -570,7 +671,12 @@ private fun StepperRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, fontSize = 12.sp, color = ArcoColors.TextPrimary)
+        Text(
+            label,
+            fontSize = 12.sp,
+            color = ArcoColors.TextPrimary,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
                 modifier = Modifier

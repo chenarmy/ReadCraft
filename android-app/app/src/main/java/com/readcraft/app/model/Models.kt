@@ -96,6 +96,8 @@ data class AppSettings(
     val listPageSize: Int = 10,
     val routeVision: String = "deepseek",
     val routeText: String = "deepseek",
+    val ttsMode: String = "deepseek", // deepseek | system
+    val ttsVoice: String = "stella", // stella (海星女声) | tide (暗潮男声)
     val updateProxyUrl: String = "",
     val deepseek: LlmProfile = LlmProfile(
         id = "deepseek",

@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +50,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -91,7 +94,15 @@ fun ArcoTag(
             .background(bgColor)
             .padding(horizontal = 7.dp, vertical = 2.dp)
     ) {
-        Text(text = text, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = textColor)
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -118,7 +129,7 @@ fun ArcoSegmentedBar(
                     .clip(RoundedCornerShape(6.dp))
                     .background(if (selected) Color.White else Color.Transparent)
                     .clickable { onSelect(idx) }
-                    .padding(vertical = 7.dp),
+                    .padding(horizontal = 6.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -126,7 +137,9 @@ fun ArcoSegmentedBar(
                     fontSize = 12.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (selected) ArcoColors.Primary else ArcoColors.TextSecondary,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -240,11 +253,13 @@ fun ImageCropperDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF1D2129))
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("框选识别区域", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -365,31 +380,31 @@ fun ImageCropperDialog(
                             .padding(vertical = 7.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(label, fontSize = 11.sp, color = Color.White)
+                        Text(label, fontSize = 11.sp, color = Color.White, maxLines = 1, softWrap = false)
                     }
                 }
             }
 
             // Bottom Actions
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = onCancel,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0x30FFFFFF)),
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                 ) {
-                    Text("取消", fontSize = 13.sp, color = Color.White)
+                    Text("取消", fontSize = 13.sp, color = Color.White, maxLines = 1, softWrap = false)
                 }
                 Button(
                     onClick = { onConfirm(sourceFile) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0x38165DFF)),
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                 ) {
-                    Text("整图识别", fontSize = 13.sp, color = Color(0xFF94BFFF))
+                    Text("整图识别", fontSize = 13.sp, color = Color(0xFF94BFFF), maxLines = 1, softWrap = false)
                 }
                 Button(
                     onClick = {
@@ -399,11 +414,11 @@ fun ImageCropperDialog(
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(vertical = 10.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                 ) {
                     Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("裁剪并识别", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("裁剪并识别", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
             }
         }
