@@ -8,6 +8,7 @@ import com.readcraft.app.media.CropRectPct
 import com.readcraft.app.model.PendingReadingError
 import com.readcraft.app.model.ReadingSession
 import com.readcraft.app.network.ApiUrlUtils
+import com.readcraft.app.network.HomeworkJsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -101,5 +102,58 @@ class CoreEngineTest {
         assertEquals(44, header.size)
         assertEquals('R'.code.toByte(), header[0])
         assertEquals('W'.code.toByte(), header[8])
+    }
+
+    @Test
+    fun homeworkJsonParser_handlesLatexTruncationAndNeverLeaksRawJson() {
+        val rawWithLatex = """
+            好的，这是批改结果：
+            ```json
+            {
+              "subject": "数学",
+              "title": "分数乘法练习",
+              "summary": "共 2 题，对 1 题",
+              "items": [
+                {
+                  "no": 1,
+                  "question": "计算 \frac{1}{2} \times 4",
+                  "userAnswer": 3,
+                  "correctAnswer": 2,
+                  "status": "WRONG",
+                  "explanation": ["分子相乘得 4", "4 除以 2 等于 2"],
+                  "knowledge": "分数乘法"
+                },
+                {
+                  "no": "第 2 题",
+                  "question": "3 + 5 = ?",
+                  "userAnswer": "8",
+                  "correctAnswer": "8",
+                  "status": "CORRECT",
+                  "explanation": "计算正确",
+                  "knowledge": "加法"
+                }
+              ]
+            }
+            ```
+        """.trimIndent()
+        val res = HomeworkJsonParser.parseHomeworkResult(rawWithLatex, "数学", "", "deepseek")
+        assertEquals("数学", res.subject)
+        assertEquals(2, res.items.size)
+        assertEquals("2", res.items[0].correctAnswer)
+        assertTrue(res.items[0].explanation.contains("分子相乘得 4"))
+        assertFalse(res.items[0].explanation.contains("\"items\""))
+
+        // Truncated JSON recovery
+        val truncated = """{"subject":"英语","title":"语法练习","summary":"共2题","items":[{"no":"第1题","question":"He ___ to school.","userAnswer":"go","correctAnswer":"goes","status":"WRONG","explanation":"第三人称单数动词加es","knowledge":"一般现在时"},{"no":"第2题","question":"She"""
+        val salvaged = HomeworkJsonParser.parseHomeworkResult(truncated, "英语", "", "deepseek")
+        assertEquals(1, salvaged.items.size)
+        assertEquals("goes", salvaged.items[0].correctAnswer)
+        assertFalse(salvaged.items[0].explanation.contains("{"))
+
+        // Diff error summary
+        val diff = ReadingDiffEngine.computeDiff("Deliberate reading is not merely moving", "Deliberate reading is not movie")
+        val summary = ReadingDiffEngine.summarizeDiffErrors(diff)
+        assertTrue(summary.contains("merely"))
+        assertTrue(summary.contains("moving"))
     }
 }

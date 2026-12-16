@@ -118,9 +118,29 @@ class LocalStoreRepository(private val context: Context) {
         }
     }
 
+    fun setArticleArchived(id: String, archived: Boolean) {
+        val now = System.currentTimeMillis()
+        update { snap ->
+            snap.copy(
+                articles = snap.articles.map {
+                    if (it.id == id) it.copy(archived = archived, updatedAt = now) else it
+                }
+            )
+        }
+    }
+
     fun deleteArticle(id: String) {
+        val target = _state.value.articles.firstOrNull { it.id == id }
         update { snap ->
             snap.copy(articles = snap.articles.filterNot { it.id == id })
+        }
+        target?.sessions?.forEach { sess ->
+            if (sess.audioPath.isNotBlank()) {
+                runCatching {
+                    val f = File(sess.audioPath)
+                    if (f.exists() && f.parentFile == audioDir) f.delete()
+                }
+            }
         }
     }
 
@@ -133,6 +153,19 @@ class LocalStoreRepository(private val context: Context) {
                 listOf(hw) + snap.homeworks
             }
             snap.copy(homeworks = nextList)
+        }
+    }
+
+    fun deleteHomework(id: String) {
+        val target = _state.value.homeworks.firstOrNull { it.id == id }
+        update { snap ->
+            snap.copy(homeworks = snap.homeworks.filterNot { it.id == id })
+        }
+        if (target != null && target.imagePath.isNotBlank()) {
+            runCatching {
+                val f = File(target.imagePath)
+                if (f.exists() && f.parentFile == imagesDir) f.delete()
+            }
         }
     }
 

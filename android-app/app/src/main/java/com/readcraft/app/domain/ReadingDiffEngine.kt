@@ -183,6 +183,21 @@ object ReadingDiffEngine {
         )
     }
 
+    fun summarizeDiffErrors(diff: ReadingDiffResult, maxItems: Int = 5): String {
+        val parts = mutableListOf<String>()
+        for (op in diff.ops) {
+            when (op.type) {
+                DiffOpType.MISS -> parts.add("漏读「${op.expected}」")
+                DiffOpType.SUB -> parts.add("误读「${op.expected} → ${op.actual}」")
+                DiffOpType.EXTRA -> parts.add("多读「${op.actual}」")
+                DiffOpType.OK -> Unit
+            }
+        }
+        if (parts.isEmpty()) return "发音基本准确，可再放慢语速巩固"
+        val head = parts.take(maxItems).joinToString(" · ")
+        return if (parts.size > maxItems) "$head 等${parts.size}处" else head
+    }
+
     fun detectErrorSentences(
         expectedText: String,
         actualText: String,

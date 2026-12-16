@@ -33,21 +33,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,6 +65,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -81,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.readcraft.app.audio.TtsPronunciationPlayer
 import com.readcraft.app.audio.WavAudioPlayer
 import com.readcraft.app.audio.WavAudioRecorder
 import com.readcraft.app.data.LocalStoreRepository
@@ -91,6 +102,7 @@ import com.readcraft.app.model.AppSettings
 import com.readcraft.app.model.ArticleItem
 import com.readcraft.app.model.DiffOpType
 import com.readcraft.app.model.LocalDatabaseSnapshot
+import com.readcraft.app.model.ReadingDiffResult
 import com.readcraft.app.model.ReadingSession
 import com.readcraft.app.network.AiClient
 import com.readcraft.app.ui.components.ArcoCard
@@ -107,28 +119,31 @@ import java.io.File
 @Composable
 fun ReadingHomeScreen(
     snapshot: LocalDatabaseSnapshot,
+    repo: LocalStoreRepository,
     onOpenCapture: () -> Unit,
     onOpenArticle: (String, Int, Int) -> Unit
 ) {
+    val context = LocalContext.current
     var activeFilter by remember { mutableStateOf("all") }
     var currentPage by remember { mutableIntStateOf(1) }
+    var deleteTarget by remember { mutableStateOf<ArticleItem?>(null) }
     val nowMs = remember(snapshot) { System.currentTimeMillis() }
 
-    val articles = snapshot.articles
-    val pendingSentencesTotal = articles.sumOf { a -> a.pendingErrors.count { !it.resolved } }
-    val pendingArticlesCount = articles.count { it.status != "PASSED" }
-    val dueCount = articles.count { PaginationEngine.isDueForReview(it.lastPassedAt, it.reviewStage, nowMs) }
-    val allSessions = articles.flatMap { it.sessions }
+    val activeArticles = remember(snapshot.articles) { snapshot.articles.filter { !it.archived } }
+    val archivedArticles = remember(snapshot.articles) { snapshot.articles.filter { it.archived } }
+    val pendingSentencesTotal = activeArticles.sumOf { a -> a.pendingErrors.count { !it.resolved } }
+    val pendingArticlesCount = activeArticles.count { it.status != "PASSED" }
+    val dueCount = activeArticles.count { PaginationEngine.isDueForReview(it.lastPassedAt, it.reviewStage, nowMs) }
+    val allSessions = activeArticles.flatMap { it.sessions }
     val avgAcc = if (allSessions.isEmpty()) 0 else allSessions.map { it.accuracy }.average().toInt()
 
-    val filtered = remember(articles, activeFilter, nowMs) {
-        articles.filter { a ->
-            when (activeFilter) {
-                "pending" -> a.status != "PASSED"
-                "passed" -> a.status == "PASSED"
-                "due" -> PaginationEngine.isDueForReview(a.lastPassedAt, a.reviewStage, nowMs)
-                else -> true
-            }
+    val filtered = remember(activeArticles, archivedArticles, activeFilter, nowMs) {
+        when (activeFilter) {
+            "archived" -> archivedArticles
+            "pending" -> activeArticles.filter { it.status != "PASSED" }
+            "passed" -> activeArticles.filter { it.status == "PASSED" }
+            "due" -> activeArticles.filter { PaginationEngine.isDueForReview(it.lastPassedAt, it.reviewStage, nowMs) }
+            else -> activeArticles
         }
     }
     val paged = PaginationEngine.paginateList(filtered, currentPage, snapshot.settings.listPageSize, cumulative = true)
@@ -197,7 +212,7 @@ fun ReadingHomeScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HeroStatBox(articles.size.toString(), "本地文章", Modifier.weight(1f))
+                        HeroStatBox(activeArticles.size.toString(), "在练文章", Modifier.weight(1f))
                         HeroStatBox(pendingSentencesTotal.toString(), "待验错句", Modifier.weight(1f))
                         HeroStatBox("$avgAcc%", "平均准确度", Modifier.weight(1f))
                     }
@@ -211,10 +226,11 @@ fun ReadingHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        "all" to "全部 (${articles.size})",
+                        "all" to "全部 (${activeArticles.size})",
                         "pending" to "待验证 ($pendingArticlesCount)",
                         "due" to "今日复习 ($dueCount)",
-                        "passed" to "已通关 (${articles.size - pendingArticlesCount})"
+                        "passed" to "已通关 (${activeArticles.size - pendingArticlesCount})",
+                        "archived" to "已归档 (${archivedArticles.size})"
                     ).forEach { (key, label) ->
                         val sel = activeFilter == key
                         Box(
@@ -307,19 +323,71 @@ fun ReadingHomeScreen(
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            if (latest != null) "最近准确度 ${latest.accuracy}% · 练过 ${art.sessions.size} 次" else "尚未开始朗读",
+                            if (latest != null) "最近 ${latest.accuracy}% · ${art.sessions.size}次" else "尚未开始朗读",
                             fontSize = 11.sp,
                             color = ArcoColors.TextMuted
                         )
-                        Text(
-                            if (pendingCnt > 0) "去复读验证 →" else "开始训练 →",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ArcoColors.Primary
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(ArcoColors.FillSubtle)
+                                    .clickable {
+                                        val nextArchived = !art.archived
+                                        repo.setArticleArchived(art.id, nextArchived)
+                                        Toast.makeText(
+                                            context,
+                                            if (nextArchived) "已归档《${art.title}》" else "已取消归档",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    if (art.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                    contentDescription = if (art.archived) "取消归档" else "归档",
+                                    tint = ArcoColors.TextSecondary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Text(
+                                    if (art.archived) "恢复" else "归档",
+                                    fontSize = 11.sp,
+                                    color = ArcoColors.TextSecondary
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(ArcoColors.DangerLight)
+                                    .clickable { deleteTarget = art }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "删除",
+                                    tint = ArcoColors.Danger,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Text("删除", fontSize = 11.sp, color = ArcoColors.Danger)
+                            }
+                            Text(
+                                if (pendingCnt > 0) "复读 →" else "训练 →",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ArcoColors.Primary
+                            )
+                        }
                     }
                 }
             }
@@ -335,6 +403,26 @@ fun ReadingHomeScreen(
                 }
             }
         }
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除文章", fontWeight = FontWeight.Bold) },
+            text = { Text("确定删除《${target.title}》吗？相关朗读录音与错句记录将一并移除，不可恢复。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        repo.deleteArticle(target.id)
+                        deleteTarget = null
+                        Toast.makeText(context, "已删除文章", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("确认删除", color = ArcoColors.Danger, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+            }
+        )
     }
 }
 
@@ -834,10 +922,12 @@ fun ArticlePracticeScreen(
 
     val recorder = remember { WavAudioRecorder() }
     val player = remember { WavAudioPlayer() }
+    val ttsPlayer = remember { TtsPronunciationPlayer(context) }
     DisposableEffect(Unit) {
         onDispose {
             recorder.stop()
             player.stop()
+            ttsPlayer.release()
         }
     }
 
@@ -865,9 +955,41 @@ fun ArticlePracticeScreen(
     var isBusy by remember { mutableStateOf(false) }
     var isAiLoading by remember { mutableStateOf(false) }
     var playingAudioPath by remember { mutableStateOf("") }
+    var ttsActiveKey by remember { mutableStateOf("") }
+    var ttsSlowMode by remember { mutableStateOf(false) }
+    var ttsLoopMode by remember { mutableStateOf(false) }
+    var expandedParaSentIdx by remember { mutableIntStateOf(-1) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     var verifyPage by remember { mutableIntStateOf(1) }
     var historyPage by remember { mutableIntStateOf(1) }
+
+    fun stopAllPlayback() {
+        player.stop()
+        playingAudioPath = ""
+        ttsPlayer.stop()
+        ttsActiveKey = ""
+    }
+
+    fun toggleTtsPlay(key: String, text: String) {
+        if (ttsActiveKey == key) {
+            ttsPlayer.stop()
+            ttsActiveKey = ""
+            return
+        }
+        player.stop()
+        playingAudioPath = ""
+        val lang = ReadingDiffEngine.detectLanguage(text)
+        ttsPlayer.speak(
+            key = key,
+            text = text,
+            lang = lang,
+            slow = ttsSlowMode,
+            loop = ttsLoopMode
+        ) { active ->
+            ttsActiveKey = active
+        }
+    }
 
     val latestSession = article.sessions.lastOrNull()
     var editableTranscript by remember(latestSession?.id) { mutableStateOf(latestSession?.recognizedText.orEmpty()) }
@@ -905,9 +1027,15 @@ fun ArticlePracticeScreen(
                     val targetErr = article.pendingErrors.firstOrNull { it.sentenceIndex == targetSentenceIdx } ?: return@onSuccess
                     val diff = ReadingDiffEngine.computeDiff(targetErr.text, recognized)
                     val passedThis = diff.accuracy >= settings.passThreshold
+                    val errSummary = ReadingDiffEngine.summarizeDiffErrors(diff)
                     val updatedErrors = article.pendingErrors.map { e ->
                         if (e.sentenceIndex == targetSentenceIdx) {
-                            e.copy(resolved = passedThis || e.resolved, lastVerifyAccuracy = diff.accuracy)
+                            e.copy(
+                                resolved = passedThis || e.resolved,
+                                lastVerifyAccuracy = diff.accuracy,
+                                lastRecognizedText = if (passedThis) "" else recognized,
+                                summary = if (passedThis) e.summary else errSummary
+                            )
                         } else e
                     }
                     val segList = PaginationEngine.computeSegmentProgressList(
@@ -926,7 +1054,7 @@ fun ArticlePracticeScreen(
                     )
                     Toast.makeText(
                         context,
-                        if (passedThis) "验证通过 (${diff.accuracy}%)" else "准确度 ${diff.accuracy}%，未达 ${settings.passThreshold}%，请再试",
+                        if (passedThis) "验证通过 (${diff.accuracy}%)" else "未通过 (${diff.accuracy}%)：$errSummary",
                         Toast.LENGTH_LONG
                     ).show()
                     return@onSuccess
@@ -1010,13 +1138,33 @@ fun ArticlePracticeScreen(
             ) {
                 Text("+ 追加段", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary)
             }
-            Spacer(Modifier.width(6.dp))
-            if (article.status == "PASSED") {
-                ArcoTag("全篇通关", ArcoColors.SuccessLight, ArcoColors.Success)
-            } else {
-                ArcoTag("待验 $pendingCount", ArcoColors.WarningLight, ArcoColors.Warning)
+            IconButton(
+                onClick = {
+                    val nextArchived = !article.archived
+                    repo.setArticleArchived(article.id, nextArchived)
+                    Toast.makeText(context, if (nextArchived) "已归档" else "已取消归档", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    if (article.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                    contentDescription = if (article.archived) "取消归档" else "归档",
+                    tint = if (article.archived) ArcoColors.Primary else ArcoColors.TextSecondary,
+                    modifier = Modifier.size(19.dp)
+                )
             }
-            Spacer(Modifier.width(6.dp))
+            IconButton(
+                onClick = { showDeleteConfirm = true },
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.DeleteOutline,
+                    contentDescription = "删除文章",
+                    tint = ArcoColors.Danger,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(Modifier.width(4.dp))
         }
 
         // Sub-tabs
@@ -1104,7 +1252,31 @@ fun ArticlePracticeScreen(
                                     }
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val readParaKey = "read_para_${curBlock.pageIndex}"
+                                val isReadingPara = ttsActiveKey == readParaKey
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(if (isReadingPara) ArcoColors.Primary else ArcoColors.PrimaryLight)
+                                        .clickable { toggleTtsPlay(readParaKey, curBlock.text) }
+                                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        if (isReadingPara) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                        contentDescription = "听本段读音",
+                                        tint = if (isReadingPara) Color.White else ArcoColors.Primary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(
+                                        if (isReadingPara) "停" else "听读",
+                                        fontSize = 11.sp,
+                                        color = if (isReadingPara) Color.White else ArcoColors.Primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(ArcoColors.FillSubtle)
                                         .clickable { fontSizeSp = (fontSizeSp - 2).coerceAtLeast(13) }
@@ -1183,7 +1355,7 @@ fun ArticlePracticeScreen(
                                                 audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                                 return@clickable
                                             }
-                                            player.stop(); playingAudioPath = ""
+                                            stopAllPlayback()
                                             val ok = recorder.start(repo.newAudioFile()) { err ->
                                                 Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
                                             }
@@ -1310,36 +1482,7 @@ fun ArticlePracticeScreen(
                             }
                             Spacer(Modifier.height(6.dp))
 
-                            val annotated = remember(diff) {
-                                buildAnnotatedString {
-                                    for (op in diff.ops) {
-                                        val sp = if (op.isEn) " " else ""
-                                        when (op.type) {
-                                            DiffOpType.OK -> withStyle(SpanStyle(color = Color(0xFF007A1C))) {
-                                                append(op.expected); append(sp)
-                                            }
-                                            DiffOpType.MISS -> {
-                                                withStyle(SpanStyle(color = ArcoColors.Danger, background = ArcoColors.DangerLight, textDecoration = TextDecoration.LineThrough, fontWeight = FontWeight.SemiBold)) {
-                                                    append(op.expected)
-                                                }
-                                                append(sp)
-                                            }
-                                            DiffOpType.SUB -> {
-                                                withStyle(SpanStyle(color = ArcoColors.Warning, background = ArcoColors.WarningLight, fontWeight = FontWeight.SemiBold)) {
-                                                    append("${op.expected}→${op.actual}")
-                                                }
-                                                append(sp)
-                                            }
-                                            DiffOpType.EXTRA -> {
-                                                withStyle(SpanStyle(color = ArcoColors.Cyan, background = ArcoColors.CyanLight)) {
-                                                    append("+${op.actual}")
-                                                }
-                                                append(sp)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            val annotated = remember(diff) { buildDiffAnnotatedString(diff) }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1486,15 +1629,40 @@ fun ArticlePracticeScreen(
 
                         pagedErrs.list.forEach { err ->
                             val isThisRec = recSentenceIndex == err.sentenceIndex
+                            val paraBlock = articlePages.getOrNull(err.pageIndex) ?: articlePages.firstOrNull()
+                            val paraText = paraBlock?.text ?: article.content
+                            val sentTtsKey = "verify_sent_${err.sentenceIndex}"
+                            val paraTtsKey = "verify_para_${err.sentenceIndex}"
+                            val isPlayingSent = ttsActiveKey == sentTtsKey
+                            val isPlayingPara = ttsActiveKey == paraTtsKey
+                            val isFailedAttempt = !err.resolved && err.lastRecognizedText.isNotBlank()
+                            val isParaExpanded = expandedParaSentIdx == err.sentenceIndex
+
                             ArcoCard(
-                                borderColor = if (err.resolved) ArcoColors.Success else ArcoColors.Warning,
+                                borderColor = when {
+                                    err.resolved -> ArcoColors.Success
+                                    isFailedAttempt -> ArcoColors.Danger
+                                    else -> ArcoColors.Warning
+                                },
                                 containerColor = if (err.resolved) Color(0xFFFAFFFB) else Color.White
                             ) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     ArcoTag(
-                                        if (err.resolved) "已验证通过 (${err.lastVerifyAccuracy}%)" else "第${err.pageIndex + 1}段 · 第${err.sentenceIndex + 1}句",
-                                        if (err.resolved) ArcoColors.SuccessLight else ArcoColors.WarningLight,
-                                        if (err.resolved) ArcoColors.Success else ArcoColors.Warning
+                                        when {
+                                            err.resolved -> "已验证通过 (${err.lastVerifyAccuracy}%)"
+                                            isFailedAttempt -> "未通过 (${err.lastVerifyAccuracy}%) · 第${err.pageIndex + 1}段第${err.sentenceIndex + 1}句"
+                                            else -> "第${err.pageIndex + 1}段 · 第${err.sentenceIndex + 1}句"
+                                        },
+                                        when {
+                                            err.resolved -> ArcoColors.SuccessLight
+                                            isFailedAttempt -> ArcoColors.DangerLight
+                                            else -> ArcoColors.WarningLight
+                                        },
+                                        when {
+                                            err.resolved -> ArcoColors.Success
+                                            isFailedAttempt -> ArcoColors.Danger
+                                            else -> ArcoColors.Warning
+                                        }
                                     )
                                     if (err.resolved) {
                                         Text(
@@ -1503,7 +1671,7 @@ fun ArticlePracticeScreen(
                                             color = ArcoColors.Primary,
                                             modifier = Modifier.clickable {
                                                 val updated = article.pendingErrors.map {
-                                                    if (it.sentenceIndex == err.sentenceIndex) it.copy(resolved = false) else it
+                                                    if (it.sentenceIndex == err.sentenceIndex) it.copy(resolved = false, lastRecognizedText = "") else it
                                                 }
                                                 repo.upsertArticle(article.copy(pendingErrors = updated, status = "PRACTICING"))
                                             }
@@ -1514,11 +1682,194 @@ fun ArticlePracticeScreen(
                                 Text(err.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp)
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    if (err.resolved) "上次错处已在复读中完全修复" else "上次错处：${err.summary}",
+                                    if (err.resolved) "上次错处已在复读中完全修复" else "读错提示：${err.summary}",
                                     fontSize = 12.sp,
                                     color = if (err.resolved) ArcoColors.Success else ArcoColors.Danger
                                 )
+
+                                // 验证未通过时：逐字词高亮展示究竟哪里读错了
+                                if (isFailedAttempt) {
+                                    val verifyDiff = remember(err.text, err.lastRecognizedText) {
+                                        ReadingDiffEngine.computeDiff(err.text, err.lastRecognizedText)
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(ArcoColors.DangerLight)
+                                            .border(1.dp, Color(0xFFFDC2B8), RoundedCornerShape(8.dp))
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text(
+                                            "未达合格线（${err.lastVerifyAccuracy}% < ${settings.passThreshold}%）· 错误位置对照",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ArcoColors.Danger
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text("绿=正确", fontSize = 10.sp, color = ArcoColors.Success)
+                                            Text("红删=漏读", fontSize = 10.sp, color = ArcoColors.Danger)
+                                            Text("橙=错读", fontSize = 10.sp, color = ArcoColors.Warning)
+                                            Text("青=多读", fontSize = 10.sp, color = ArcoColors.Cyan)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.White)
+                                                .padding(8.dp)
+                                        ) {
+                                            Text(buildDiffAnnotatedString(verifyDiff), fontSize = 13.sp, lineHeight = 22.sp)
+                                        }
+                                        Text(
+                                            "你刚刚读作：${err.lastRecognizedText}",
+                                            fontSize = 11.sp,
+                                            color = ArcoColors.TextSecondary
+                                        )
+                                    }
+                                }
+
+                                // 标准读音反复播放与段落原文对照
                                 if (!err.resolved) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(ArcoColors.FillSubtle)
+                                            .border(1.dp, ArcoColors.Border, RoundedCornerShape(8.dp))
+                                            .padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (isPlayingSent) ArcoColors.Primary else ArcoColors.PrimaryLight)
+                                                    .clickable { toggleTtsPlay(sentTtsKey, err.text) }
+                                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    if (isPlayingSent) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                                    contentDescription = null,
+                                                    tint = if (isPlayingSent) Color.White else ArcoColors.Primary,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    if (isPlayingSent) "停止本句" else "听本句读音",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isPlayingSent) Color.White else ArcoColors.Primary
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (isPlayingPara) ArcoColors.Primary else Color.White)
+                                                    .border(1.dp, if (isPlayingPara) ArcoColors.Primary else ArcoColors.BorderStrong, RoundedCornerShape(6.dp))
+                                                    .clickable { toggleTtsPlay(paraTtsKey, paraText) }
+                                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    if (isPlayingPara) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                                    contentDescription = null,
+                                                    tint = if (isPlayingPara) Color.White else ArcoColors.TextPrimary,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    if (isPlayingPara) "停止本段" else "听本段读音",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isPlayingPara) Color.White else ArcoColors.TextPrimary
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(if (ttsSlowMode) ArcoColors.PrimaryLight else Color.White)
+                                                        .border(1.dp, if (ttsSlowMode) ArcoColors.PrimaryBorder else ArcoColors.Border, RoundedCornerShape(5.dp))
+                                                        .clickable { ttsSlowMode = !ttsSlowMode }
+                                                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(Icons.Rounded.Speed, contentDescription = null, tint = if (ttsSlowMode) ArcoColors.Primary else ArcoColors.TextSecondary, modifier = Modifier.size(13.dp))
+                                                    Spacer(Modifier.width(3.dp))
+                                                    Text(if (ttsSlowMode) "慢速 0.7x" else "常速", fontSize = 10.sp, color = if (ttsSlowMode) ArcoColors.Primary else ArcoColors.TextSecondary, fontWeight = FontWeight.Medium)
+                                                }
+                                                Row(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(if (ttsLoopMode) ArcoColors.PrimaryLight else Color.White)
+                                                        .border(1.dp, if (ttsLoopMode) ArcoColors.PrimaryBorder else ArcoColors.Border, RoundedCornerShape(5.dp))
+                                                        .clickable {
+                                                            ttsLoopMode = !ttsLoopMode
+                                                            ttsPlayer.updateLoop(ttsLoopMode)
+                                                        }
+                                                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(Icons.Rounded.Repeat, contentDescription = null, tint = if (ttsLoopMode) ArcoColors.Primary else ArcoColors.TextSecondary, modifier = Modifier.size(13.dp))
+                                                    Spacer(Modifier.width(3.dp))
+                                                    Text(if (ttsLoopMode) "循环播放:开" else "循环播放", fontSize = 10.sp, color = if (ttsLoopMode) ArcoColors.Primary else ArcoColors.TextSecondary, fontWeight = FontWeight.Medium)
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        expandedParaSentIdx = if (isParaExpanded) -1 else err.sentenceIndex
+                                                    }
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(if (isParaExpanded) "收起段落" else "查看所在段落", fontSize = 11.sp, color = ArcoColors.Primary, fontWeight = FontWeight.Medium)
+                                                Icon(
+                                                    if (isParaExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                    contentDescription = null,
+                                                    tint = ArcoColors.Primary,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
+
+                                        if (isParaExpanded) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color.White)
+                                                    .border(1.dp, ArcoColors.Border, RoundedCornerShape(6.dp))
+                                                    .padding(8.dp)
+                                            ) {
+                                                Column {
+                                                    Text("第 ${err.pageIndex + 1} 段完整原文：", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextMuted)
+                                                    Spacer(Modifier.height(3.dp))
+                                                    Text(paraText, fontSize = 12.sp, lineHeight = 20.sp, color = ArcoColors.TextPrimary)
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     Spacer(Modifier.height(10.dp))
                                     Button(
                                         onClick = {
@@ -1531,7 +1882,7 @@ fun ArticlePracticeScreen(
                                                     audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                                     return@Button
                                                 }
-                                                player.stop(); playingAudioPath = ""
+                                                stopAllPlayback()
                                                 if (recorder.start(repo.newAudioFile()) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }) {
                                                     recSentenceIndex = err.sentenceIndex
                                                 }
@@ -1543,7 +1894,7 @@ fun ArticlePracticeScreen(
                                     ) {
                                         Icon(if (isThisRec) Icons.Rounded.Stop else Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text(if (isThisRec) "停止并验证 (${formatSec(recordSec)})" else "录音复读验证此句", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(if (isThisRec) "停止并验证 (${formatSec(recordSec)})" else if (isFailedAttempt) "再次录音复读验证此句" else "录音复读验证此句", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -1606,6 +1957,70 @@ fun ArticlePracticeScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("删除文章", fontWeight = FontWeight.Bold) },
+            text = { Text("确定删除《${article.title}》吗？相关朗读录音与错句记录将一并移除，不可恢复。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        stopAllPlayback()
+                        repo.deleteArticle(article.id)
+                        Toast.makeText(context, "已删除文章", Toast.LENGTH_SHORT).show()
+                        onBack()
+                    }
+                ) { Text("确认删除", color = ArcoColors.Danger, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+private fun buildDiffAnnotatedString(diff: ReadingDiffResult) = buildAnnotatedString {
+    for (op in diff.ops) {
+        val sp = if (op.isEn) " " else ""
+        when (op.type) {
+            DiffOpType.OK -> withStyle(SpanStyle(color = Color(0xFF007A1C))) {
+                append(op.expected); append(sp)
+            }
+            DiffOpType.MISS -> {
+                withStyle(
+                    SpanStyle(
+                        color = ArcoColors.Danger,
+                        background = ArcoColors.DangerLight,
+                        textDecoration = TextDecoration.LineThrough,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                ) {
+                    append(op.expected)
+                }
+                append(sp)
+            }
+            DiffOpType.SUB -> {
+                withStyle(
+                    SpanStyle(
+                        color = ArcoColors.Warning,
+                        background = ArcoColors.WarningLight,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                ) {
+                    append("${op.expected}→${op.actual}")
+                }
+                append(sp)
+            }
+            DiffOpType.EXTRA -> {
+                withStyle(SpanStyle(color = ArcoColors.Cyan, background = ArcoColors.CyanLight)) {
+                    append("+${op.actual}")
+                }
+                append(sp)
             }
         }
     }

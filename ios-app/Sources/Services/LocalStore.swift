@@ -94,6 +94,33 @@ final class LocalStore: ObservableObject {
         persist(next)
     }
 
+    func setArticleArchived(_ id: String, archived: Bool) {
+        var next = snapshot
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        if let idx = next.articles.firstIndex(where: { $0.id == id }) {
+            next.articles[idx].archived = archived
+            next.articles[idx].updatedAt = now
+            snapshot = next
+            persist(next)
+        }
+    }
+
+    func deleteArticle(_ id: String) {
+        let target = snapshot.articles.first { $0.id == id }
+        var next = snapshot
+        next.articles.removeAll { $0.id == id }
+        snapshot = next
+        persist(next)
+        if let target = target {
+            for s in target.sessions where !s.audioPath.isEmpty {
+                let u = URL(fileURLWithPath: s.audioPath)
+                if u.deletingLastPathComponent().standardizedFileURL == audioDir.standardizedFileURL {
+                    try? FileManager.default.removeItem(at: u)
+                }
+            }
+        }
+    }
+
     func upsertHomework(_ hw: HomeworkRecord) {
         var next = snapshot
         if let idx = next.homeworks.firstIndex(where: { $0.id == hw.id }) {
@@ -103,6 +130,20 @@ final class LocalStore: ObservableObject {
         }
         snapshot = next
         persist(next)
+    }
+
+    func deleteHomework(_ id: String) {
+        let target = snapshot.homeworks.first { $0.id == id }
+        var next = snapshot
+        next.homeworks.removeAll { $0.id == id }
+        snapshot = next
+        persist(next)
+        if let target = target, !target.imagePath.isEmpty {
+            let u = URL(fileURLWithPath: target.imagePath)
+            if u.deletingLastPathComponent().standardizedFileURL == imagesDir.standardizedFileURL {
+                try? FileManager.default.removeItem(at: u)
+            }
+        }
     }
 
     func saveSettings(_ settings: AppSettings) {

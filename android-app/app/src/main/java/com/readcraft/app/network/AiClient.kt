@@ -4,11 +4,14 @@ import android.util.Base64
 import com.readcraft.app.audio.WavHeaderUtils
 import com.readcraft.app.model.AppSettings
 import com.readcraft.app.model.HomeworkQuestionItem
+import com.readcraft.app.model.HomeworkRecord
 import com.readcraft.app.model.LlmProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -55,13 +58,403 @@ object ApiUrlUtils {
 
     fun extractJsonBlock(raw: String): String {
         var text = raw.trim()
-        if (text.startsWith("```json")) text = text.removePrefix("```json")
-        else if (text.startsWith("```")) text = text.removePrefix("```")
-        if (text.endsWith("```")) text = text.removeSuffix("```")
-        text = text.trim()
-        val first = text.indexOf('{')
-        val last = text.lastIndexOf('}')
-        return if (first >= 0 && last > first) text.substring(first, last + 1) else text
+        // 优先提取 Markdown 代码块中的内容（即使代码块前后带有说明文字）
+        val fenceRegex = Regex("```(?:json|JSON)?\\s*([\\s\\S]*?)```")
+        val fenceMatch = fenceRegex.find(text)
+        if (fenceMatch != null) {
+            text = fenceMatch.groupValues[1].trim()
+        } else {
+            if (text.startsWith("```json", ignoreCase = true)) text = text.substring(7)
+            else if (text.startsWith("```")) text = text.substring(3)
+            if (text.endsWith("```")) text = text.removeSuffix("```")
+            text = text.trim()
+        }
+        val firstObj = text.indexOf('{')
+        val firstArr = text.indexOf('[')
+        val start = when {
+            firstObj >= 0 && firstArr >= 0 -> minOf(firstObj, firstArr)
+            firstObj >= 0 -> firstObj
+            firstArr >= 0 -> firstArr
+            else -> -1
+        }
+        if (start < 0) return text
+        val openChar = text[start]
+        val closeChar = if (openChar == '{') '}' else ']'
+        val end = text.lastIndexOf(closeChar)
+        return if (end > start) text.substring(start, end + 1) else text.substring(start)
+    }
+
+    /**
+     * 修复大模型 JSON 中常见的非标准转义（如数学 LaTeX \frac、\times、\sqrt）、字符串内未转义换行和尾逗号
+     */
+    fun repairJsonString(input: String): String {
+        val sb = StringBuilder(input.length + 32)
+        var inString = false
+        var i = 0
+        while (i < input.length) {
+            val ch = input[i]
+            if (!inString) {
+                if (ch == '"') inString = true
+                sb.append(ch)
+                i++
+                continue
+            }
+            when (ch) {
+                '"' -> {
+                    inString = false
+                    sb.append(ch)
+                    i++
+                }
+                '\n' -> {
+                    sb.append("\\n")
+                    i++
+                }
+                '\r' -> {
+                    i++
+                }
+                '\t' -> {
+                    sb.append("\\t")
+                    i++
+                }
+                '\\' -> {
+                    if (i + 1 >= input.length) {
+                        sb.append("\\\\")
+                        i++
+                    } else {
+                        val next = input[i + 1]
+                        val isLatexCmd = (next == 'f' && input.startsWith("\\frac", i)) ||
+                            (next == 't' && (input.startsWith("\\times", i) || input.startsWith("\\text", i) || input.startsWith("\\theta", i) || input.startsWith("\\tau", i))) ||
+                            (next == 'b' && (input.startsWith("\\beta", i) || input.startsWith("\\bar", i))) ||
+                            (next == 'r' && (input.startsWith("\\right", i) || input.startsWith("\\rho", i))) ||
+                            (next == 'n' && (input.startsWith("\\nabla", i) || input.startsWith("\\neq", i) || input.startsWith("\\nu", i)))
+                        val validSimpleEscape = next == '"' || next == '\\' || next == '/' ||
+                            next == 'b' || next == 'f' || next == 'n' || next == 'r' || next == 't'
+                        val validUnicode = next == 'u' && i + 5 < input.length &&
+                            input.substring(i + 2, i + 6).all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+
+                        if (!isLatexCmd && (validSimpleEscape || validUnicode)) {
+                            sb.append('\\').append(next)
+                            i += 2
+                        } else {
+                            sb.append("\\\\")
+                            i++
+                        }
+                    }
+                }
+                else -> {
+                    sb.append(ch)
+                    i++
+                }
+            }
+        }
+        return sb.toString().replace(Regex(",\\s*([}\\]])"), "$1")
+    }
+}
+
+object HomeworkJsonParser {
+    private val lenientJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    fun parseHomeworkResult(
+        raw: String,
+        fallbackSubject: String,
+        ocrText: String,
+        modelUsed: String,
+        now: Long = System.currentTimeMillis()
+    ): HomeworkGradeResult {
+        val candidate = ApiUrlUtils.extractJsonBlock(raw)
+        val repaired = ApiUrlUtils.repairJsonString(candidate)
+
+        val direct = parseElementToResult(candidate, fallbackSubject, ocrText, modelUsed, now)
+            ?: parseElementToResult(repaired, fallbackSubject, ocrText, modelUsed, now)
+        if (direct != null) return direct
+
+        // 若因 max_tokens 截断导致尾部未闭合，抢救已完整输出的单个题目对象
+        val salvaged = salvageTruncatedJson(repaired, fallbackSubject, ocrText, modelUsed, now)
+        if (salvaged != null) return salvaged
+
+        // 兜底：绝对不把原始 JSON 文本直接塞进解析
+        val readable = formatReadableFallback(raw)
+        return HomeworkGradeResult(
+            subject = fallbackSubject,
+            title = "${fallbackSubject}作业批改结果",
+            summary = "已完成智能批改，请核对下方解析内容。",
+            ocrText = ocrText,
+            modelUsed = modelUsed,
+            items = listOf(
+                HomeworkQuestionItem(
+                    id = "hwi_${now}_0",
+                    no = "完整批改报告",
+                    question = "本次作业批改汇总",
+                    userAnswer = "-",
+                    correctAnswer = "-",
+                    status = "PARTIAL",
+                    explanation = readable,
+                    knowledge = fallbackSubject
+                )
+            )
+        )
+    }
+
+    /**
+     * 兼容历史已落库的旧记录：若某条旧记录的解析里存了原始 JSON，则在展示时自动还原成结构化分题列表
+     */
+    fun rescueRecordIfNeeded(record: HomeworkRecord): HomeworkRecord {
+        if (record.items.size == 1) {
+            val exp = record.items[0].explanation.trim()
+            if (looksLikeJsonPayload(exp)) {
+                val parsed = parseHomeworkResult(
+                    raw = exp,
+                    fallbackSubject = record.subject,
+                    ocrText = record.ocrText,
+                    modelUsed = record.modelUsed,
+                    now = record.createdAt
+                )
+                return record.copy(
+                    subject = parsed.subject.ifBlank { record.subject },
+                    title = parsed.title.ifBlank { record.title },
+                    summary = parsed.summary.ifBlank { record.summary },
+                    items = parsed.items
+                )
+            }
+        }
+        val cleaned = record.items.map { item ->
+            val sanitized = sanitizeExplanationForDisplay(item.explanation)
+            if (sanitized != item.explanation) item.copy(explanation = sanitized) else item
+        }
+        return record.copy(
+            summary = sanitizeExplanationForDisplay(record.summary),
+            items = cleaned
+        )
+    }
+
+    fun sanitizeExplanationForDisplay(text: String): String {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return ""
+        if (!looksLikeJsonPayload(trimmed)) return trimmed
+
+        val extracted = ApiUrlUtils.extractJsonBlock(trimmed)
+        val repaired = ApiUrlUtils.repairJsonString(extracted)
+        val el = runCatching { lenientJson.parseToJsonElement(extracted) }.getOrNull()
+            ?: runCatching { lenientJson.parseToJsonElement(repaired) }.getOrNull()
+        if (el != null) {
+            val formatted = formatJsonElementHumanReadable(el)
+            if (formatted.isNotBlank()) return formatted
+        }
+        return formatReadableFallback(trimmed)
+    }
+
+    private fun looksLikeJsonPayload(text: String): Boolean {
+        val t = text.trim()
+        return t.startsWith("{") || t.startsWith("[") ||
+            t.startsWith("```json", ignoreCase = true) ||
+            (t.contains("\"items\"") && t.contains("\"explanation\"")) ||
+            (t.contains("\"question\"") && t.contains("\"correctAnswer\""))
+    }
+
+    private fun parseElementToResult(
+        jsonText: String,
+        fallbackSubject: String,
+        ocrText: String,
+        modelUsed: String,
+        now: Long
+    ): HomeworkGradeResult? {
+        val el = runCatching { lenientJson.parseToJsonElement(jsonText) }.getOrNull() ?: return null
+        return when (el) {
+            is JsonObject -> {
+                val subject = el.readableStr("subject", fallbackSubject)
+                val title = el.readableStr("title", "${subject}作业批改")
+                val summary = el.readableStr("summary", "批改完成，请逐题核对解析。")
+                val arr = (el["items"] ?: el["questions"] ?: el["results"] ?: el["problems"]) as? JsonArray
+                val items = arr?.mapIndexedNotNull { idx, itemEl ->
+                    (itemEl as? JsonObject)?.let { parseSingleItem(it, idx, subject, now) }
+                }.orEmpty()
+                if (items.isNotEmpty()) {
+                    HomeworkGradeResult(subject, title, summary, ocrText, modelUsed, items)
+                } else if (el["question"] != null || el["explanation"] != null || el["analysis"] != null) {
+                    HomeworkGradeResult(subject, title, summary, ocrText, modelUsed, listOf(parseSingleItem(el, 0, subject, now)))
+                } else null
+            }
+            is JsonArray -> {
+                val items = el.mapIndexedNotNull { idx, itemEl ->
+                    (itemEl as? JsonObject)?.let { parseSingleItem(it, idx, fallbackSubject, now) }
+                }
+                if (items.isNotEmpty()) {
+                    HomeworkGradeResult(fallbackSubject, "${fallbackSubject}作业批改", "批改完成，共识别 ${items.size} 题。", ocrText, modelUsed, items)
+                } else null
+            }
+            else -> null
+        }
+    }
+
+    private fun parseSingleItem(it: JsonObject, idx: Int, subject: String, now: Long): HomeworkQuestionItem {
+        val stRaw = it.readableStr("status", "WRONG").uppercase()
+        val st = when {
+            stRaw.contains("CORRECT") || stRaw == "RIGHT" || stRaw == "PASS" || stRaw == "正确" -> "CORRECT"
+            stRaw.contains("PARTIAL") || stRaw.contains("HALF") || stRaw.contains("部分") -> "PARTIAL"
+            else -> "WRONG"
+        }
+        val rawExp = it.firstReadable(listOf("explanation", "analysis", "reason", "detail", "solution"), "")
+        val cleanExp = sanitizeExplanationForDisplay(rawExp).ifBlank { "请核对参考答案与解题步骤。" }
+        return HomeworkQuestionItem(
+            id = "hwi_${now}_$idx",
+            no = it.firstReadable(listOf("no", "number", "index"), "第 ${idx + 1} 题"),
+            question = it.firstReadable(listOf("question", "stem", "title", "content"), "第 ${idx + 1} 题"),
+            userAnswer = it.firstReadable(listOf("userAnswer", "user_answer", "studentAnswer", "student_answer"), "未识别到作答"),
+            correctAnswer = it.firstReadable(listOf("correctAnswer", "correct_answer", "answer", "referenceAnswer"), "-"),
+            status = st,
+            explanation = cleanExp,
+            knowledge = it.firstReadable(listOf("knowledge", "knowledgePoint", "topic"), subject)
+        )
+    }
+
+    private fun salvageTruncatedJson(
+        text: String,
+        fallbackSubject: String,
+        ocrText: String,
+        modelUsed: String,
+        now: Long
+    ): HomeworkGradeResult? {
+        val subject = extractJsonFieldByRegex(text, "subject").ifBlank { fallbackSubject }
+        val title = extractJsonFieldByRegex(text, "title").ifBlank { "${subject}作业批改" }
+        val summary = extractJsonFieldByRegex(text, "summary").ifBlank { "批改完成，已解析出以下题目。" }
+
+        val itemsKeyIdx = listOf("\"items\"", "\"questions\"", "\"results\"")
+            .map { text.indexOf(it) }
+            .firstOrNull { it >= 0 } ?: return null
+        val arrStart = text.indexOf('[', itemsKeyIdx)
+        if (arrStart < 0) return null
+
+        val items = mutableListOf<HomeworkQuestionItem>()
+        var i = arrStart + 1
+        var depth = 0
+        var objStart = -1
+        var inStr = false
+        var escaped = false
+
+        while (i < text.length) {
+            val ch = text[i]
+            if (inStr) {
+                if (escaped) escaped = false
+                else if (ch == '\\') escaped = true
+                else if (ch == '"') inStr = false
+            } else {
+                when (ch) {
+                    '"' -> inStr = true
+                    '{' -> {
+                        if (depth == 0) objStart = i
+                        depth++
+                    }
+                    '}' -> {
+                        if (depth > 0) {
+                            depth--
+                            if (depth == 0 && objStart >= 0) {
+                                val chunk = text.substring(objStart, i + 1)
+                                val obj = runCatching { lenientJson.parseToJsonElement(chunk) as? JsonObject }.getOrNull()
+                                if (obj != null) {
+                                    items.add(parseSingleItem(obj, items.size, subject, now))
+                                }
+                                objStart = -1
+                            }
+                        }
+                    }
+                    ']' -> if (depth == 0) break
+                }
+            }
+            i++
+        }
+        return if (items.isNotEmpty()) HomeworkGradeResult(subject, title, summary, ocrText, modelUsed, items) else null
+    }
+
+    private fun extractJsonFieldByRegex(text: String, field: String): String {
+        val regex = Regex("\"$field\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+        val m = regex.find(text) ?: return ""
+        return m.groupValues[1]
+            .replace("\\n", "\n")
+            .replace("\\\"", "\"")
+            .replace("\\\\", "\\")
+            .trim()
+    }
+
+    private fun formatJsonElementHumanReadable(el: JsonElement): String {
+        return when (el) {
+            is JsonNull -> ""
+            is JsonPrimitive -> el.contentOrNull?.trim().orEmpty()
+            is JsonArray -> el.mapNotNull { formatJsonElementHumanReadable(it).takeIf { s -> s.isNotEmpty() } }
+                .joinToString("\n")
+            is JsonObject -> {
+                val itemsArr = (el["items"] ?: el["questions"] ?: el["results"]) as? JsonArray
+                if (itemsArr != null && itemsArr.isNotEmpty()) {
+                    val parts = mutableListOf<String>()
+                    el.readableStr("summary", "").takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+                    itemsArr.forEachIndexed { idx, itemEl ->
+                        val obj = itemEl as? JsonObject ?: return@forEachIndexed
+                        val no = obj.firstReadable(listOf("no", "number"), "第 ${idx + 1} 题")
+                        val q = obj.firstReadable(listOf("question", "stem"), "")
+                        val ans = obj.firstReadable(listOf("correctAnswer", "answer"), "")
+                        val exp = obj.firstReadable(listOf("explanation", "analysis"), "")
+                        val line = buildString {
+                            append("【").append(no).append("】")
+                            if (q.isNotEmpty()) append(" ").append(q)
+                            if (ans.isNotEmpty()) append("\n参考答案：").append(ans)
+                            if (exp.isNotEmpty()) append("\n解析：").append(exp)
+                        }
+                        parts.add(line)
+                    }
+                    return parts.joinToString("\n\n")
+                }
+                val keyLabels = mapOf(
+                    "summary" to "总结",
+                    "question" to "题目",
+                    "userAnswer" to "作答",
+                    "correctAnswer" to "参考答案",
+                    "explanation" to "解析",
+                    "analysis" to "解析",
+                    "steps" to "步骤",
+                    "knowledge" to "知识点",
+                    "tip" to "提示"
+                )
+                el.entries.mapNotNull { (k, v) ->
+                    val valStr = formatJsonElementHumanReadable(v)
+                    if (valStr.isEmpty()) null else "${keyLabels[k] ?: k}：$valStr"
+                }.joinToString("\n")
+            }
+        }
+    }
+
+    private fun formatReadableFallback(raw: String): String {
+        val cleaned = raw.trim()
+            .replace(Regex("^```(?:json|JSON)?\\s*"), "")
+            .replace(Regex("```\\s*$"), "")
+            .trim()
+        val exp = extractJsonFieldByRegex(cleaned, "explanation")
+        val sum = extractJsonFieldByRegex(cleaned, "summary")
+        if (exp.isNotEmpty() || sum.isNotEmpty()) {
+            return listOf(sum, exp).filter { it.isNotEmpty() }.joinToString("\n\n")
+        }
+        return cleaned
+            .replace(Regex("[{}\\[\\]]"), "")
+            .replace(Regex("\"(\\w+)\"\\s*:\\s*"), "$1：")
+            .replace("\"", "")
+            .replace(Regex(",\\s*\n"), "\n")
+            .trim()
+    }
+
+    private fun JsonObject.readableStr(key: String, defaultVal: String): String {
+        val el = this[key] ?: return defaultVal
+        val str = formatJsonElementHumanReadable(el).trim()
+        return str.ifEmpty { defaultVal }
+    }
+
+    private fun JsonObject.firstReadable(keys: List<String>, defaultVal: String): String {
+        for (k in keys) {
+            val el = this[k] ?: continue
+            val str = formatJsonElementHumanReadable(el).trim()
+            if (str.isNotEmpty()) return str
+        }
+        return defaultVal
     }
 }
 
@@ -269,21 +662,21 @@ class AiClient(private val cacheDir: File) {
         subjectHint: String
     ): HomeworkGradeResult {
         val effectiveSubject = if (subjectHint == "自动识别") "综合学科" else subjectHint
-        val schema = """请严格返回合法 JSON：{"subject":"学科名","title":"作业简短标题","summary":"总体评价与对错统计","items":[{"no":"第 1 题","question":"题干摘要","userAnswer":"学生手写答案","correctAnswer":"参考答案","status":"CORRECT或WRONG或PARTIAL","explanation":"清晰分步解析","knowledge":"知识点"}]}。"""
+        val schema = """请严格只返回纯 JSON 对象，不要包含 Markdown 代码块或任何额外说明；所有字段必须为纯文本字符串，数学符号请使用普通字符（如 ×、÷、√、²、1/2），不要使用未转义的 LaTeX 反斜杠。格式：{"subject":"学科名","title":"作业简短标题","summary":"总体评价与对错统计","items":[{"no":"第 1 题","question":"题干摘要","userAnswer":"学生手写答案","correctAnswer":"参考答案","status":"CORRECT或WRONG或PARTIAL","explanation":"清晰分步解析","knowledge":"知识点"}]}"""
 
         return if (channel == "ocr_reason") {
             val ocrRes = recognizeFileOcr(settings.deepseek, imageFile, "rich_layout_recognition")
             val textProfile = resolveProfile(settings, settings.routeText)
             val sys = "你是严谨耐心的全科作业批改老师。当前学科提示：$subjectHint。"
             val user = "以下是作业图片 OCR 识别出的内容，请逐题批改并指出错因：\n\n${ocrRes.fullText}\n\n$schema"
-            val raw = callChatText(textProfile, sys, user, 3000)
-            parseHomeworkResult(raw, effectiveSubject, ocrRes.fullText, "DeepSeek OCR + ${textProfile.name}(${textProfile.textModel})")
+            val raw = callChatText(textProfile, sys, user, 4096)
+            HomeworkJsonParser.parseHomeworkResult(raw, effectiveSubject, ocrRes.fullText, "DeepSeek OCR + ${textProfile.name}(${textProfile.textModel})")
         } else {
             val visionProfile = resolveProfile(settings, settings.routeVision)
             val sys = "你是严谨耐心的全科作业批改老师。请仔细查看作业图片中的印刷题干与手写答案，逐题判断对错。学科提示：$subjectHint。"
             val user = "请逐题批改图片中的作业并给出分步解析。$schema"
-            val raw = callChatVision(visionProfile, imageFile, sys, user, 3000)
-            parseHomeworkResult(raw, effectiveSubject, "", "${visionProfile.name}(${visionProfile.visionModel})")
+            val raw = callChatVision(visionProfile, imageFile, sys, user, 4096)
+            HomeworkJsonParser.parseHomeworkResult(raw, effectiveSubject, "", "${visionProfile.name}(${visionProfile.visionModel})")
         }
     }
 
@@ -291,59 +684,6 @@ class AiClient(private val cacheDir: File) {
         val t0 = System.currentTimeMillis()
         callChatText(profile, "Reply OK only.", "ping", 16)
         return System.currentTimeMillis() - t0
-    }
-
-    private fun parseHomeworkResult(
-        raw: String,
-        fallbackSubject: String,
-        ocrText: String,
-        modelUsed: String
-    ): HomeworkGradeResult {
-        val now = System.currentTimeMillis()
-        val parsed = runCatching {
-            val obj = json.parseToJsonElement(ApiUrlUtils.extractJsonBlock(raw)).jsonObject
-            val subject = obj.str("subject", fallbackSubject)
-            val title = obj.str("title", "${subject}作业批改")
-            val summary = obj.str("summary", "批改完成，请逐题核对解析。")
-            val itemsArr = obj["items"]?.jsonArray ?: JsonArray(emptyList())
-            val items = itemsArr.mapIndexed { idx, el ->
-                val it = el.jsonObject
-                val st = it.str("status", "WRONG").uppercase().let { s ->
-                    if (s == "CORRECT" || s == "PARTIAL") s else "WRONG"
-                }
-                HomeworkQuestionItem(
-                    id = "hwi_${now}_$idx",
-                    no = it.str("no", "第 ${idx + 1} 题"),
-                    question = it.str("question", ""),
-                    userAnswer = it.str("userAnswer", "未识别到作答"),
-                    correctAnswer = it.str("correctAnswer", ""),
-                    status = st,
-                    explanation = it.str("explanation", ""),
-                    knowledge = it.str("knowledge", subject)
-                )
-            }
-            if (items.isNotEmpty()) HomeworkGradeResult(subject, title, summary, ocrText, modelUsed, items) else null
-        }.getOrNull()
-
-        return parsed ?: HomeworkGradeResult(
-            subject = fallbackSubject,
-            title = "${fallbackSubject}作业批改结果",
-            summary = "已保留模型完整批改内容",
-            ocrText = ocrText,
-            modelUsed = modelUsed,
-            items = listOf(
-                HomeworkQuestionItem(
-                    id = "hwi_${now}_0",
-                    no = "完整批改报告",
-                    question = "详见下方解析",
-                    userAnswer = "-",
-                    correctAnswer = "-",
-                    status = "PARTIAL",
-                    explanation = raw,
-                    knowledge = fallbackSubject
-                )
-            )
-        )
     }
 
     private fun JsonObject.str(key: String, defaultVal: String): String {

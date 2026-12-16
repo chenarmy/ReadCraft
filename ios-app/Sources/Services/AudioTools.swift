@@ -139,3 +139,101 @@ final class WavAudioPlayer: NSObject, AVAudioPlayerDelegate {
         DispatchQueue.main.async { cb?() }
     }
 }
+
+final class TtsPronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate {
+    private let synthesizer = AVSpeechSynthesizer()
+    private var activeKey: String = ""
+    private var activeText: String = ""
+    private var activeLang: String = "ZH"
+    private var activeSlow: Bool = false
+    private var activeLoop: Bool = false
+    private var onStateChanged: ((String) -> Void)?
+    private var replayWorkItem: DispatchWorkItem?
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    func speak(
+        key: String,
+        text: String,
+        lang: String,
+        slow: Bool = false,
+        loop: Bool = false,
+        onState: @escaping (String) -> Void
+    ) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+
+        cancelReplay()
+        synthesizer.stopSpeaking(at: .immediate)
+
+        activeKey = key
+        activeText = clean
+        activeLang = lang
+        activeSlow = slow
+        activeLoop = loop
+        onStateChanged = onState
+
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {}
+
+        DispatchQueue.main.async {
+            onState(key)
+        }
+        enqueueUtterance(text: clean, lang: lang, slow: slow)
+    }
+
+    func updateLoop(_ loop: Bool) {
+        activeLoop = loop
+        if !loop { cancelReplay() }
+    }
+
+    func stop() {
+        cancelReplay()
+        activeKey = ""
+        activeLoop = false
+        synthesizer.stopSpeaking(at: .immediate)
+        let cb = onStateChanged
+        DispatchQueue.main.async { cb?("") }
+    }
+
+    private func enqueueUtterance(text: String, lang: String, slow: Bool) {
+        let utterance = AVSpeechUtterance(string: text)
+        let voiceLang = lang.uppercased() == "EN" ? "en-US" : "zh-CN"
+        utterance.voice = AVSpeechSynthesisVoice(language: voiceLang)
+        utterance.rate = slow ? 0.38 : AVSpeechUtteranceDefaultSpeechRate
+        utterance.pitchMultiplier = 1.0
+        synthesizer.speak(utterance)
+    }
+
+    private func cancelReplay() {
+        replayWorkItem?.cancel()
+        replayWorkItem = nil
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, !self.activeKey.isEmpty else { return }
+            if self.activeLoop {
+                self.cancelReplay()
+                let item = DispatchWorkItem { [weak self] in
+                    guard let self = self, !self.activeKey.isEmpty, self.activeLoop else { return }
+                    self.enqueueUtterance(text: self.activeText, lang: self.activeLang, slow: self.activeSlow)
+                }
+                self.replayWorkItem = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: item)
+            } else {
+                self.activeKey = ""
+                self.onStateChanged?("")
+            }
+        }
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        // Handled explicitly by stop() / next speak()
+    }
+}

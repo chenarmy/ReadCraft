@@ -240,6 +240,32 @@ export function computeReadingDiff(expectedText: string, actualText: string): Re
   }
 }
 
+export function summarizeDiffErrors(diff: ReadingDiffResult, maxItems: number): string {
+  const parts: Array<string> = []
+  for (let i = 0; i < diff.ops.length; i++) {
+    const op = diff.ops[i]
+    if (op.type == 'MISS') {
+      parts.push(`漏读「${op.expected}」`)
+    } else if (op.type == 'SUB') {
+      parts.push(`误读「${op.expected} → ${op.actual}」`)
+    } else if (op.type == 'EXTRA') {
+      parts.push(`多读「${op.actual}」`)
+    }
+  }
+  if (parts.length == 0) {
+    return '发音基本准确，可再放慢语速巩固'
+  }
+  const limit = parts.length < maxItems ? parts.length : maxItems
+  let head = ''
+  for (let i = 0; i < limit; i++) {
+    head = head + (i > 0 ? ' · ' : '') + parts[i]
+  }
+  if (parts.length > maxItems) {
+    return `${head} 等${parts.length}处`
+  }
+  return head
+}
+
 export function detectErrorSentences(
   expectedText: string,
   actualText: string,
@@ -302,7 +328,8 @@ export function detectErrorSentences(
         text: sentences[sIdx],
         summary,
         resolved: false,
-        lastVerifyAccuracy: 0
+        lastVerifyAccuracy: 0,
+        lastRecognizedText: ''
       })
     }
   }

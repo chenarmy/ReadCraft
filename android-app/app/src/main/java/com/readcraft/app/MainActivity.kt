@@ -74,7 +74,7 @@ private fun ReadCraftAppRoot(
     var route by remember { mutableStateOf<ScreenRoute>(ScreenRoute.Tabs) }
 
     val pendingReviewBadge = remember(snapshot) {
-        val readingErrs = snapshot.articles.sumOf { a -> a.pendingErrors.count { !it.resolved } }
+        val readingErrs = snapshot.articles.filter { !it.archived }.sumOf { a -> a.pendingErrors.count { !it.resolved } }
         val hwErrs = snapshot.homeworks.sumOf { h -> h.items.count { it.inMistakeBook && !it.mastered } }
         readingErrs + hwErrs
     }
@@ -192,6 +192,7 @@ private fun ReadCraftAppRoot(
                     when (activeTab) {
                         0 -> ReadingHomeScreen(
                             snapshot = snapshot,
+                            repo = repo,
                             onOpenCapture = { route = ScreenRoute.Capture() },
                             onOpenArticle = { id, tab, page -> route = ScreenRoute.Practice(id, tab, page) }
                         )

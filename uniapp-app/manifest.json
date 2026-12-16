@@ -2,8 +2,8 @@
   "name": "读伴 ReadCraft",
   "appid": "__UNI__READCRAFT",
   "description": "个人阅读训练与作业检查学习助手（DeepSeek / 智谱 GLM Coding Plan · 100% 本地存储）",
-  "versionName": "1.0.0",
-  "versionCode": 100,
+  "versionName": "1.2.0",
+  "versionCode": 120,
   "uni-app-x": {},
   "app-android": {
     "distribute": {

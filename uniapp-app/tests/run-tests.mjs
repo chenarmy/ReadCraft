@@ -78,6 +78,8 @@ const sentErrs = diffMod.detectErrorSentences(
 assert.equal(sentErrs.length, 1);
 assert.equal(sentErrs[0].pageIndex, 2);
 assert.equal(sentErrs[0].sentenceIndex, 11);
+const errSummary = diffMod.summarizeDiffErrors(enDiff, 5);
+assert.ok(errSummary.includes('merely'), 'summarizeDiffErrors should mention missing word');
 console.log('   PASSED readingDiff.uts');
 
 console.log('2) Testing pagination.uts (List Pagination + Multi-Page Articles + Ebbinghaus)...');
@@ -174,6 +176,15 @@ assert.equal(
   jsonMod.extractJsonText('```json\n{"ok":true}\n```'),
   '{"ok":true}'
 );
+assert.equal(
+  jsonMod.extractJsonText('好的，结果如下：\n```json\n{"ok":true}\n```\n请查收'),
+  '{"ok":true}'
+);
+const repairedLatex = jsonMod.repairJsonText('{"explanation":"计算 \\frac{1}{2} \\times 4 = 2",}');
+const parsedLatex = JSON.parse(repairedLatex);
+assert.ok(parsedLatex.explanation.includes('frac'), 'Should repair LaTeX backslash JSON without crashing');
+const fallbackText = jsonMod.formatReadableHomeworkFallback('{"summary":"共2题对1题","explanation":"分子相乘再约分"}');
+assert.ok(!fallbackText.includes('{') && fallbackText.includes('分子相乘再约分'), 'Fallback must never leak raw JSON');
 console.log('   PASSED jsonHelper.uts');
 
 console.log('3.5) Testing cropMath.uts (Free-Region Crop Clamping & Export Layout)...');

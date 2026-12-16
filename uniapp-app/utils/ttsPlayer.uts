@@ -1,0 +1,167 @@
+/**
+ * 跨端 TTS 标准发音播放器（uni-app x）
+ * 支持中英文自动切换、常速/慢速、单次或循环反复播放
+ */
+
+// #ifdef APP-ANDROID
+import TextToSpeech from 'android.speech.tts.TextToSpeech'
+import UtteranceProgressListener from 'android.speech.tts.UtteranceProgressListener'
+import Locale from 'java.util.Locale'
+// #endif
+
+let currentKey: string = ''
+let currentText: string = ''
+let currentLang: string = 'ZH'
+let currentSlow: boolean = false
+let currentLoop: boolean = false
+let replayTimerId: number = -1
+let stateCallback: ((key: string) => void) | null = null
+
+// #ifdef APP-ANDROID
+let androidTts: TextToSpeech | null = null
+let androidTtsReady: boolean = false
+// #endif
+
+function clearReplayTimer(): void {
+  if (replayTimerId != -1) {
+    clearTimeout(replayTimerId)
+    replayTimerId = -1
+  }
+}
+
+function notifyState(key: string): void {
+  if (stateCallback != null) {
+    stateCallback(key)
+  }
+}
+
+function scheduleReplay(): void {
+  clearReplayTimer()
+  replayTimerId = setTimeout(() => {
+    if (currentKey.length > 0 && currentLoop && currentText.length > 0) {
+      startInternalSpeak()
+    }
+  }, 650)
+}
+
+function startInternalSpeak(): void {
+  // #ifdef APP-ANDROID
+  const ctx = UTSAndroid.getAppContext()
+  if (ctx != null) {
+    if (androidTts == null) {
+      androidTts = new TextToSpeech(ctx, (status: Int) => {
+        if (status == TextToSpeech.SUCCESS) {
+          androidTtsReady = true
+          if (currentKey.length > 0 && currentText.length > 0) {
+            speakOnAndroid()
+          }
+        }
+      })
+      return
+    }
+    if (androidTtsReady) {
+      speakOnAndroid()
+    }
+    return
+  }
+  // #endif
+
+  // #ifdef WEB
+  if (typeof window != 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel()
+    const u = new SpeechSynthesisUtterance(currentText)
+    u.lang = currentLang == 'EN' ? 'en-US' : 'zh-CN'
+    u.rate = currentSlow ? 0.72 : 1.0
+    const snapKey = currentKey
+    u.onend = () => {
+      if (currentKey != snapKey) return
+      if (currentLoop) {
+        scheduleReplay()
+      } else {
+        currentKey = ''
+        notifyState('')
+      }
+    }
+    u.onerror = () => {
+      currentKey = ''
+      notifyState('')
+    }
+    window.speechSynthesis.speak(u)
+    return
+  }
+  // #endif
+}
+
+// #ifdef APP-ANDROID
+function speakOnAndroid(): void {
+  const tts = androidTts
+  if (tts == null) return
+  const locale = currentLang == 'EN' ? Locale.US : Locale.SIMPLIFIED_CHINESE
+  tts.setLanguage(locale)
+  tts.setSpeechRate(currentSlow ? 0.72.toFloat() : 1.0.toFloat())
+  const snapKey = currentKey
+  tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+    override fun onStart(utteranceId: String?) {}
+    override fun onDone(utteranceId: String?) {
+      if (currentKey != snapKey) return
+      if (currentLoop) {
+        scheduleReplay()
+      } else {
+        currentKey = ''
+        notifyState('')
+      }
+    }
+    override fun onError(utteranceId: String?) {
+      currentKey = ''
+      notifyState('')
+    }
+  })
+  tts.speak(currentText, TextToSpeech.QUEUE_FLUSH, null, snapKey)
+}
+// #endif
+
+export function speakPronunciation(
+  key: string,
+  text: string,
+  lang: string,
+  slow: boolean,
+  loop: boolean,
+  onState: (activeKey: string) => void
+): void {
+  const clean = text.trim()
+  if (clean.length == 0) return
+
+  clearReplayTimer()
+  currentKey = key
+  currentText = clean
+  currentLang = lang
+  currentSlow = slow
+  currentLoop = loop
+  stateCallback = onState
+  notifyState(key)
+  startInternalSpeak()
+}
+
+export function updatePronunciationLoop(loop: boolean): void {
+  currentLoop = loop
+  if (!loop) {
+    clearReplayTimer()
+  }
+}
+
+export function stopPronunciation(): void {
+  clearReplayTimer()
+  currentKey = ''
+  currentLoop = false
+  // #ifdef APP-ANDROID
+  if (androidTts != null) {
+    androidTts!.stop()
+  }
+  // #endif
+  // #ifdef WEB
+  if (typeof window != 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel()
+  }
+  // #endif
+  notifyState('')
+}

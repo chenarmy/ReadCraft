@@ -4,7 +4,13 @@
       <view v-if="record != null" class="body-pad">
         <!-- Summary & Photo Preview -->
         <view class="arco-card">
-          <text class="hw-title">{{ record!.title }}</text>
+          <view class="hw-head-row">
+            <text class="hw-title">{{ record!.title }}</text>
+            <view class="del-record-btn" @click="confirmDeleteRecord">
+              <ArcoIcon name="trash" tone="danger" :size="13" />
+              <text class="del-record-text">删除</text>
+            </view>
+          </view>
           <text class="hw-meta">{{ record!.subject }} · {{ record!.modelUsed }} · {{ record!.createdAtLabel }}</text>
           <image
             v-if="record!.imagePath.length > 0"
@@ -83,7 +89,8 @@ import { onLoad } from '@dcloudio/uni-app'
 import ArcoIcon from '@/components/ArcoIcon.uvue'
 import PaginationBar from '@/components/PaginationBar.uvue'
 import { HomeworkRecord, HomeworkQuestionItem, PageResult } from '@/types/models.uts'
-import { getHomeworkById, upsertHomework } from '@/services/storage.uts'
+import { getHomeworkById, upsertHomework, deleteHomeworkById } from '@/services/storage.uts'
+import { rescueHomeworkRecordIfNeeded } from '@/services/aiClient.uts'
 import { paginateList } from '@/utils/pagination.uts'
 
 const record = ref<HomeworkRecord | null>(null)
@@ -92,7 +99,8 @@ const currentPage = ref<number>(1)
 onLoad((options) => {
   const id = options['id'] ?? ''
   if (id.length > 0) {
-    record.value = getHomeworkById(id)
+    const loaded = getHomeworkById(id)
+    record.value = loaded != null ? rescueHomeworkRecordIfNeeded(loaded) : null
   }
 })
 
@@ -132,6 +140,24 @@ function previewPhoto(): void {
     })
   }
 }
+
+function confirmDeleteRecord(): void {
+  const hw = record.value
+  if (hw == null) return
+  uni.showModal({
+    title: '删除批改记录',
+    content: `确定删除「${hw.title}」吗？操作不可恢复。`,
+    confirmText: '确认删除',
+    confirmColor: '#F53F3F',
+    success: (res) => {
+      if (res.confirm) {
+        deleteHomeworkById(hw.id)
+        uni.showToast({ title: '已删除批改记录', icon: 'none' })
+        uni.navigateBack()
+      }
+    }
+  })
+}
 </script>
 
 <style>
@@ -144,7 +170,14 @@ function previewPhoto(): void {
   padding-top: 14px; padding-bottom: 14px; padding-left: 14px; padding-right: 14px;
   margin-bottom: 12px;
 }
-.hw-title { font-size: 16px; font-weight: 700; color: #1D2129; }
+.hw-head-row { flex-direction: row; align-items: flex-start; justify-content: space-between; }
+.hw-title { flex: 1; font-size: 16px; font-weight: 700; color: #1D2129; margin-right: 8px; }
+.del-record-btn {
+  background-color: #FFECE8; border-radius: 5px;
+  padding-top: 4px; padding-bottom: 4px; padding-left: 8px; padding-right: 8px;
+  flex-direction: row; align-items: center;
+}
+.del-record-text { font-size: 11px; font-weight: 600; color: #F53F3F; margin-left: 3px; }
 .hw-meta { font-size: 11px; color: #86909C; margin-top: 4px; margin-bottom: 10px; }
 .hw-photo { width: 100%; height: 180px; border-radius: 8px; background-color: #F7F8FA; margin-bottom: 10px; }
 .hw-summary { font-size: 12px; color: #4E5969; line-height: 1.6; }

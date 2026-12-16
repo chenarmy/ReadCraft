@@ -8,6 +8,40 @@ struct PendingReadingError: Codable, Identifiable, Equatable {
     var summary: String
     var resolved: Bool = false
     var lastVerifyAccuracy: Int = 0
+    var lastRecognizedText: String = ""
+
+    enum CodingKeys: String, CodingKey {
+        case sentenceIndex, pageIndex, text, summary, resolved, lastVerifyAccuracy, lastRecognizedText
+    }
+
+    init(
+        sentenceIndex: Int,
+        pageIndex: Int = 0,
+        text: String,
+        summary: String,
+        resolved: Bool = false,
+        lastVerifyAccuracy: Int = 0,
+        lastRecognizedText: String = ""
+    ) {
+        self.sentenceIndex = sentenceIndex
+        self.pageIndex = pageIndex
+        self.text = text
+        self.summary = summary
+        self.resolved = resolved
+        self.lastVerifyAccuracy = lastVerifyAccuracy
+        self.lastRecognizedText = lastRecognizedText
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sentenceIndex = try c.decode(Int.self, forKey: .sentenceIndex)
+        pageIndex = try c.decodeIfPresent(Int.self, forKey: .pageIndex) ?? 0
+        text = try c.decode(String.self, forKey: .text)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        resolved = try c.decodeIfPresent(Bool.self, forKey: .resolved) ?? false
+        lastVerifyAccuracy = try c.decodeIfPresent(Int.self, forKey: .lastVerifyAccuracy) ?? 0
+        lastRecognizedText = try c.decodeIfPresent(String.self, forKey: .lastRecognizedText) ?? ""
+    }
 }
 
 struct ReadingSession: Codable, Identifiable, Equatable {
@@ -36,12 +70,74 @@ struct ArticleItem: Codable, Identifiable, Equatable {
     var content: String
     var pages: [String] = []
     var status: String = "NEW" // NEW | PRACTICING | PASSED
+    var archived: Bool = false
     var createdAt: Int64
     var updatedAt: Int64
     var lastPassedAt: Int64 = 0
     var reviewStage: Int = 0
     var sessions: [ReadingSession] = []
     var pendingErrors: [PendingReadingError] = []
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, lang, tag, sourceType, sourceImagePath, content, pages, status, archived
+        case createdAt, updatedAt, lastPassedAt, reviewStage, sessions, pendingErrors
+    }
+
+    init(
+        id: String,
+        title: String,
+        lang: String = "ZH",
+        tag: String = "日常精读",
+        sourceType: String = "DeepSeek OCR",
+        sourceImagePath: String = "",
+        content: String,
+        pages: [String] = [],
+        status: String = "NEW",
+        archived: Bool = false,
+        createdAt: Int64,
+        updatedAt: Int64,
+        lastPassedAt: Int64 = 0,
+        reviewStage: Int = 0,
+        sessions: [ReadingSession] = [],
+        pendingErrors: [PendingReadingError] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.lang = lang
+        self.tag = tag
+        self.sourceType = sourceType
+        self.sourceImagePath = sourceImagePath
+        self.content = content
+        self.pages = pages
+        self.status = status
+        self.archived = archived
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.lastPassedAt = lastPassedAt
+        self.reviewStage = reviewStage
+        self.sessions = sessions
+        self.pendingErrors = pendingErrors
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        lang = try c.decodeIfPresent(String.self, forKey: .lang) ?? "ZH"
+        tag = try c.decodeIfPresent(String.self, forKey: .tag) ?? "日常精读"
+        sourceType = try c.decodeIfPresent(String.self, forKey: .sourceType) ?? "DeepSeek OCR"
+        sourceImagePath = try c.decodeIfPresent(String.self, forKey: .sourceImagePath) ?? ""
+        content = try c.decode(String.self, forKey: .content)
+        pages = try c.decodeIfPresent([String].self, forKey: .pages) ?? []
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "NEW"
+        archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        createdAt = try c.decode(Int64.self, forKey: .createdAt)
+        updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? createdAt
+        lastPassedAt = try c.decodeIfPresent(Int64.self, forKey: .lastPassedAt) ?? 0
+        reviewStage = try c.decodeIfPresent(Int.self, forKey: .reviewStage) ?? 0
+        sessions = try c.decodeIfPresent([ReadingSession].self, forKey: .sessions) ?? []
+        pendingErrors = try c.decodeIfPresent([PendingReadingError].self, forKey: .pendingErrors) ?? []
+    }
 }
 
 struct HomeworkQuestionItem: Codable, Identifiable, Equatable {

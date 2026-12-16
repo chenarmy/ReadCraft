@@ -31,8 +31,8 @@
           </view>
           <view class="hero-stats">
             <view class="hero-stat-box">
-              <text class="hero-stat-val">{{ allArticles.length }}</text>
-              <text class="hero-stat-label">本地文章</text>
+              <text class="hero-stat-val">{{ activeArticles.length }}</text>
+              <text class="hero-stat-label">在练文章</text>
             </view>
             <view class="hero-stat-box">
               <text class="hero-stat-val">{{ pendingSentenceTotal }}</text>
@@ -53,7 +53,7 @@
               :class="activeFilter == 'all' ? 'chip-active' : ''"
               @click="changeFilter('all')"
             >
-              <text class="chip-text" :class="activeFilter == 'all' ? 'chip-text-active' : ''">全部 ({{ allArticles.length }})</text>
+              <text class="chip-text" :class="activeFilter == 'all' ? 'chip-text-active' : ''">全部 ({{ activeArticles.length }})</text>
             </view>
             <view
               class="chip"
@@ -75,6 +75,13 @@
               @click="changeFilter('passed')"
             >
               <text class="chip-text" :class="activeFilter == 'passed' ? 'chip-text-active' : ''">已通关 ({{ passedArticleCount }})</text>
+            </view>
+            <view
+              class="chip"
+              :class="activeFilter == 'archived' ? 'chip-active' : ''"
+              @click="changeFilter('archived')"
+            >
+              <text class="chip-text" :class="activeFilter == 'archived' ? 'chip-text-active' : ''">已归档 ({{ archivedArticles.length }})</text>
             </view>
           </view>
         </scroll-view>
@@ -128,7 +135,16 @@
 
           <view class="article-footer">
             <text class="article-meta">{{ sessionSummary(art) }}</text>
-            <text class="article-action">{{ countPending(art) > 0 ? '去复读验证 →' : '开始训练 →' }}</text>
+            <view class="card-ops">
+              <view class="op-pill-gray" @click.stop="toggleArchive(art)">
+                <text class="op-pill-gray-text">{{ art.archived == true ? '恢复' : '归档' }}</text>
+              </view>
+              <view class="op-pill-danger" @click.stop="confirmDeleteArticle(art)">
+                <ArcoIcon name="trash" tone="danger" :size="12" />
+                <text class="op-pill-danger-text">删除</text>
+              </view>
+              <text class="article-action">{{ countPending(art) > 0 ? '复读 →' : '训练 →' }}</text>
+            </view>
           </view>
         </view>
 
@@ -154,7 +170,12 @@ import { onShow } from '@dcloudio/uni-app'
 import ArcoIcon from '@/components/ArcoIcon.uvue'
 import PaginationBar from '@/components/PaginationBar.uvue'
 import { ArticleItem, PageResult } from '@/types/models.uts'
-import { loadArticles, loadSettings } from '@/services/storage.uts'
+import {
+  loadArticles,
+  loadSettings,
+  setArticleArchived,
+  deleteArticleById
+} from '@/services/storage.uts'
 import {
   paginateList,
   isDueForEbbinghausReview,
@@ -210,30 +231,50 @@ function sessionSummary(art: ArticleItem): string {
   return `最近准确度 ${latest.accuracy}% · 练过 ${art.sessions.length} 次`
 }
 
+const activeArticles = computed((): Array<ArticleItem> => {
+  const out: Array<ArticleItem> = []
+  for (let i = 0; i < allArticles.value.length; i++) {
+    if (allArticles.value[i].archived != true) {
+      out.push(allArticles.value[i])
+    }
+  }
+  return out
+})
+
+const archivedArticles = computed((): Array<ArticleItem> => {
+  const out: Array<ArticleItem> = []
+  for (let i = 0; i < allArticles.value.length; i++) {
+    if (allArticles.value[i].archived == true) {
+      out.push(allArticles.value[i])
+    }
+  }
+  return out
+})
+
 const pendingSentenceTotal = computed((): number => {
   let sum = 0
-  for (let i = 0; i < allArticles.value.length; i++) {
-    sum = sum + countPending(allArticles.value[i])
+  for (let i = 0; i < activeArticles.value.length; i++) {
+    sum = sum + countPending(activeArticles.value[i])
   }
   return sum
 })
 
 const pendingArticleCount = computed((): number => {
   let c = 0
-  for (let i = 0; i < allArticles.value.length; i++) {
-    if (allArticles.value[i].status != 'PASSED') c++
+  for (let i = 0; i < activeArticles.value.length; i++) {
+    if (activeArticles.value[i].status != 'PASSED') c++
   }
   return c
 })
 
 const passedArticleCount = computed((): number => {
-  return allArticles.value.length - pendingArticleCount.value
+  return activeArticles.value.length - pendingArticleCount.value
 })
 
 const dueCount = computed((): number => {
   let c = 0
-  for (let i = 0; i < allArticles.value.length; i++) {
-    if (isDue(allArticles.value[i])) c++
+  for (let i = 0; i < activeArticles.value.length; i++) {
+    if (isDue(activeArticles.value[i])) c++
   }
   return c
 })
@@ -241,8 +282,8 @@ const dueCount = computed((): number => {
 const avgAccuracy = computed((): number => {
   let sum = 0
   let cnt = 0
-  for (let i = 0; i < allArticles.value.length; i++) {
-    const sess = allArticles.value[i].sessions
+  for (let i = 0; i < activeArticles.value.length; i++) {
+    const sess = activeArticles.value[i].sessions
     for (let j = 0; j < sess.length; j++) {
       sum = sum + sess[j].accuracy
       cnt++
@@ -252,9 +293,12 @@ const avgAccuracy = computed((): number => {
 })
 
 const filteredArticles = computed((): Array<ArticleItem> => {
+  if (activeFilter.value == 'archived') {
+    return archivedArticles.value
+  }
   const out: Array<ArticleItem> = []
-  for (let i = 0; i < allArticles.value.length; i++) {
-    const art = allArticles.value[i]
+  for (let i = 0; i < activeArticles.value.length; i++) {
+    const art = activeArticles.value[i]
     if (activeFilter.value == 'pending' && art.status == 'PASSED') continue
     if (activeFilter.value == 'passed' && art.status != 'PASSED') continue
     if (activeFilter.value == 'due' && !isDue(art)) continue
@@ -284,6 +328,32 @@ function goCapture(): void {
 
 function openPractice(articleId: string): void {
   uni.navigateTo({ url: `/pages/reading/practice?id=${articleId}` })
+}
+
+function toggleArchive(art: ArticleItem): void {
+  const nextArchived = art.archived != true
+  setArticleArchived(art.id, nextArchived)
+  refreshData()
+  uni.showToast({
+    title: nextArchived ? '已归档' : '已取消归档',
+    icon: 'none'
+  })
+}
+
+function confirmDeleteArticle(art: ArticleItem): void {
+  uni.showModal({
+    title: '删除文章',
+    content: `确定删除《${art.title}》吗？相关朗读记录与错句将一并移除，不可恢复。`,
+    confirmText: '确认删除',
+    confirmColor: '#F53F3F',
+    success: (res) => {
+      if (res.confirm) {
+        deleteArticleById(art.id)
+        refreshData()
+        uni.showToast({ title: '已删除文章', icon: 'none' })
+      }
+    }
+  })
 }
 </script>
 
@@ -572,5 +642,38 @@ function openPractice(articleId: string): void {
   font-size: 12px;
   font-weight: 600;
   color: #165DFF;
+}
+.card-ops {
+  flex-direction: row;
+  align-items: center;
+}
+.op-pill-gray {
+  background-color: #F2F3F5;
+  border-radius: 4px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  padding-left: 7px;
+  padding-right: 7px;
+  margin-right: 6px;
+}
+.op-pill-gray-text {
+  font-size: 11px;
+  color: #4E5969;
+}
+.op-pill-danger {
+  background-color: #FFECE8;
+  border-radius: 4px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  padding-left: 7px;
+  padding-right: 7px;
+  margin-right: 8px;
+  flex-direction: row;
+  align-items: center;
+}
+.op-pill-danger-text {
+  font-size: 11px;
+  color: #F53F3F;
+  margin-left: 2px;
 }
 </style>

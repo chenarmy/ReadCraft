@@ -2,12 +2,17 @@ import {
   AppSettings,
   LlmProfile,
   HomeworkQuestionItem,
-  HomeworkItemStatus
+  HomeworkItemStatus,
+  HomeworkRecord
 } from '@/types/models.uts'
 import {
   buildChatCompletionsUrl,
   buildDeepSeekToolUrl,
-  extractJsonText
+  extractJsonText,
+  repairJsonText,
+  looksLikeJsonText,
+  extractJsonStringField,
+  formatReadableHomeworkFallback
 } from '@/utils/jsonHelper.uts'
 
 export type AsrResult = {
@@ -357,67 +362,300 @@ export function analyzeReadingErrorsWithAi(
   return callChatText(profile, sys, user, 800)
 }
 
-function parseHomeworkGradeJson(
+function stringifyJsonAny(val: any | null): string {
+  if (val == null) return ''
+  if (typeof val == 'string') return (val as string).trim()
+  if (typeof val == 'number' || typeof val == 'boolean') return `${val}`
+  if (Array.isArray(val)) {
+    const arr = val as Array<any>
+    const parts: Array<string> = []
+    for (let i = 0; i < arr.length; i++) {
+      const s = stringifyJsonAny(arr[i])
+      if (s.length > 0) parts.push(s)
+    }
+    return parts.join('\n')
+  }
+  if (val instanceof UTSJSONObject) {
+    const obj = val as UTSJSONObject
+    const parts: Array<string> = []
+    const keys = ['summary', 'question', 'userAnswer', 'correctAnswer', 'explanation', 'analysis', 'steps', 'knowledge', 'tip']
+    for (let i = 0; i < keys.length; i++) {
+      const v = obj[keys[i]]
+      if (v != null) {
+        const s = stringifyJsonAny(v)
+        if (s.length > 0) parts.push(s)
+      }
+    }
+    if (parts.length > 0) return parts.join('\n')
+    return formatReadableHomeworkFallback(JSON.stringify(obj))
+  }
+  return `${val}`.trim()
+}
+
+function readFirstField(obj: UTSJSONObject, keys: Array<string>, defaultVal: string): string {
+  for (let i = 0; i < keys.length; i++) {
+    const v = obj[keys[i]]
+    if (v != null) {
+      const s = stringifyJsonAny(v).trim()
+      if (s.length > 0) return s
+    }
+  }
+  return defaultVal
+}
+
+export function sanitizeHomeworkExplanationForDisplay(text: string): string {
+  const trimmed = text.trim()
+  if (trimmed.length == 0) return ''
+  if (!looksLikeJsonText(trimmed)) return trimmed
+  try {
+    const repaired = repairJsonText(extractJsonText(trimmed))
+    const parsed = JSON.parse(repaired)
+    const formatted = stringifyJsonAny(parsed)
+    if (formatted.length > 0 && !looksLikeJsonText(formatted)) {
+      return formatted
+    }
+  } catch (e) {}
+  return formatReadableHomeworkFallback(trimmed)
+}
+
+function parseSingleHomeworkItem(it: UTSJSONObject, idx: number, subject: string, now: number): HomeworkQuestionItem {
+  const stRaw = readFirstField(it, ['status'], 'WRONG').toUpperCase()
+  let status: HomeworkItemStatus = 'WRONG'
+  if (stRaw.indexOf('CORRECT') >= 0 || stRaw == 'RIGHT' || stRaw == 'PASS' || stRaw == '正确') {
+    status = 'CORRECT'
+  } else if (stRaw.indexOf('PARTIAL') >= 0 || stRaw.indexOf('HALF') >= 0 || stRaw.indexOf('部分') >= 0) {
+    status = 'PARTIAL'
+  }
+  const rawExp = readFirstField(it, ['explanation', 'analysis', 'reason', 'detail', 'solution'], '')
+  const cleanExp = sanitizeHomeworkExplanationForDisplay(rawExp)
+  return {
+    id: `hwi_${now}_${idx}`,
+    no: readFirstField(it, ['no', 'number', 'index'], `第 ${idx + 1} 题`),
+    question: readFirstField(it, ['question', 'stem', 'title', 'content'], `第 ${idx + 1} 题`),
+    userAnswer: readFirstField(it, ['userAnswer', 'user_answer', 'studentAnswer', 'student_answer'], '未识别到作答'),
+    correctAnswer: readFirstField(it, ['correctAnswer', 'correct_answer', 'answer', 'referenceAnswer'], '-'),
+    status,
+    explanation: cleanExp.length > 0 ? cleanExp : '请核对参考答案与解题步骤。',
+    knowledge: readFirstField(it, ['knowledge', 'knowledgePoint', 'topic'], subject),
+    inMistakeBook: false,
+    mastered: false
+  }
+}
+
+function tryParseHomeworkJsonObject(
+  jsonText: string,
+  fallbackSubject: string,
+  ocrText: string,
+  modelUsed: string,
+  now: number
+): HomeworkGradeResult | null {
+  try {
+    const parsed = JSON.parse(jsonText)
+    if (parsed instanceof UTSJSONObject) {
+      const obj = parsed as UTSJSONObject
+      const subject = readFirstField(obj, ['subject'], fallbackSubject)
+      const title = readFirstField(obj, ['title'], `${subject}作业批改`)
+      const summary = readFirstField(obj, ['summary'], '批改完成，请逐题核对解析。')
+      const rawItems = obj.getArray('items') ?? obj.getArray('questions') ?? obj.getArray('results') ?? obj.getArray('problems')
+      const items: Array<HomeworkQuestionItem> = []
+      if (rawItems != null) {
+        for (let i = 0; i < rawItems.length; i++) {
+          const el = rawItems[i]
+          if (el instanceof UTSJSONObject) {
+            items.push(parseSingleHomeworkItem(el as UTSJSONObject, i, subject, now))
+          }
+        }
+      }
+      if (items.length > 0) {
+        return { subject, title, summary, ocrText, modelUsed, items }
+      }
+      if (obj['question'] != null || obj['explanation'] != null || obj['analysis'] != null) {
+        return {
+          subject,
+          title,
+          summary,
+          ocrText,
+          modelUsed,
+          items: [parseSingleHomeworkItem(obj, 0, subject, now)]
+        }
+      }
+    } else if (Array.isArray(parsed)) {
+      const arr = parsed as Array<any>
+      const items: Array<HomeworkQuestionItem> = []
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i] instanceof UTSJSONObject) {
+          items.push(parseSingleHomeworkItem(arr[i] as UTSJSONObject, i, fallbackSubject, now))
+        }
+      }
+      if (items.length > 0) {
+        return {
+          subject: fallbackSubject,
+          title: `${fallbackSubject}作业批改`,
+          summary: `批改完成，共识别 ${items.length} 题。`,
+          ocrText,
+          modelUsed,
+          items
+        }
+      }
+    }
+  } catch (e) {}
+  return null
+}
+
+function salvageTruncatedHomeworkJson(
+  text: string,
+  fallbackSubject: string,
+  ocrText: string,
+  modelUsed: string,
+  now: number
+): HomeworkGradeResult | null {
+  const subject = extractJsonStringField(text, 'subject')
+  const effSubject = subject.length > 0 ? subject : fallbackSubject
+  const titleRaw = extractJsonStringField(text, 'title')
+  const title = titleRaw.length > 0 ? titleRaw : `${effSubject}作业批改`
+  const sumRaw = extractJsonStringField(text, 'summary')
+  const summary = sumRaw.length > 0 ? sumRaw : '批改完成，已解析出以下题目。'
+
+  let keyIdx = text.indexOf('"items"')
+  if (keyIdx < 0) keyIdx = text.indexOf('"questions"')
+  if (keyIdx < 0) keyIdx = text.indexOf('"results"')
+  if (keyIdx < 0) return null
+
+  const arrStart = text.indexOf('[', keyIdx)
+  if (arrStart < 0) return null
+
+  const items: Array<HomeworkQuestionItem> = []
+  let depth = 0
+  let objStart = -1
+  let inStr = false
+  let escaped = false
+  for (let i = arrStart + 1; i < text.length; i++) {
+    const ch = text.charAt(i)
+    if (inStr) {
+      if (escaped) escaped = false
+      else if (ch == '\\') escaped = true
+      else if (ch == '"') inStr = false
+    } else {
+      if (ch == '"') {
+        inStr = true
+      } else if (ch == '{') {
+        if (depth == 0) objStart = i
+        depth++
+      } else if (ch == '}') {
+        if (depth > 0) {
+          depth--
+          if (depth == 0 && objStart >= 0) {
+            const chunk = text.substring(objStart, i + 1)
+            try {
+              const obj = JSON.parse(chunk)
+              if (obj instanceof UTSJSONObject) {
+                items.push(parseSingleHomeworkItem(obj as UTSJSONObject, items.length, effSubject, now))
+              }
+            } catch (e) {}
+            objStart = -1
+          }
+        }
+      } else if (ch == ']' && depth == 0) {
+        break
+      }
+    }
+  }
+  if (items.length > 0) {
+    return { subject: effSubject, title, summary, ocrText, modelUsed, items }
+  }
+  return null
+}
+
+export function parseHomeworkGradeJson(
   raw: string,
   fallbackSubject: string,
   ocrText: string,
   modelUsed: string
 ): HomeworkGradeResult {
-  try {
-    const jsonStr = extractJsonText(raw)
-    const obj = JSON.parse(jsonStr) as UTSJSONObject
-    const subject = (obj.getString('subject') ?? fallbackSubject).trim()
-    const title = (obj.getString('title') ?? `${subject}作业批改`).trim()
-    const summary = (obj.getString('summary') ?? '批改完成，请逐题核对解析。').trim()
-    const rawItems = obj.getArray('items')
-    const items: Array<HomeworkQuestionItem> = []
-    if (rawItems != null) {
-      const now = Date.now()
-      for (let i = 0; i < rawItems.length; i++) {
-        const it = rawItems[i] as UTSJSONObject
-        const stRaw = (it.getString('status') ?? 'WRONG').toUpperCase()
-        let status: HomeworkItemStatus = 'WRONG'
-        if (stRaw == 'CORRECT') status = 'CORRECT'
-        else if (stRaw == 'PARTIAL') status = 'PARTIAL'
-        items.push({
-          id: `hwi_${now}_${i}`,
-          no: (it.getString('no') ?? `第 ${i + 1} 题`).trim(),
-          question: (it.getString('question') ?? '').trim(),
-          userAnswer: (it.getString('userAnswer') ?? '未识别到作答').trim(),
-          correctAnswer: (it.getString('correctAnswer') ?? '').trim(),
-          status,
-          explanation: (it.getString('explanation') ?? '').trim(),
-          knowledge: (it.getString('knowledge') ?? subject).trim(),
-          inMistakeBook: false,
-          mastered: false
-        })
-      }
-    }
-    if (items.length > 0) {
-      return { subject, title, summary, ocrText, modelUsed, items }
-    }
-  } catch (e) {}
+  const now = Date.now()
+  const candidate = extractJsonText(raw)
+  const repaired = repairJsonText(candidate)
+
+  const direct = tryParseHomeworkJsonObject(candidate, fallbackSubject, ocrText, modelUsed, now)
+  if (direct != null) return direct
+
+  const fixed = tryParseHomeworkJsonObject(repaired, fallbackSubject, ocrText, modelUsed, now)
+  if (fixed != null) return fixed
+
+  const salvaged = salvageTruncatedHomeworkJson(repaired, fallbackSubject, ocrText, modelUsed, now)
+  if (salvaged != null) return salvaged
 
   return {
     subject: fallbackSubject,
     title: `${fallbackSubject}作业批改结果`,
-    summary: '模型返回了非标准 JSON，已为你保留完整批改原文。',
+    summary: '已完成智能批改，请核对下方解析内容。',
     ocrText,
     modelUsed,
     items: [
       {
-        id: `hwi_${Date.now()}_0`,
+        id: `hwi_${now}_0`,
         no: '完整批改报告',
-        question: '详见下方模型分析内容',
+        question: '本次作业批改汇总',
         userAnswer: '-',
         correctAnswer: '-',
         status: 'PARTIAL',
-        explanation: raw.trim(),
+        explanation: formatReadableHomeworkFallback(raw),
         knowledge: fallbackSubject,
         inMistakeBook: false,
         mastered: false
       }
     ]
+  }
+}
+
+export function rescueHomeworkRecordIfNeeded(record: HomeworkRecord): HomeworkRecord {
+  if (record.items.length == 1 && looksLikeJsonText(record.items[0].explanation)) {
+    const parsed = parseHomeworkGradeJson(
+      record.items[0].explanation,
+      record.subject,
+      record.ocrText,
+      record.modelUsed
+    )
+    return {
+      id: record.id,
+      subject: parsed.subject.length > 0 ? parsed.subject : record.subject,
+      title: parsed.title.length > 0 ? parsed.title : record.title,
+      imagePath: record.imagePath,
+      ocrText: record.ocrText,
+      summary: parsed.summary.length > 0 ? parsed.summary : record.summary,
+      modelUsed: record.modelUsed,
+      createdAt: record.createdAt,
+      createdAtLabel: record.createdAtLabel,
+      items: parsed.items
+    }
+  }
+  const cleanItems: Array<HomeworkQuestionItem> = []
+  for (let i = 0; i < record.items.length; i++) {
+    const q = record.items[i]
+    cleanItems.push({
+      id: q.id,
+      no: q.no,
+      question: q.question,
+      userAnswer: q.userAnswer,
+      correctAnswer: q.correctAnswer,
+      status: q.status,
+      explanation: sanitizeHomeworkExplanationForDisplay(q.explanation),
+      knowledge: q.knowledge,
+      inMistakeBook: q.inMistakeBook,
+      mastered: q.mastered
+    })
+  }
+  return {
+    id: record.id,
+    subject: record.subject,
+    title: record.title,
+    imagePath: record.imagePath,
+    ocrText: record.ocrText,
+    summary: sanitizeHomeworkExplanationForDisplay(record.summary),
+    modelUsed: record.modelUsed,
+    createdAt: record.createdAt,
+    createdAtLabel: record.createdAtLabel,
+    items: cleanItems
   }
 }
 
@@ -431,7 +669,7 @@ export function gradeHomework(
   subjectHint: string
 ): Promise<HomeworkGradeResult> {
   const effectiveSubject = subjectHint == '自动识别' ? '综合学科' : subjectHint
-  const schemaPrompt = '请严格返回合法 JSON：{"subject":"学科名","title":"简短作业标题","summary":"总体评价与对错统计","items":[{"no":"第 1 题","question":"题干摘要","userAnswer":"学生手写答案","correctAnswer":"标准答案","status":"CORRECT或WRONG或PARTIAL","explanation":"清晰分步解析","knowledge":"核心知识点"}]}。'
+  const schemaPrompt = '请严格只返回纯 JSON 对象，不要包含 Markdown 代码块或任何额外说明；所有字段必须为纯文本字符串，数学符号请使用普通字符（如 ×、÷、√、²、1/2），不要使用未转义的 LaTeX 反斜杠。格式：{"subject":"学科名","title":"简短作业标题","summary":"总体评价与对错统计","items":[{"no":"第 1 题","question":"题干摘要","userAnswer":"学生手写答案","correctAnswer":"标准答案","status":"CORRECT或WRONG或PARTIAL","explanation":"清晰分步解析","knowledge":"核心知识点"}]}'
 
   if (channel == 'ocr_reason') {
     const ocrProfile = settings.deepseek
@@ -440,7 +678,7 @@ export function gradeHomework(
       .then((ocrRes: OcrResult) => {
         const sys = `你是严谨耐心的全科作业批改老师。当前学科提示：${subjectHint}。`
         const user = `以下是作业图片通过 OCR 识别出的内容，请逐题批改并指出错误原因。\n\n${ocrRes.fullText}\n\n${schemaPrompt}`
-        return callChatText(textProfile, sys, user, 3000).then((raw: string): HomeworkGradeResult => {
+        return callChatText(textProfile, sys, user, 4096).then((raw: string): HomeworkGradeResult => {
           const used = `DeepSeek OCR + ${textProfile.name}(${textProfile.textModel})`
           return parseHomeworkGradeJson(raw, effectiveSubject, ocrRes.fullText, used)
         })
@@ -450,7 +688,7 @@ export function gradeHomework(
   const visionProfile = resolveProfile(settings, settings.routeVision)
   const sys = `你是严谨耐心的全科作业批改老师。请仔细查看作业图片中的印刷题干与学生手写答案，逐题判断对错。当前学科提示：${subjectHint}。`
   const user = `请逐题批改图片中的作业，给出正确答案与分步解析。${schemaPrompt}`
-  return callChatVision(visionProfile, imageFilePath, sys, user, 3000).then((raw: string): HomeworkGradeResult => {
+  return callChatVision(visionProfile, imageFilePath, sys, user, 4096).then((raw: string): HomeworkGradeResult => {
     const used = `${visionProfile.name}(${visionProfile.visionModel})`
     return parseHomeworkGradeJson(raw, effectiveSubject, '', used)
   })

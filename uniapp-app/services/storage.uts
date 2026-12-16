@@ -71,6 +71,7 @@ function createSampleArticles(): Array<ArticleItem> {
         'Short daily sessions beat occasional marathons. Keep your voice steady and verify every correction until it feels natural.'
       ],
       status: 'PRACTICING',
+      archived: false,
       createdAt: now - 3600000,
       updatedAt: now - 1800000,
       lastPassedAt: 0,
@@ -83,7 +84,8 @@ function createSampleArticles(): Array<ArticleItem> {
           text: 'Deliberate reading is not merely moving your eyes across lines of text.',
           summary: '漏读「merely」',
           resolved: false,
-          lastVerifyAccuracy: 0
+          lastVerifyAccuracy: 0,
+          lastRecognizedText: ''
         }
       ]
     },
@@ -97,6 +99,7 @@ function createSampleArticles(): Array<ArticleItem> {
       content: '予观夫巴陵胜状，在洞庭一湖。衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。',
       pages: [],
       status: 'PRACTICING',
+      archived: false,
       createdAt: now - 7200000,
       updatedAt: now - 3600000,
       lastPassedAt: 0,
@@ -109,7 +112,8 @@ function createSampleArticles(): Array<ArticleItem> {
           text: '衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。',
           summary: '误读「汤 → 荡」 · 误读「阴 → 阳」',
           resolved: false,
-          lastVerifyAccuracy: 0
+          lastVerifyAccuracy: 0,
+          lastRecognizedText: ''
         }
       ]
     }
@@ -186,6 +190,19 @@ export function upsertArticle(article: ArticleItem): void {
   saveArticles(list)
 }
 
+export function setArticleArchived(id: string, archived: boolean): void {
+  const list = loadArticles()
+  const now = Date.now()
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id == id) {
+      list[i].archived = archived
+      list[i].updatedAt = now
+      break
+    }
+  }
+  saveArticles(list)
+}
+
 export function deleteArticleById(id: string): void {
   const list = loadArticles()
   const next: Array<ArticleItem> = []
@@ -238,6 +255,17 @@ export function upsertHomework(hw: HomeworkRecord): void {
     list.unshift(hw)
   }
   saveHomeworks(list)
+}
+
+export function deleteHomeworkById(id: string): void {
+  const list = loadHomeworks()
+  const next: Array<HomeworkRecord> = []
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id != id) {
+      next.push(list[i])
+    }
+  }
+  saveHomeworks(next)
 }
 
 export function exportAllLocalDataJson(): string {

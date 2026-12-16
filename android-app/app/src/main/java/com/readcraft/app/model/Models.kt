@@ -9,7 +9,8 @@ data class PendingReadingError(
     val text: String,
     val summary: String,
     val resolved: Boolean = false,
-    val lastVerifyAccuracy: Int = 0
+    val lastVerifyAccuracy: Int = 0,
+    val lastRecognizedText: String = ""
 )
 
 @Serializable
@@ -40,6 +41,7 @@ data class ArticleItem(
     val content: String,
     val pages: List<String> = emptyList(),
     val status: String = "NEW", // NEW | PRACTICING | PASSED
+    val archived: Boolean = false,
     val createdAt: Long,
     val updatedAt: Long,
     val lastPassedAt: Long = 0L,

@@ -16,6 +16,7 @@ struct HomeworkHomeView: View {
     @State private var showCropper: Bool = false
     @State private var alertMsg: String = ""
     @State private var showAlert: Bool = false
+    @State private var deleteTarget: HomeworkRecord? = nil
 
     var body: some View {
         let settings = store.snapshot.settings
@@ -91,31 +92,52 @@ struct HomeworkHomeView: View {
                     }
 
                     ForEach(paged.list) { hw in
-                        let okCnt = hw.items.filter { $0.status == "CORRECT" }.count
-                        NavigationLink(destination: HomeworkDetailView(homeworkId: hw.id)) {
-                            ArcoCard {
-                                HStack {
-                                    Text(hw.title).font(.system(size: 14, weight: .semibold)).foregroundColor(Arco.textPrimary)
-                                    Spacer()
-                                    ArcoTag(
-                                        text: "\(okCnt)/\(hw.items.count) 正确",
-                                        bg: okCnt == hw.items.count ? Arco.successLight : Arco.dangerLight,
-                                        fg: okCnt == hw.items.count ? Arco.success : Arco.danger
-                                    )
-                                }
-                                HStack(spacing: 6) {
-                                    ArcoTag(text: hw.subject, bg: Arco.primaryLight, fg: Arco.primary)
-                                    ArcoTag(text: hw.modelUsed)
-                                }
-                                Text(hw.summary).font(.system(size: 12)).foregroundColor(Arco.textSecondary).lineLimit(2)
-                                HStack {
-                                    Text(hw.createdAtLabel).font(.system(size: 11)).foregroundColor(Arco.textMuted)
-                                    Spacer()
-                                    Text("查看解析 →").font(.system(size: 12, weight: .semibold)).foregroundColor(Arco.primary)
+                        let rescued = HomeworkJsonParser.rescueRecordIfNeeded(hw)
+                        let okCnt = rescued.items.filter { $0.status == "CORRECT" }.count
+                        ArcoCard {
+                            NavigationLink(destination: HomeworkDetailView(homeworkId: hw.id)) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        Text(rescued.title).font(.system(size: 14, weight: .semibold)).foregroundColor(Arco.textPrimary)
+                                        Spacer()
+                                        ArcoTag(
+                                            text: "\(okCnt)/\(rescued.items.count) 正确",
+                                            bg: okCnt == rescued.items.count ? Arco.successLight : Arco.dangerLight,
+                                            fg: okCnt == rescued.items.count ? Arco.success : Arco.danger
+                                        )
+                                    }
+                                    HStack(spacing: 6) {
+                                        ArcoTag(text: rescued.subject, bg: Arco.primaryLight, fg: Arco.primary)
+                                        ArcoTag(text: rescued.modelUsed)
+                                    }
+                                    Text(rescued.summary)
+                                        .font(.system(size: 12))
+                                        .foregroundColor(Arco.textSecondary)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
                                 }
                             }
+                            .buttonStyle(.plain)
+
+                            Divider()
+                            HStack(spacing: 10) {
+                                Text(hw.createdAtLabel).font(.system(size: 11)).foregroundColor(Arco.textMuted)
+                                Spacer()
+                                Button(action: { deleteTarget = hw }) {
+                                    Label("删除", systemImage: "trash")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(Arco.danger)
+                                        .padding(.horizontal, 7).padding(.vertical, 3)
+                                        .background(Arco.dangerLight)
+                                        .cornerRadius(4)
+                                }
+                                .buttonStyle(.plain)
+                                NavigationLink(destination: HomeworkDetailView(homeworkId: hw.id)) {
+                                    Text("查看解析 →").font(.system(size: 12, weight: .semibold)).foregroundColor(Arco.primary)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
 
                     if paged.total > 0 {
@@ -162,6 +184,20 @@ struct HomeworkHomeView: View {
             .alert("提示", isPresented: $showAlert) {
                 Button("好的", role: .cancel) {}
             } message: { Text(alertMsg) }
+            .alert("删除批改记录", isPresented: Binding(
+                get: { deleteTarget != nil },
+                set: { if !$0 { deleteTarget = nil } }
+            )) {
+                Button("取消", role: .cancel) { deleteTarget = nil }
+                Button("确认删除", role: .destructive) {
+                    if let target = deleteTarget {
+                        store.deleteHomework(target.id)
+                    }
+                    deleteTarget = nil
+                }
+            } message: {
+                Text("确定删除「\(deleteTarget?.title ?? "")」吗？关联的复习本错题也会一并移除，不可恢复。")
+            }
         }
     }
 
@@ -194,8 +230,10 @@ struct HomeworkHomeView: View {
 
 struct HomeworkDetailView: View {
     @EnvironmentObject var store: LocalStore
+    @Environment(\.dismiss) private var dismiss
     let homeworkId: String
     @State private var currentPage: Int = 1
+    @State private var showDeleteConfirm: Bool = false
 
     private var record: HomeworkRecord? {
         store.snapshot.homeworks.first { $0.id == homeworkId }
@@ -204,11 +242,12 @@ struct HomeworkDetailView: View {
     var body: some View {
         Group {
             if let hw = record {
-                let paged = PaginationEngine.paginateList(hw.items, page: currentPage, pageSize: 6, cumulative: true)
+                let displayHw = HomeworkJsonParser.rescueRecordIfNeeded(hw)
+                let paged = PaginationEngine.paginateList(displayHw.items, page: currentPage, pageSize: 6, cumulative: true)
                 ScrollView {
                     VStack(spacing: 10) {
                         ArcoCard {
-                            if !hw.imagePath.isEmpty, let uiImg = UIImage(contentsOfFile: hw.imagePath) {
+                            if !displayHw.imagePath.isEmpty, let uiImg = UIImage(contentsOfFile: displayHw.imagePath) {
                                 Image(uiImage: uiImg)
                                     .resizable()
                                     .scaledToFit()
@@ -216,7 +255,7 @@ struct HomeworkDetailView: View {
                                     .frame(maxWidth: .infinity)
                                     .cornerRadius(8)
                             }
-                            Text(hw.summary).font(.system(size: 12)).foregroundColor(Arco.textSecondary)
+                            Text(displayHw.summary).font(.system(size: 12)).foregroundColor(Arco.textSecondary)
                         }
 
                         ForEach(Array(paged.list.enumerated()), id: \.element.id) { idx, item in
@@ -234,7 +273,7 @@ struct HomeworkDetailView: View {
                                 Text(item.question).font(.system(size: 13, weight: .semibold))
                                 Text("你的作答：\(item.userAnswer)").font(.system(size: 12)).foregroundColor(item.status == "CORRECT" ? Arco.success : Arco.danger)
                                 Text("参考答案：\(item.correctAnswer)").font(.system(size: 12, weight: .semibold)).foregroundColor(Arco.success)
-                                Text("解析：\(item.explanation)")
+                                Text("解析：\(HomeworkJsonParser.sanitizeExplanationForDisplay(item.explanation))")
                                     .font(.system(size: 12))
                                     .padding(8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -245,7 +284,7 @@ struct HomeworkDetailView: View {
                                     Spacer()
                                     if item.status != "CORRECT" {
                                         Button(action: {
-                                            var updated = hw
+                                            var updated = displayHw
                                             if idx < updated.items.count {
                                                 updated.items[idx].inMistakeBook.toggle()
                                                 store.upsertHomework(updated)
@@ -272,8 +311,25 @@ struct HomeworkDetailView: View {
                     .padding(14)
                 }
                 .background(Arco.pageBg)
-                .navigationTitle(hw.title)
+                .navigationTitle(displayHw.title)
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button(action: { showDeleteConfirm = true }) {
+                            Image(systemName: "trash")
+                                .foregroundColor(Arco.danger)
+                        }
+                    }
+                }
+                .alert("删除批改记录", isPresented: $showDeleteConfirm) {
+                    Button("取消", role: .cancel) {}
+                    Button("确认删除", role: .destructive) {
+                        store.deleteHomework(hw.id)
+                        dismiss()
+                    }
+                } message: {
+                    Text("确定删除「\(displayHw.title)」吗？操作不可恢复。")
+                }
             } else {
                 Text("记录不存在")
             }
@@ -291,7 +347,7 @@ struct ReviewBookView: View {
     @State private var subjectFilter: String = "全部"
 
     var body: some View {
-        let readingGroups = store.snapshot.articles.filter { $0.pendingErrors.contains { !$0.resolved } }
+        let readingGroups = store.snapshot.articles.filter { !$0.archived && $0.pendingErrors.contains { !$0.resolved } }
         let allMistakes: [MistakeEntry] = store.snapshot.homeworks.flatMap { hw in
             hw.items.enumerated().compactMap { idx, it in
                 it.inMistakeBook ? MistakeEntry(homeworkId: hw.id, subject: hw.subject, homeworkTitle: hw.title, itemIndex: idx, item: it) : nil
@@ -385,7 +441,7 @@ struct ReviewBookView: View {
                                     Text(entry.item.question).font(.system(size: 13, weight: .semibold))
                                     Text("原错答：\(entry.item.userAnswer)").font(.system(size: 12)).foregroundColor(Arco.danger)
                                     Text("正确解：\(entry.item.correctAnswer)").font(.system(size: 12, weight: .semibold)).foregroundColor(Arco.success)
-                                    Text(entry.item.explanation).font(.system(size: 12)).foregroundColor(Arco.textSecondary)
+                                    Text(HomeworkJsonParser.sanitizeExplanationForDisplay(entry.item.explanation)).font(.system(size: 12)).foregroundColor(Arco.textSecondary)
                                 }
                             }
                             if pagedMistakes.total > 0 {
@@ -411,6 +467,7 @@ struct SettingsView: View {
     @State private var testingProvider: String = ""
     @State private var alertMsg: String = ""
     @State private var showAlert: Bool = false
+    @State private var deleteTarget: HomeworkRecord? = nil
     @State private var showImportPicker: Bool = false
 
     var body: some View {
@@ -544,6 +601,20 @@ struct SettingsView: View {
             .alert("提示", isPresented: $showAlert) {
                 Button("好的", role: .cancel) {}
             } message: { Text(alertMsg) }
+            .alert("删除批改记录", isPresented: Binding(
+                get: { deleteTarget != nil },
+                set: { if !$0 { deleteTarget = nil } }
+            )) {
+                Button("取消", role: .cancel) { deleteTarget = nil }
+                Button("确认删除", role: .destructive) {
+                    if let target = deleteTarget {
+                        store.deleteHomework(target.id)
+                    }
+                    deleteTarget = nil
+                }
+            } message: {
+                Text("确定删除「\(deleteTarget?.title ?? "")」吗？关联的复习本错题也会一并移除，不可恢复。")
+            }
         }
     }
 

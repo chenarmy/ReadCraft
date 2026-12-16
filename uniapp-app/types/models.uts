@@ -29,6 +29,7 @@ export type PendingReadingError = {
   summary: string
   resolved: boolean
   lastVerifyAccuracy: number
+  lastRecognizedText: string
 }
 
 export type ReadingSession = {
@@ -57,6 +58,7 @@ export type ArticleItem = {
   content: string
   pages: Array<string>
   status: ArticleStatus
+  archived: boolean
   createdAt: number
   updatedAt: number
   lastPassedAt: number

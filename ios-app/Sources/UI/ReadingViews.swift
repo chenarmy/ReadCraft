@@ -9,25 +9,27 @@ struct ReadingHomeView: View {
     @State private var activeFilter: String = "all"
     @State private var currentPage: Int = 1
     @State private var showCaptureSheet: Bool = false
-    @State private var selectedArticle: ArticleItem? = nil
+    @State private var deleteTarget: ArticleItem? = nil
 
     var body: some View {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let articles = store.snapshot.articles
-        let pendingSentTotal = articles.reduce(0) { $0 + $1.pendingErrors.filter { !$0.resolved }.count }
-        let pendingArtCnt = articles.filter { $0.status != "PASSED" }.count
-        let dueCnt = articles.filter { PaginationEngine.isDueForReview(lastPassedAt: $0.lastPassedAt, reviewStage: $0.reviewStage, nowMs: nowMs) }.count
-        let allSessions = articles.flatMap { $0.sessions }
+        let activeArticles = store.snapshot.articles.filter { !$0.archived }
+        let archivedArticles = store.snapshot.articles.filter { $0.archived }
+        let pendingSentTotal = activeArticles.reduce(0) { $0 + $1.pendingErrors.filter { !$0.resolved }.count }
+        let pendingArtCnt = activeArticles.filter { $0.status != "PASSED" }.count
+        let dueCnt = activeArticles.filter { PaginationEngine.isDueForReview(lastPassedAt: $0.lastPassedAt, reviewStage: $0.reviewStage, nowMs: nowMs) }.count
+        let allSessions = activeArticles.flatMap { $0.sessions }
         let avgAcc = allSessions.isEmpty ? 0 : allSessions.map { $0.accuracy }.reduce(0, +) / allSessions.count
 
-        let filtered = articles.filter { art in
+        let filtered: [ArticleItem] = {
             switch activeFilter {
-            case "pending": return art.status != "PASSED"
-            case "passed": return art.status == "PASSED"
-            case "due": return PaginationEngine.isDueForReview(lastPassedAt: art.lastPassedAt, reviewStage: art.reviewStage, nowMs: nowMs)
-            default: return true
+            case "archived": return archivedArticles
+            case "pending": return activeArticles.filter { $0.status != "PASSED" }
+            case "passed": return activeArticles.filter { $0.status == "PASSED" }
+            case "due": return activeArticles.filter { PaginationEngine.isDueForReview(lastPassedAt: $0.lastPassedAt, reviewStage: $0.reviewStage, nowMs: nowMs) }
+            default: return activeArticles
             }
-        }
+        }()
         let paged = PaginationEngine.paginateList(filtered, page: currentPage, pageSize: store.snapshot.settings.listPageSize, cumulative: true)
 
         NavigationStack {
@@ -54,7 +56,7 @@ struct ReadingHomeView: View {
                                 .cornerRadius(4)
                         }
                         HStack(spacing: 8) {
-                            heroStat("\(articles.count)", "本地文章")
+                            heroStat("\(activeArticles.count)", "在练文章")
                             heroStat("\(pendingSentTotal)", "待验错句")
                             heroStat("\(avgAcc)%", "平均准确度")
                         }
@@ -66,10 +68,11 @@ struct ReadingHomeView: View {
                     // Filter Chips
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            filterChip("all", "全部 (\(articles.count))")
+                            filterChip("all", "全部 (\(activeArticles.count))")
                             filterChip("pending", "待验证 (\(pendingArtCnt))")
                             filterChip("due", "今日复习 (\(dueCnt))")
-                            filterChip("passed", "已通关 (\(articles.count - pendingArtCnt))")
+                            filterChip("passed", "已通关 (\(activeArticles.count - pendingArtCnt))")
+                            filterChip("archived", "已归档 (\(archivedArticles.count))")
                         }
                     }
 
@@ -100,52 +103,78 @@ struct ReadingHomeView: View {
                     ForEach(paged.list) { art in
                         let pendingCnt = art.pendingErrors.filter { !$0.resolved }.count
                         let segCnt = PaginationEngine.buildArticlePages(content: art.content, explicitPages: art.pages, sentencesPerPage: store.snapshot.settings.sentencesPerPage).count
-                        NavigationLink(destination: ArticlePracticeView(articleId: art.id, aiClient: aiClient)) {
-                            ArcoCard {
-                                HStack(alignment: .top) {
-                                    Text(art.title)
-                                        .font(.system(size: 15, weight: .semibold))
-                                        .foregroundColor(Arco.textPrimary)
+                        ArcoCard {
+                            NavigationLink(destination: ArticlePracticeView(articleId: art.id, aiClient: aiClient)) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(alignment: .top) {
+                                        Text(art.title)
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundColor(Arco.textPrimary)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                        Spacer()
+                                        if art.status == "PASSED" {
+                                            ArcoTag(text: "已通关", bg: Arco.successLight, fg: Arco.success)
+                                        } else if pendingCnt > 0 {
+                                            ArcoTag(text: "待验 \(pendingCnt) 句", bg: Arco.warningLight, fg: Arco.warning)
+                                        } else {
+                                            ArcoTag(text: "新录入", bg: Arco.primaryLight, fg: Arco.primary)
+                                        }
+                                    }
+                                    HStack(spacing: 6) {
+                                        ArcoTag(text: art.lang == "ZH" ? "中文" : (art.lang == "EN" ? "英文" : "中英混合"))
+                                        ArcoTag(text: art.tag)
+                                        if segCnt > 1 { ArcoTag(text: "共 \(segCnt) 段", bg: Arco.primaryLight, fg: Arco.primary) }
+                                    }
+                                    Text(art.content)
+                                        .font(.system(size: 12))
+                                        .foregroundColor(Arco.textSecondary)
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
-                                    Spacer()
-                                    if art.status == "PASSED" {
-                                        ArcoTag(text: "已通关", bg: Arco.successLight, fg: Arco.success)
-                                    } else if pendingCnt > 0 {
-                                        ArcoTag(text: "待验 \(pendingCnt) 句", bg: Arco.warningLight, fg: Arco.warning)
-                                    } else {
-                                        ArcoTag(text: "新录入", bg: Arco.primaryLight, fg: Arco.primary)
-                                    }
                                 }
-                                HStack(spacing: 6) {
-                                    ArcoTag(text: art.lang == "ZH" ? "中文" : (art.lang == "EN" ? "英文" : "中英混合"))
-                                    ArcoTag(text: art.tag)
-                                    if segCnt > 1 { ArcoTag(text: "共 \(segCnt) 段", bg: Arco.primaryLight, fg: Arco.primary) }
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider()
+                            HStack(spacing: 8) {
+                                if let latest = art.sessions.last {
+                                    Text("最近 \(latest.accuracy)% · \(art.sessions.count)次")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(Arco.textMuted)
+                                } else {
+                                    Text("尚未开始朗读")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(Arco.textMuted)
                                 }
-                                Text(art.content)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(Arco.textSecondary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                Divider()
-                                HStack {
-                                    if let latest = art.sessions.last {
-                                        Text("最近准确度 \(latest.accuracy)% · 练过 \(art.sessions.count) 次")
-                                            .font(.system(size: 11))
-                                            .foregroundColor(Arco.textMuted)
-                                    } else {
-                                        Text("尚未开始朗读")
-                                            .font(.system(size: 11))
-                                            .foregroundColor(Arco.textMuted)
-                                    }
-                                    Spacer()
-                                    Text(pendingCnt > 0 ? "去复读验证 →" : "开始训练 →")
+                                Spacer()
+                                Button(action: {
+                                    store.setArticleArchived(art.id, archived: !art.archived)
+                                }) {
+                                    Label(art.archived ? "恢复" : "归档", systemImage: art.archived ? "tray.and.arrow.up" : "archivebox")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(Arco.textSecondary)
+                                        .padding(.horizontal, 7).padding(.vertical, 3)
+                                        .background(Arco.fillSubtle)
+                                        .cornerRadius(4)
+                                }
+                                .buttonStyle(.plain)
+                                Button(action: { deleteTarget = art }) {
+                                    Label("删除", systemImage: "trash")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(Arco.danger)
+                                        .padding(.horizontal, 7).padding(.vertical, 3)
+                                        .background(Arco.dangerLight)
+                                        .cornerRadius(4)
+                                }
+                                .buttonStyle(.plain)
+                                NavigationLink(destination: ArticlePracticeView(articleId: art.id, aiClient: aiClient)) {
+                                    Text(pendingCnt > 0 ? "复读 →" : "训练 →")
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundColor(Arco.primary)
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
-                        .buttonStyle(.plain)
                     }
 
                     if paged.total > 0 {
@@ -174,6 +203,20 @@ struct ReadingHomeView: View {
             }
             .sheet(isPresented: $showCaptureSheet) {
                 ArticleCaptureView(aiClient: aiClient, appendToArticle: nil)
+            }
+            .alert("删除文章", isPresented: Binding(
+                get: { deleteTarget != nil },
+                set: { if !$0 { deleteTarget = nil } }
+            )) {
+                Button("取消", role: .cancel) { deleteTarget = nil }
+                Button("确认删除", role: .destructive) {
+                    if let target = deleteTarget {
+                        store.deleteArticle(target.id)
+                    }
+                    deleteTarget = nil
+                }
+            } message: {
+                Text("确定删除《\(deleteTarget?.title ?? "")》吗？相关朗读录音与错句记录将一并移除，不可恢复。")
             }
         }
     }
@@ -546,6 +589,7 @@ struct ArticleCaptureView: View {
 
 struct ArticlePracticeView: View {
     @EnvironmentObject var store: LocalStore
+    @Environment(\.dismiss) private var dismiss
     let articleId: String
     let aiClient: AiClient
     var initialSubTab: Int = 0
@@ -556,6 +600,7 @@ struct ArticlePracticeView: View {
     @State private var isPeeking: Bool = false
     @State private var fontSize: CGFloat = 16
     @State private var showAppendSheet: Bool = false
+    @State private var showDeleteConfirm: Bool = false
 
     @State private var isFullRecording: Bool = false
     @State private var recSentenceIdx: Int = -1
@@ -563,6 +608,10 @@ struct ArticlePracticeView: View {
     @State private var isBusy: Bool = false
     @State private var isAiLoading: Bool = false
     @State private var playingPath: String = ""
+    @State private var ttsActiveKey: String = ""
+    @State private var ttsSlowMode: Bool = false
+    @State private var ttsLoopMode: Bool = false
+    @State private var expandedParaSentIdx: Int = -1
     @State private var editableTranscript: String = ""
     @State private var verifyPage: Int = 1
     @State private var historyPage: Int = 1
@@ -571,6 +620,7 @@ struct ArticlePracticeView: View {
 
     @State private var recorder = WavAudioRecorder()
     @State private var player = WavAudioPlayer()
+    @State private var ttsPlayer = TtsPronunciationPlayer()
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var article: ArticleItem? {
@@ -618,10 +668,22 @@ struct ArticlePracticeView: View {
                 .navigationTitle(art.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .navigationBarTrailing) {
+                    ToolbarItemGroup(placement: .navigationBarTrailing) {
                         Button("+ 追加段") { showAppendSheet = true }
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(Arco.primary)
+                        Button(action: {
+                            store.setArticleArchived(art.id, archived: !art.archived)
+                            alertMsg = art.archived ? "已取消归档" : "已归档到「已归档」分类"
+                            showAlert = true
+                        }) {
+                            Image(systemName: art.archived ? "tray.and.arrow.up" : "archivebox")
+                                .foregroundColor(art.archived ? Arco.primary : Arco.textSecondary)
+                        }
+                        Button(action: { showDeleteConfirm = true }) {
+                            Image(systemName: "trash")
+                                .foregroundColor(Arco.danger)
+                        }
                     }
                 }
                 .sheet(isPresented: $showAppendSheet) {
@@ -633,7 +695,7 @@ struct ArticlePracticeView: View {
                 }
                 .onDisappear {
                     _ = recorder.stop()
-                    player.stop()
+                    stopAllPlayback()
                 }
                 .onReceive(timer) { _ in
                     if isFullRecording || recSentenceIdx >= 0 {
@@ -643,6 +705,16 @@ struct ArticlePracticeView: View {
                 .alert("提示", isPresented: $showAlert) {
                     Button("好的", role: .cancel) {}
                 } message: { Text(alertMsg) }
+                .alert("删除文章", isPresented: $showDeleteConfirm) {
+                    Button("取消", role: .cancel) {}
+                    Button("确认删除", role: .destructive) {
+                        stopAllPlayback()
+                        store.deleteArticle(art.id)
+                        dismiss()
+                    }
+                } message: {
+                    Text("确定删除《\(art.title)》吗？相关朗读录音与错句记录将一并移除，不可恢复。")
+                }
             } else {
                 Text("文章不存在")
             }
@@ -684,8 +756,18 @@ struct ArticlePracticeView: View {
                     Text("全遮").tag(2)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 170)
+                .frame(width: 155)
                 Spacer()
+                let readParaKey = "read_para_\(block.pageIndex)"
+                let isReadingPara = ttsActiveKey == readParaKey
+                Button(action: { toggleTtsPlay(key: readParaKey, text: block.text) }) {
+                    Label(isReadingPara ? "停" : "听读", systemImage: isReadingPara ? "stop.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(isReadingPara ? .white : Arco.primary)
+                        .padding(.horizontal, 7).padding(.vertical, 4)
+                        .background(isReadingPara ? Arco.primary : Arco.primaryLight)
+                        .cornerRadius(5)
+                }
                 Button("A-") { fontSize = max(13, fontSize - 2) }.font(.system(size: 12))
                 Button("A+") { fontSize = min(24, fontSize + 2) }.font(.system(size: 12))
             }
@@ -889,12 +971,23 @@ struct ArticlePracticeView: View {
 
             ForEach(paged.list) { err in
                 let isThisRec = recSentenceIdx == err.sentenceIndex
-                ArcoCard(borderColor: err.resolved ? Arco.success : Arco.warning, bgColor: err.resolved ? Color(red: 250/255, green: 1, blue: 251/255) : .white) {
+                let paraText = (err.pageIndex >= 0 && err.pageIndex < pages.count) ? pages[err.pageIndex].text : art.content
+                let sentTtsKey = "verify_sent_\(err.sentenceIndex)"
+                let paraTtsKey = "verify_para_\(err.sentenceIndex)"
+                let isPlayingSent = ttsActiveKey == sentTtsKey
+                let isPlayingPara = ttsActiveKey == paraTtsKey
+                let isFailed = !err.resolved && !err.lastRecognizedText.isEmpty
+                let isParaExpanded = expandedParaSentIdx == err.sentenceIndex
+
+                ArcoCard(
+                    borderColor: err.resolved ? Arco.success : (isFailed ? Arco.danger : Arco.warning),
+                    bgColor: err.resolved ? Color(red: 250/255, green: 1, blue: 251/255) : .white
+                ) {
                     HStack {
                         ArcoTag(
-                            text: err.resolved ? "已验证通过 (\(err.lastVerifyAccuracy)%)" : "第\(err.pageIndex + 1)段 · 第\(err.sentenceIndex + 1)句",
-                            bg: err.resolved ? Arco.successLight : Arco.warningLight,
-                            fg: err.resolved ? Arco.success : Arco.warning
+                            text: err.resolved ? "已验证通过 (\(err.lastVerifyAccuracy)%)" : (isFailed ? "未通过 (\(err.lastVerifyAccuracy)%) · 第\(err.pageIndex + 1)段第\(err.sentenceIndex + 1)句" : "第\(err.pageIndex + 1)段 · 第\(err.sentenceIndex + 1)句"),
+                            bg: err.resolved ? Arco.successLight : (isFailed ? Arco.dangerLight : Arco.warningLight),
+                            fg: err.resolved ? Arco.success : (isFailed ? Arco.danger : Arco.warning)
                         )
                         Spacer()
                         if err.resolved {
@@ -902,6 +995,7 @@ struct ArticlePracticeView: View {
                                 var updated = art
                                 if let i = updated.pendingErrors.firstIndex(where: { $0.sentenceIndex == err.sentenceIndex }) {
                                     updated.pendingErrors[i].resolved = false
+                                    updated.pendingErrors[i].lastRecognizedText = ""
                                     updated.status = "PRACTICING"
                                     store.upsertArticle(updated)
                                 }
@@ -909,12 +1003,115 @@ struct ArticlePracticeView: View {
                         }
                     }
                     Text(err.text).font(.system(size: 14, weight: .semibold))
-                    Text(err.resolved ? "错处已修复" : "上次错处：\(err.summary)")
+                    Text(err.resolved ? "错处已修复" : "读错提示：\(err.summary)")
                         .font(.system(size: 12))
                         .foregroundColor(err.resolved ? Arco.success : Arco.danger)
+
+                    if isFailed {
+                        let verifyDiff = ReadingDiffEngine.computeDiff(expectedText: err.text, actualText: err.lastRecognizedText)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("未达合格线（\(err.lastVerifyAccuracy)% < \(settings.passThreshold)%）· 错误位置对照")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(Arco.danger)
+                            HStack(spacing: 8) {
+                                Text("绿=正确").font(.system(size: 10)).foregroundColor(Arco.success)
+                                Text("红删=漏读").font(.system(size: 10)).foregroundColor(Arco.danger)
+                                Text("橙=错读").font(.system(size: 10)).foregroundColor(Arco.warning)
+                                Text("青=多读").font(.system(size: 10)).foregroundColor(Arco.cyan)
+                            }
+                            Text(buildDiffAttributed(verifyDiff))
+                                .font(.system(size: 13))
+                                .lineSpacing(4)
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.white)
+                                .cornerRadius(6)
+                            Text("你刚刚读作：\(err.lastRecognizedText)")
+                                .font(.system(size: 11))
+                                .foregroundColor(Arco.textSecondary)
+                        }
+                        .padding(9)
+                        .background(Arco.dangerLight)
+                        .cornerRadius(8)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(red: 253/255, green: 194/255, blue: 184/255), lineWidth: 1))
+                    }
+
                     if !err.resolved {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Button(action: { toggleTtsPlay(key: sentTtsKey, text: err.text) }) {
+                                    Label(isPlayingSent ? "停止本句" : "听本句读音", systemImage: isPlayingSent ? "stop.fill" : "speaker.wave.2.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(isPlayingSent ? .white : Arco.primary)
+                                        .frame(maxWidth: .infinity).padding(.vertical, 7)
+                                        .background(isPlayingSent ? Arco.primary : Arco.primaryLight)
+                                        .cornerRadius(6)
+                                }
+                                Button(action: { toggleTtsPlay(key: paraTtsKey, text: paraText) }) {
+                                    Label(isPlayingPara ? "停止本段" : "听本段读音", systemImage: isPlayingPara ? "stop.fill" : "speaker.wave.2")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(isPlayingPara ? .white : Arco.textPrimary)
+                                        .frame(maxWidth: .infinity).padding(.vertical, 7)
+                                        .background(isPlayingPara ? Arco.primary : Color.white)
+                                        .cornerRadius(6)
+                                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(isPlayingPara ? Arco.primary : Arco.borderStrong, lineWidth: 1))
+                                }
+                            }
+                            HStack(spacing: 6) {
+                                Button(action: { ttsSlowMode.toggle() }) {
+                                    Label(ttsSlowMode ? "慢速 0.7x" : "常速", systemImage: "gauge.medium")
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundColor(ttsSlowMode ? Arco.primary : Arco.textSecondary)
+                                        .padding(.horizontal, 7).padding(.vertical, 4)
+                                        .background(ttsSlowMode ? Arco.primaryLight : Color.white)
+                                        .cornerRadius(5)
+                                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(ttsSlowMode ? Arco.primaryBorder : Arco.border, lineWidth: 1))
+                                }
+                                Button(action: {
+                                    ttsLoopMode.toggle()
+                                    ttsPlayer.updateLoop(ttsLoopMode)
+                                }) {
+                                    Label(ttsLoopMode ? "循环播放:开" : "循环播放", systemImage: "repeat")
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundColor(ttsLoopMode ? Arco.primary : Arco.textSecondary)
+                                        .padding(.horizontal, 7).padding(.vertical, 4)
+                                        .background(ttsLoopMode ? Arco.primaryLight : Color.white)
+                                        .cornerRadius(5)
+                                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(ttsLoopMode ? Arco.primaryBorder : Arco.border, lineWidth: 1))
+                                }
+                                Spacer()
+                                Button(action: {
+                                    expandedParaSentIdx = isParaExpanded ? -1 : err.sentenceIndex
+                                }) {
+                                    Label(isParaExpanded ? "收起段落" : "查看所在段落", systemImage: isParaExpanded ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(Arco.primary)
+                                }
+                            }
+                            if isParaExpanded {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("第 \(err.pageIndex + 1) 段完整原文：")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(Arco.textMuted)
+                                    Text(paraText)
+                                        .font(.system(size: 12))
+                                        .lineSpacing(4)
+                                        .foregroundColor(Arco.textPrimary)
+                                }
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.white)
+                                .cornerRadius(6)
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Arco.border, lineWidth: 1))
+                            }
+                        }
+                        .padding(8)
+                        .background(Arco.fillSubtle)
+                        .cornerRadius(8)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Arco.border, lineWidth: 1))
+
                         Button(action: { toggleSentenceRecord(art: art, pages: pages, sentenceIdx: err.sentenceIndex) }) {
-                            Label(isThisRec ? "停止并验证 (\(formatSec(recordSec)))" : "录音复读验证此句", systemImage: isThisRec ? "stop.fill" : "mic.fill")
+                            Label(isThisRec ? "停止并验证 (\(formatSec(recordSec)))" : (isFailed ? "再次录音复读验证此句" : "录音复读验证此句"), systemImage: isThisRec ? "stop.fill" : "mic.fill")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(.white)
                                 .frame(maxWidth: .infinity).padding(.vertical, 9)
@@ -965,7 +1162,7 @@ struct ArticlePracticeView: View {
             isFullRecording = false
             if let u = url { processWav(art: art, pages: pages, wavURL: u, durationSec: dur, targetSentenceIdx: -1) }
         } else {
-            player.stop(); playingPath = ""
+            stopAllPlayback()
             recordSec = 0
             recorder.start(outputURL: store.newAudioURL()) { ok, err in
                 if ok { isFullRecording = true }
@@ -980,12 +1177,33 @@ struct ArticlePracticeView: View {
             recSentenceIdx = -1
             if let u = url { processWav(art: art, pages: pages, wavURL: u, durationSec: dur, targetSentenceIdx: sentenceIdx) }
         } else {
-            player.stop(); playingPath = ""
+            stopAllPlayback()
             recordSec = 0
             recorder.start(outputURL: store.newAudioURL()) { ok, err in
                 if ok { recSentenceIdx = sentenceIdx }
                 else { alertMsg = err ?? "无法启动录音"; showAlert = true }
             }
+        }
+    }
+
+    private func stopAllPlayback() {
+        player.stop()
+        playingPath = ""
+        ttsPlayer.stop()
+        ttsActiveKey = ""
+    }
+
+    private func toggleTtsPlay(key: String, text: String) {
+        if ttsActiveKey == key {
+            ttsPlayer.stop()
+            ttsActiveKey = ""
+            return
+        }
+        player.stop()
+        playingPath = ""
+        let lang = ReadingDiffEngine.detectLanguage(text)
+        ttsPlayer.speak(key: key, text: text, lang: lang, slow: ttsSlowMode, loop: ttsLoopMode) { active in
+            ttsActiveKey = active
         }
     }
 
@@ -1005,14 +1223,22 @@ struct ArticlePracticeView: View {
                         var updated = art
                         if let i = updated.pendingErrors.firstIndex(where: { $0.sentenceIndex == targetSentenceIdx }) {
                             let d = ReadingDiffEngine.computeDiff(expectedText: updated.pendingErrors[i].text, actualText: recognized)
+                            let passedThis = d.accuracy >= settings.passThreshold
+                            let errSummary = ReadingDiffEngine.summarizeDiffErrors(d)
                             updated.pendingErrors[i].lastVerifyAccuracy = d.accuracy
-                            if d.accuracy >= settings.passThreshold { updated.pendingErrors[i].resolved = true }
+                            if passedThis {
+                                updated.pendingErrors[i].resolved = true
+                                updated.pendingErrors[i].lastRecognizedText = ""
+                            } else {
+                                updated.pendingErrors[i].lastRecognizedText = recognized
+                                updated.pendingErrors[i].summary = errSummary
+                            }
                             let segs = PaginationEngine.computeSegmentProgressList(pageCount: pages.count, sessions: updated.sessions, pendingErrors: updated.pendingErrors, passThreshold: settings.passThreshold)
                             if !segs.isEmpty && segs.allSatisfy({ $0.passed }) {
                                 updated.status = "PASSED"; updated.lastPassedAt = now; updated.reviewStage += 1
                             }
                             store.upsertArticle(updated)
-                            alertMsg = d.accuracy >= settings.passThreshold ? "该句验证通过 (\(d.accuracy)%)" : "准确度 \(d.accuracy)% 未达标，请再试"
+                            alertMsg = passedThis ? "该句验证通过 (\(d.accuracy)%)" : "未通过 (\(d.accuracy)% < \(settings.passThreshold)%)：\(errSummary)\n可点击「听本句读音」或「听本段读音」反复跟读。"
                             showAlert = true
                         }
                         return

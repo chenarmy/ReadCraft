@@ -1,24 +1,192 @@
 /**
- * 安全提取大模型返回内容中的 JSON 字符串（兼容 Markdown 代码块包裹或前后空白）
+ * 安全提取大模型返回内容中的 JSON 字符串（兼容 Markdown 代码块包裹或前后说明文字）
  */
 export function extractJsonText(raw: string): string {
   let text = raw.trim()
-  if (text.startsWith('```json')) {
-    text = text.substring(7)
-  } else if (text.startsWith('```')) {
-    text = text.substring(3)
+  const fenceStart = text.indexOf('```')
+  if (fenceStart >= 0) {
+    let bodyStart = fenceStart + 3
+    if (text.substring(bodyStart, bodyStart + 4).toLowerCase() == 'json') {
+      bodyStart = bodyStart + 4
+    }
+    const fenceEnd = text.indexOf('```', bodyStart)
+    if (fenceEnd > bodyStart) {
+      text = text.substring(bodyStart, fenceEnd).trim()
+    } else {
+      text = text.substring(bodyStart).trim()
+    }
   }
-  if (text.endsWith('```')) {
-    text = text.substring(0, text.length - 3)
-  }
-  text = text.trim()
 
   const firstObj = text.indexOf('{')
-  const lastObj = text.lastIndexOf('}')
-  if (firstObj >= 0 && lastObj > firstObj) {
-    return text.substring(firstObj, lastObj + 1)
+  const firstArr = text.indexOf('[')
+  let start = -1
+  if (firstObj >= 0 && firstArr >= 0) {
+    start = firstObj < firstArr ? firstObj : firstArr
+  } else if (firstObj >= 0) {
+    start = firstObj
+  } else if (firstArr >= 0) {
+    start = firstArr
   }
-  return text
+  if (start < 0) {
+    return text
+  }
+  const closeChar = text.charAt(start) == '{' ? '}' : ']'
+  const end = text.lastIndexOf(closeChar)
+  if (end > start) {
+    return text.substring(start, end + 1)
+  }
+  return text.substring(start)
+}
+
+function isHexChar(ch: string): boolean {
+  return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+}
+
+function startsWithAt(src: string, prefix: string, idx: number): boolean {
+  if (idx + prefix.length > src.length) return false
+  return src.substring(idx, idx + prefix.length) == prefix
+}
+
+/**
+ * 修复大模型 JSON 中常见的非标准转义（如 LaTeX \frac、\times、\sqrt）、未转义换行和尾逗号
+ */
+export function repairJsonText(input: string): string {
+  let out = ''
+  let inString = false
+  let i = 0
+  while (i < input.length) {
+    const ch = input.charAt(i)
+    if (!inString) {
+      if (ch == '"') inString = true
+      out = out + ch
+      i++
+      continue
+    }
+    if (ch == '"') {
+      inString = false
+      out = out + ch
+      i++
+    } else if (ch == '\n') {
+      out = out + '\\n'
+      i++
+    } else if (ch == '\r') {
+      i++
+    } else if (ch == '\t') {
+      out = out + '\\t'
+      i++
+    } else if (ch == '\\') {
+      if (i + 1 >= input.length) {
+        out = out + '\\\\'
+        i++
+      } else {
+        const next = input.charAt(i + 1)
+        const isLatex =
+          (next == 'f' && startsWithAt(input, '\\frac', i)) ||
+          (next == 't' && (startsWithAt(input, '\\times', i) || startsWithAt(input, '\\text', i) || startsWithAt(input, '\\theta', i) || startsWithAt(input, '\\tau', i))) ||
+          (next == 'b' && (startsWithAt(input, '\\beta', i) || startsWithAt(input, '\\bar', i))) ||
+          (next == 'r' && (startsWithAt(input, '\\right', i) || startsWithAt(input, '\\rho', i))) ||
+          (next == 'n' && (startsWithAt(input, '\\nabla', i) || startsWithAt(input, '\\neq', i) || startsWithAt(input, '\\nu', i)))
+        const validSimple = next == '"' || next == '\\' || next == '/' ||
+          next == 'b' || next == 'f' || next == 'n' || next == 'r' || next == 't'
+        let validUnicode = false
+        if (next == 'u' && i + 5 < input.length) {
+          validUnicode = isHexChar(input.charAt(i + 2)) &&
+            isHexChar(input.charAt(i + 3)) &&
+            isHexChar(input.charAt(i + 4)) &&
+            isHexChar(input.charAt(i + 5))
+        }
+        if (!isLatex && (validSimple || validUnicode)) {
+          out = out + '\\' + next
+          i = i + 2
+        } else {
+          out = out + '\\\\'
+          i++
+        }
+      }
+    } else {
+      out = out + ch
+      i++
+    }
+  }
+  return out.replace(/,\s*([}\]])/g, '$1')
+}
+
+export function looksLikeJsonText(text: string): boolean {
+  const t = text.trim()
+  if (t.startsWith('{') || t.startsWith('[') || t.toLowerCase().startsWith('```json')) {
+    return true
+  }
+  if (t.indexOf('"items"') >= 0 && t.indexOf('"explanation"') >= 0) {
+    return true
+  }
+  if (t.indexOf('"question"') >= 0 && t.indexOf('"correctAnswer"') >= 0) {
+    return true
+  }
+  return false
+}
+
+export function extractJsonStringField(text: string, fieldName: string): string {
+  const token = `"${fieldName}"`
+  const keyIdx = text.indexOf(token)
+  if (keyIdx < 0) return ''
+  const colonIdx = text.indexOf(':', keyIdx + token.length)
+  if (colonIdx < 0) return ''
+  let i = colonIdx + 1
+  while (i < text.length && (text.charAt(i) == ' ' || text.charAt(i) == '\n' || text.charAt(i) == '\t')) {
+    i++
+  }
+  if (i >= text.length || text.charAt(i) != '"') return ''
+  i++
+  let out = ''
+  let escaped = false
+  while (i < text.length) {
+    const ch = text.charAt(i)
+    if (escaped) {
+      if (ch == 'n') out = out + '\n'
+      else if (ch == 't') out = out + '\t'
+      else out = out + ch
+      escaped = false
+    } else if (ch == '\\') {
+      escaped = true
+    } else if (ch == '"') {
+      break
+    } else {
+      out = out + ch
+    }
+    i++
+  }
+  return out.trim()
+}
+
+/**
+ * 兜底格式化：绝不将原始 JSON 原样展示给用户
+ */
+export function formatReadableHomeworkFallback(raw: string): string {
+  let cleaned = raw.trim()
+  if (cleaned.toLowerCase().startsWith('```json')) {
+    cleaned = cleaned.substring(7)
+  } else if (cleaned.startsWith('```')) {
+    cleaned = cleaned.substring(3)
+  }
+  if (cleaned.endsWith('```')) {
+    cleaned = cleaned.substring(0, cleaned.length - 3)
+  }
+  cleaned = cleaned.trim()
+
+  const sum = extractJsonStringField(cleaned, 'summary')
+  const exp = extractJsonStringField(cleaned, 'explanation')
+  if (sum.length > 0 && exp.length > 0) {
+    return `${sum}\n\n${exp}`
+  }
+  if (exp.length > 0) return exp
+  if (sum.length > 0) return sum
+
+  return cleaned
+    .replace(/[{}\[\]]/g, '')
+    .replace(/"(\w+)"\s*:\s*/g, '$1：')
+    .replace(/"/g, '')
+    .replace(/,\s*\n/g, '\n')
+    .trim()
 }
 
 /**

@@ -54,15 +54,7 @@ final class AiClient {
     }
 
     private func extractJsonBlock(_ raw: String) -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix("```json") { text = String(text.dropFirst(7)) }
-        else if text.hasPrefix("```") { text = String(text.dropFirst(3)) }
-        if text.hasSuffix("```") { text = String(text.dropLast(3)) }
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let first = text.firstIndex(of: "{"), let last = text.lastIndex(of: "}"), first < last {
-            return String(text[first...last])
-        }
-        return text
+        HomeworkJsonParser.extractJsonBlock(raw)
     }
 
     private func guessMime(_ filename: String) -> String {
@@ -269,21 +261,21 @@ final class AiClient {
 
     func gradeHomework(settings: AppSettings, imageURL: URL, channel: String, subjectHint: String) async throws -> HomeworkGradeResult {
         let effSub = subjectHint == "自动识别" ? "综合学科" : subjectHint
-        let schema = "请严格返回合法 JSON：{\"subject\":\"学科名\",\"title\":\"作业简短标题\",\"summary\":\"总体评价与对错统计\",\"items\":[{\"no\":\"第 1 题\",\"question\":\"题干摘要\",\"userAnswer\":\"学生手写答案\",\"correctAnswer\":\"参考答案\",\"status\":\"CORRECT或WRONG或PARTIAL\",\"explanation\":\"清晰分步解析\",\"knowledge\":\"知识点\"}]}。"
+        let schema = "请严格只返回纯 JSON 对象，不要包含 Markdown 代码块或任何额外说明；所有字段必须为纯文本字符串，数学符号请使用普通字符（如 ×、÷、√、²、1/2），不要使用未转义的 LaTeX 反斜杠。格式：{\"subject\":\"学科名\",\"title\":\"作业简短标题\",\"summary\":\"总体评价与对错统计\",\"items\":[{\"no\":\"第 1 题\",\"question\":\"题干摘要\",\"userAnswer\":\"学生手写答案\",\"correctAnswer\":\"参考答案\",\"status\":\"CORRECT或WRONG或PARTIAL\",\"explanation\":\"清晰分步解析\",\"knowledge\":\"知识点\"}]}"
 
         if channel == "ocr_reason" {
             let ocrRes = try await recognizeFileOcr(profile: settings.deepseek, fileURL: imageURL, purpose: "rich_layout_recognition")
             let tp = resolveProfile(settings: settings, routeKey: settings.routeText)
             let sys = "你是严谨耐心的全科作业批改老师。当前学科提示：\(subjectHint)。"
             let user = "以下是作业图片 OCR 识别出的内容，请逐题批改并指出错因：\n\n\(ocrRes.fullText)\n\n\(schema)"
-            let raw = try await callChatText(profile: tp, systemPrompt: sys, userPrompt: user, maxTokens: 3000)
-            return parseHomework(raw: raw, fallbackSubject: effSub, ocrText: ocrRes.fullText, modelUsed: "DeepSeek OCR + \(tp.name)(\(tp.textModel))")
+            let raw = try await callChatText(profile: tp, systemPrompt: sys, userPrompt: user, maxTokens: 4096)
+            return HomeworkJsonParser.parseHomework(raw: raw, fallbackSubject: effSub, ocrText: ocrRes.fullText, modelUsed: "DeepSeek OCR + \(tp.name)(\(tp.textModel))")
         } else {
             let vp = resolveProfile(settings: settings, routeKey: settings.routeVision)
             let sys = "你是严谨耐心的全科作业批改老师。请仔细查看作业图片中的印刷题干与手写答案，逐题判断对错。学科提示：\(subjectHint)。"
             let user = "请逐题批改图片中的作业并给出分步解析。\(schema)"
-            let raw = try await callChatVision(profile: vp, imageURL: imageURL, systemPrompt: sys, userPrompt: user, maxTokens: 3000)
-            return parseHomework(raw: raw, fallbackSubject: effSub, ocrText: "", modelUsed: "\(vp.name)(\(vp.visionModel))")
+            let raw = try await callChatVision(profile: vp, imageURL: imageURL, systemPrompt: sys, userPrompt: user, maxTokens: 4096)
+            return HomeworkJsonParser.parseHomework(raw: raw, fallbackSubject: effSub, ocrText: "", modelUsed: "\(vp.name)(\(vp.visionModel))")
         }
     }
 
@@ -292,50 +284,411 @@ final class AiClient {
         _ = try await callChatText(profile: profile, systemPrompt: "Reply OK only.", userPrompt: "ping", maxTokens: 16)
         return Int(Date().timeIntervalSince(start) * 1000)
     }
+}
 
-    private func parseHomework(raw: String, fallbackSubject: String, ocrText: String, modelUsed: String) -> HomeworkGradeResult {
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let jsonStr = extractJsonBlock(raw)
-        if let obj = try? JSONSerialization.jsonObject(with: Data(jsonStr.utf8)) as? [String: Any],
-           let rawItems = obj["items"] as? [[String: Any]], !rawItems.isEmpty {
-            let subject = (obj["subject"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? fallbackSubject
-            let title = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "\(subject)作业批改"
-            let summary = (obj["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "批改完成，请逐题核对解析。"
-            let items: [HomeworkQuestionItem] = rawItems.enumerated().map { idx, it in
-                let stRaw = ((it["status"] as? String) ?? "WRONG").uppercased()
-                let status = (stRaw == "CORRECT" || stRaw == "PARTIAL") ? stRaw : "WRONG"
-                return HomeworkQuestionItem(
-                    id: "hwi_\(now)_\(idx)",
-                    no: (it["no"] as? String)?.nilIfEmpty ?? "第 \(idx + 1) 题",
-                    question: (it["question"] as? String) ?? "",
-                    userAnswer: (it["userAnswer"] as? String)?.nilIfEmpty ?? "未识别到作答",
-                    correctAnswer: (it["correctAnswer"] as? String) ?? "",
-                    status: status,
-                    explanation: (it["explanation"] as? String) ?? "",
-                    knowledge: (it["knowledge"] as? String)?.nilIfEmpty ?? subject
-                )
-            }
-            return HomeworkGradeResult(subject: subject, title: title, summary: summary, ocrText: ocrText, modelUsed: modelUsed, items: items)
+enum HomeworkJsonParser {
+    static func extractJsonBlock(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let regex = try? NSRegularExpression(pattern: "```(?:json|JSON)?\\s*([\\s\\S]*?)```", options: []),
+           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           let r = Range(match.range(at: 1), in: text) {
+            text = String(text[r]).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            if text.lowercased().hasPrefix("```json") { text = String(text.dropFirst(7)) }
+            else if text.hasPrefix("```") { text = String(text.dropFirst(3)) }
+            if text.hasSuffix("```") { text = String(text.dropLast(3)) }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        let firstObj = text.firstIndex(of: "{")
+        let firstArr = text.firstIndex(of: "[")
+        let start: String.Index?
+        if let fo = firstObj, let fa = firstArr {
+            start = min(fo, fa)
+        } else {
+            start = firstObj ?? firstArr
+        }
+        guard let s = start else { return text }
+        let closeChar: Character = text[s] == "{" ? "}" : "]"
+        if let end = text.lastIndex(of: closeChar), end > s {
+            return String(text[s...end])
+        }
+        return String(text[s...])
+    }
+
+    static func repairJsonString(_ input: String) -> String {
+        let chars = Array(input)
+        var out = ""
+        out.reserveCapacity(chars.count + 32)
+        var inString = false
+        var i = 0
+
+        func startsWithCmd(_ cmd: String, at idx: Int) -> Bool {
+            let cmdChars = Array(cmd)
+            guard idx + cmdChars.count <= chars.count else { return false }
+            for k in 0..<cmdChars.count {
+                if chars[idx + k] != cmdChars[k] { return false }
+            }
+            return true
+        }
+
+        while i < chars.count {
+            let ch = chars[i]
+            if !inString {
+                if ch == "\"" { inString = true }
+                out.append(ch)
+                i += 1
+                continue
+            }
+            if ch == "\"" {
+                inString = false
+                out.append(ch)
+                i += 1
+            } else if ch == "\n" {
+                out.append("\\n")
+                i += 1
+            } else if ch == "\r" {
+                i += 1
+            } else if ch == "\t" {
+                out.append("\\t")
+                i += 1
+            } else if ch == "\\" {
+                if i + 1 >= chars.count {
+                    out.append("\\\\")
+                    i += 1
+                } else {
+                    let next = chars[i + 1]
+                    let isLatex =
+                        (next == "f" && startsWithCmd("\\frac", at: i)) ||
+                        (next == "t" && (startsWithCmd("\\times", at: i) || startsWithCmd("\\text", at: i) || startsWithCmd("\\theta", at: i) || startsWithCmd("\\tau", at: i))) ||
+                        (next == "b" && (startsWithCmd("\\beta", at: i) || startsWithCmd("\\bar", at: i))) ||
+                        (next == "r" && (startsWithCmd("\\right", at: i) || startsWithCmd("\\rho", at: i))) ||
+                        (next == "n" && (startsWithCmd("\\nabla", at: i) || startsWithCmd("\\neq", at: i) || startsWithCmd("\\nu", at: i)))
+                    let validSimple = next == "\"" || next == "\\" || next == "/" || next == "b" || next == "f" || next == "n" || next == "r" || next == "t"
+                    var validUnicode = false
+                    if next == "u" && i + 5 < chars.count {
+                        let hexSet = CharacterSet(charactersIn: "0123456789abcdefABCDEF")
+                        validUnicode = (2...5).allSatisfy { offset in
+                            chars[i + offset].unicodeScalars.allSatisfy { hexSet.contains($0) }
+                        }
+                    }
+                    if !isLatex && (validSimple || validUnicode) {
+                        out.append("\\")
+                        out.append(next)
+                        i += 2
+                    } else {
+                        out.append("\\\\")
+                        i += 1
+                    }
+                }
+            } else {
+                out.append(ch)
+                i += 1
+            }
+        }
+        if let trailingComma = try? NSRegularExpression(pattern: ",\\s*([}\\]])", options: []) {
+            let range = NSRange(out.startIndex..., in: out)
+            return trailingComma.stringByReplacingMatches(in: out, range: range, withTemplate: "$1")
+        }
+        return out
+    }
+
+    static func parseHomework(
+        raw: String,
+        fallbackSubject: String,
+        ocrText: String,
+        modelUsed: String,
+        now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> HomeworkGradeResult {
+        let candidate = extractJsonBlock(raw)
+        let repaired = repairJsonString(candidate)
+
+        if let res = parseJsonToResult(candidate, fallbackSubject: fallbackSubject, ocrText: ocrText, modelUsed: modelUsed, now: now) {
+            return res
+        }
+        if let res = parseJsonToResult(repaired, fallbackSubject: fallbackSubject, ocrText: ocrText, modelUsed: modelUsed, now: now) {
+            return res
+        }
+        if let salvaged = salvageTruncatedJson(repaired, fallbackSubject: fallbackSubject, ocrText: ocrText, modelUsed: modelUsed, now: now) {
+            return salvaged
+        }
+
+        let readable = formatReadableFallback(raw)
         return HomeworkGradeResult(
             subject: fallbackSubject,
             title: "\(fallbackSubject)作业批改结果",
-            summary: "已保留模型完整批改内容",
+            summary: "已完成智能批改，请核对下方解析内容。",
             ocrText: ocrText,
             modelUsed: modelUsed,
             items: [
                 HomeworkQuestionItem(
                     id: "hwi_\(now)_0",
                     no: "完整批改报告",
-                    question: "详见下方解析",
+                    question: "本次作业批改汇总",
                     userAnswer: "-",
                     correctAnswer: "-",
                     status: "PARTIAL",
-                    explanation: raw,
+                    explanation: readable,
                     knowledge: fallbackSubject
                 )
             ]
         )
+    }
+
+    static func rescueRecordIfNeeded(_ record: HomeworkRecord) -> HomeworkRecord {
+        if record.items.count == 1 {
+            let exp = record.items[0].explanation.trimmingCharacters(in: .whitespacesAndNewlines)
+            if looksLikeJsonPayload(exp) {
+                let parsed = parseHomework(
+                    raw: exp,
+                    fallbackSubject: record.subject,
+                    ocrText: record.ocrText,
+                    modelUsed: record.modelUsed,
+                    now: record.createdAt
+                )
+                var copy = record
+                if !parsed.subject.isEmpty { copy.subject = parsed.subject }
+                if !parsed.title.isEmpty { copy.title = parsed.title }
+                if !parsed.summary.isEmpty { copy.summary = parsed.summary }
+                copy.items = parsed.items
+                return copy
+            }
+        }
+        var copy = record
+        copy.summary = sanitizeExplanationForDisplay(record.summary)
+        copy.items = record.items.map { item in
+            var q = item
+            q.explanation = sanitizeExplanationForDisplay(item.explanation)
+            return q
+        }
+        return copy
+    }
+
+    static func sanitizeExplanationForDisplay(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "" }
+        if !looksLikeJsonPayload(trimmed) { return trimmed }
+
+        let extracted = extractJsonBlock(trimmed)
+        let repaired = repairJsonString(extracted)
+        if let data = extracted.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) {
+            let formatted = formatAnyHumanReadable(obj)
+            if !formatted.isEmpty { return formatted }
+        }
+        if let data = repaired.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) {
+            let formatted = formatAnyHumanReadable(obj)
+            if !formatted.isEmpty { return formatted }
+        }
+        return formatReadableFallback(trimmed)
+    }
+
+    private static func looksLikeJsonPayload(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasPrefix("{") || t.hasPrefix("[") || t.lowercased().hasPrefix("```json") ||
+            (t.contains("\"items\"") && t.contains("\"explanation\"")) ||
+            (t.contains("\"question\"") && t.contains("\"correctAnswer\""))
+    }
+
+    private static func parseJsonToResult(
+        _ jsonText: String,
+        fallbackSubject: String,
+        ocrText: String,
+        modelUsed: String,
+        now: Int64
+    ) -> HomeworkGradeResult? {
+        guard let data = jsonText.data(using: .utf8),
+              let anyObj = try? JSONSerialization.jsonObject(with: data) else {
+            return nil
+        }
+        if let obj = anyObj as? [String: Any] {
+            let subject = firstReadable(obj, keys: ["subject"], defaultVal: fallbackSubject)
+            let title = firstReadable(obj, keys: ["title"], defaultVal: "\(subject)作业批改")
+            let summary = firstReadable(obj, keys: ["summary"], defaultVal: "批改完成，请逐题核对解析。")
+            let rawItems = (obj["items"] ?? obj["questions"] ?? obj["results"] ?? obj["problems"]) as? [[String: Any]] ?? []
+            let items = rawItems.enumerated().map { idx, it in
+                parseSingleItem(it, idx: idx, subject: subject, now: now)
+            }
+            if !items.isEmpty {
+                return HomeworkGradeResult(subject: subject, title: title, summary: summary, ocrText: ocrText, modelUsed: modelUsed, items: items)
+            }
+            if obj["question"] != nil || obj["explanation"] != nil || obj["analysis"] != nil {
+                return HomeworkGradeResult(subject: subject, title: title, summary: summary, ocrText: ocrText, modelUsed: modelUsed, items: [parseSingleItem(obj, idx: 0, subject: subject, now: now)])
+            }
+        } else if let arr = anyObj as? [[String: Any]], !arr.isEmpty {
+            let items = arr.enumerated().map { idx, it in
+                parseSingleItem(it, idx: idx, subject: fallbackSubject, now: now)
+            }
+            return HomeworkGradeResult(subject: fallbackSubject, title: "\(fallbackSubject)作业批改", summary: "批改完成，共识别 \(items.count) 题。", ocrText: ocrText, modelUsed: modelUsed, items: items)
+        }
+        return nil
+    }
+
+    private static func parseSingleItem(_ it: [String: Any], idx: Int, subject: String, now: Int64) -> HomeworkQuestionItem {
+        let stRaw = firstReadable(it, keys: ["status"], defaultVal: "WRONG").uppercased()
+        let status: String
+        if stRaw.contains("CORRECT") || stRaw == "RIGHT" || stRaw == "PASS" || stRaw == "正确" {
+            status = "CORRECT"
+        } else if stRaw.contains("PARTIAL") || stRaw.contains("HALF") || stRaw.contains("部分") {
+            status = "PARTIAL"
+        } else {
+            status = "WRONG"
+        }
+        let rawExp = firstReadable(it, keys: ["explanation", "analysis", "reason", "detail", "solution"], defaultVal: "")
+        let cleanExp = sanitizeExplanationForDisplay(rawExp).nilIfEmpty ?? "请核对参考答案与解题步骤。"
+        return HomeworkQuestionItem(
+            id: "hwi_\(now)_\(idx)",
+            no: firstReadable(it, keys: ["no", "number", "index"], defaultVal: "第 \(idx + 1) 题"),
+            question: firstReadable(it, keys: ["question", "stem", "title", "content"], defaultVal: "第 \(idx + 1) 题"),
+            userAnswer: firstReadable(it, keys: ["userAnswer", "user_answer", "studentAnswer", "student_answer"], defaultVal: "未识别到作答"),
+            correctAnswer: firstReadable(it, keys: ["correctAnswer", "correct_answer", "answer", "referenceAnswer"], defaultVal: "-"),
+            status: status,
+            explanation: cleanExp,
+            knowledge: firstReadable(it, keys: ["knowledge", "knowledgePoint", "topic"], defaultVal: subject)
+        )
+    }
+
+    private static func salvageTruncatedJson(
+        _ text: String,
+        fallbackSubject: String,
+        ocrText: String,
+        modelUsed: String,
+        now: Int64
+    ) -> HomeworkGradeResult? {
+        let subject = extractFieldByRegex(text, field: "subject").nilIfEmpty ?? fallbackSubject
+        let title = extractFieldByRegex(text, field: "title").nilIfEmpty ?? "\(subject)作业批改"
+        let summary = extractFieldByRegex(text, field: "summary").nilIfEmpty ?? "批改完成，已解析出以下题目。"
+
+        let keyCandidates = ["\"items\"", "\"questions\"", "\"results\""]
+        guard let keyRange = keyCandidates.compactMap({ text.range(of: $0) }).first,
+              let arrStart = text[keyRange.upperBound...].firstIndex(of: "[") else {
+            return nil
+        }
+
+        let tail = Array(text[text.index(after: arrStart)...])
+        var items: [HomeworkQuestionItem] = []
+        var depth = 0
+        var objStart = -1
+        var inStr = false
+        var escaped = false
+
+        for (i, ch) in tail.enumerated() {
+            if inStr {
+                if escaped { escaped = false }
+                else if ch == "\\" { escaped = true }
+                else if ch == "\"" { inStr = false }
+            } else {
+                if ch == "\"" {
+                    inStr = true
+                } else if ch == "{" {
+                    if depth == 0 { objStart = i }
+                    depth += 1
+                } else if ch == "}" {
+                    if depth > 0 {
+                        depth -= 1
+                        if depth == 0 && objStart >= 0 {
+                            let chunk = String(tail[objStart...i])
+                            if let data = chunk.data(using: .utf8),
+                               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                                items.append(parseSingleItem(obj, idx: items.count, subject: subject, now: now))
+                            }
+                            objStart = -1
+                        }
+                    }
+                } else if ch == "]" && depth == 0 {
+                    break
+                }
+            }
+        }
+        return items.isEmpty ? nil : HomeworkGradeResult(subject: subject, title: title, summary: summary, ocrText: ocrText, modelUsed: modelUsed, items: items)
+    }
+
+    private static func extractFieldByRegex(_ text: String, field: String) -> String {
+        let pattern = "\"\(field)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []),
+              let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let r = Range(m.range(at: 1), in: text) else {
+            return ""
+        }
+        return String(text[r])
+            .replacingOccurrences(of: "\\n", with: "\n")
+            .replacingOccurrences(of: "\\\"", with: "\"")
+            .replacingOccurrences(of: "\\\\", with: "\\")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func formatAnyHumanReadable(_ val: Any) -> String {
+        if val is NSNull { return "" }
+        if let s = val as? String { return s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let n = val as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() {
+                return n.boolValue ? "true" : "false"
+            }
+            return n.stringValue
+        }
+        if let arr = val as? [Any] {
+            return arr.map { formatAnyHumanReadable($0) }.filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        if let dict = val as? [String: Any] {
+            if let itemsArr = (dict["items"] ?? dict["questions"] ?? dict["results"]) as? [[String: Any]], !itemsArr.isEmpty {
+                var parts: [String] = []
+                let sum = firstReadable(dict, keys: ["summary"], defaultVal: "")
+                if !sum.isEmpty { parts.append(sum) }
+                for (idx, obj) in itemsArr.enumerated() {
+                    let no = firstReadable(obj, keys: ["no", "number"], defaultVal: "第 \(idx + 1) 题")
+                    let q = firstReadable(obj, keys: ["question", "stem"], defaultVal: "")
+                    let ans = firstReadable(obj, keys: ["correctAnswer", "answer"], defaultVal: "")
+                    let exp = firstReadable(obj, keys: ["explanation", "analysis"], defaultVal: "")
+                    var line = "【\(no)】"
+                    if !q.isEmpty { line += " \(q)" }
+                    if !ans.isEmpty { line += "\n参考答案：\(ans)" }
+                    if !exp.isEmpty { line += "\n解析：\(exp)" }
+                    parts.append(line)
+                }
+                return parts.joined(separator: "\n\n")
+            }
+            let labels: [String: String] = [
+                "summary": "总结", "question": "题目", "userAnswer": "作答",
+                "correctAnswer": "参考答案", "explanation": "解析", "analysis": "解析",
+                "steps": "步骤", "knowledge": "知识点", "tip": "提示"
+            ]
+            return dict.keys.sorted().compactMap { k in
+                guard let v = dict[k] else { return nil }
+                let str = formatAnyHumanReadable(v)
+                return str.isEmpty ? nil : "\(labels[k] ?? k)：\(str)"
+            }.joined(separator: "\n")
+        }
+        return "\(val)".trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func formatReadableFallback(_ raw: String) -> String {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.lowercased().hasPrefix("```json") { cleaned = String(cleaned.dropFirst(7)) }
+        else if cleaned.hasPrefix("```") { cleaned = String(cleaned.dropFirst(3)) }
+        if cleaned.hasSuffix("```") { cleaned = String(cleaned.dropLast(3)) }
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let exp = extractFieldByRegex(cleaned, field: "explanation")
+        let sum = extractFieldByRegex(cleaned, field: "summary")
+        if !exp.isEmpty || !sum.isEmpty {
+            return [sum, exp].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
+        cleaned = cleaned
+            .replacingOccurrences(of: "{", with: "")
+            .replacingOccurrences(of: "}", with: "")
+            .replacingOccurrences(of: "[", with: "")
+            .replacingOccurrences(of: "]", with: "")
+            .replacingOccurrences(of: "\"", with: "")
+        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func firstReadable(_ dict: [String: Any], keys: [String], defaultVal: String) -> String {
+        for k in keys {
+            guard let v = dict[k] else { continue }
+            let str = formatAnyHumanReadable(v).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !str.isEmpty { return str }
+        }
+        return defaultVal
     }
 }
 

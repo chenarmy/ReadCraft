@@ -32,15 +32,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,6 +71,7 @@ import com.readcraft.app.model.HomeworkRecord
 import com.readcraft.app.model.LocalDatabaseSnapshot
 import com.readcraft.app.model.MistakeEntry
 import com.readcraft.app.network.AiClient
+import com.readcraft.app.network.HomeworkJsonParser
 import com.readcraft.app.ui.components.ArcoCard
 import com.readcraft.app.ui.components.ArcoSegmentedBar
 import com.readcraft.app.ui.components.ArcoTag
@@ -94,6 +98,7 @@ fun HomeworkHomeScreen(
 
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var cropSourceFile by remember { mutableStateOf<File?>(null) }
+    var deleteTarget by remember { mutableStateOf<HomeworkRecord?>(null) }
 
     val settings = snapshot.settings
     val vp = aiClient.resolveProfile(settings, settings.routeVision)
@@ -262,28 +267,50 @@ fun HomeworkHomeScreen(
             }
 
             items(paged.list, key = { it.id }) { hw ->
-                val okCnt = hw.items.count { it.status == "CORRECT" }
-                val allOk = okCnt == hw.items.size
+                val rescued = remember(hw) { HomeworkJsonParser.rescueRecordIfNeeded(hw) }
+                val okCnt = rescued.items.count { it.status == "CORRECT" }
+                val allOk = okCnt == rescued.items.size
                 ArcoCard(onClick = { onOpenDetail(hw.id) }) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(hw.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(end = 8.dp))
+                        Text(rescued.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(end = 8.dp))
                         ArcoTag(
-                            "$okCnt/${hw.items.size} 正确",
+                            "$okCnt/${rescued.items.size} 正确",
                             if (allOk) ArcoColors.SuccessLight else ArcoColors.DangerLight,
                             if (allOk) ArcoColors.Success else ArcoColors.Danger
                         )
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ArcoTag(hw.subject, ArcoColors.PrimaryLight, ArcoColors.Primary)
-                        ArcoTag(hw.modelUsed)
+                        ArcoTag(rescued.subject, ArcoColors.PrimaryLight, ArcoColors.Primary)
+                        ArcoTag(rescued.modelUsed)
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(hw.summary, fontSize = 12.sp, color = ArcoColors.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(rescued.summary, fontSize = 12.sp, color = ArcoColors.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(hw.createdAtLabel, fontSize = 11.sp, color = ArcoColors.TextMuted)
-                        Text("查看解析 →", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(ArcoColors.DangerLight)
+                                    .clickable { deleteTarget = hw }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = ArcoColors.Danger, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(2.dp))
+                                Text("删除", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ArcoColors.Danger)
+                            }
+                            Text("查看解析 →", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary)
+                        }
                     }
                 }
             }
@@ -312,6 +339,26 @@ fun HomeworkHomeScreen(
             }
         )
     }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除批改记录", fontWeight = FontWeight.Bold) },
+            text = { Text("确定删除「${target.title}」吗？该作业关联的复习本错题也会一并移除，操作不可恢复。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        repo.deleteHomework(target.id)
+                        deleteTarget = null
+                        Toast.makeText(context, "已删除批改记录", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("确认删除", color = ArcoColors.Danger, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -321,8 +368,10 @@ fun HomeworkDetailScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val displayRecord = remember(record) { HomeworkJsonParser.rescueRecordIfNeeded(record) }
     var currentPage by remember(record.id) { mutableIntStateOf(1) }
-    val paged = PaginationEngine.paginateList(record.items, currentPage, 6, cumulative = true)
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val paged = PaginationEngine.paginateList(displayRecord.items, currentPage, 6, cumulative = true)
     val thumb = remember(record.imagePath) {
         if (record.imagePath.isNotEmpty() && File(record.imagePath).exists()) {
             ImageFileHelper.decodeSampledBitmap(File(record.imagePath), 900)
@@ -338,8 +387,11 @@ fun HomeworkDetailScreen(
                 Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = ArcoColors.TextPrimary)
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(record.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${record.subject} · ${record.modelUsed}", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                Text(displayRecord.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${displayRecord.subject} · ${displayRecord.modelUsed}", fontSize = 11.sp, color = ArcoColors.TextMuted)
+            }
+            IconButton(onClick = { showDeleteConfirm = true }) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除记录", tint = ArcoColors.Danger)
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
@@ -364,7 +416,7 @@ fun HomeworkDetailScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                     }
-                    Text(record.summary, fontSize = 12.sp, color = ArcoColors.TextSecondary, lineHeight = 18.sp)
+                    Text(displayRecord.summary, fontSize = 12.sp, color = ArcoColors.TextSecondary, lineHeight = 18.sp)
                 }
             }
 
@@ -396,7 +448,7 @@ fun HomeworkDetailScreen(
                             .background(ArcoColors.FillSubtle)
                             .padding(8.dp)
                     ) {
-                        Text("解析：${item.explanation}", fontSize = 12.sp, color = ArcoColors.TextPrimary, lineHeight = 18.sp)
+                        Text("解析：${HomeworkJsonParser.sanitizeExplanationForDisplay(item.explanation)}", fontSize = 12.sp, color = ArcoColors.TextPrimary, lineHeight = 18.sp)
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -407,10 +459,10 @@ fun HomeworkDetailScreen(
                                     .clip(RoundedCornerShape(5.dp))
                                     .background(if (item.inMistakeBook) ArcoColors.Primary else ArcoColors.PrimaryLight)
                                     .clickable {
-                                        val updatedItems = record.items.mapIndexed { i, q ->
+                                        val updatedItems = displayRecord.items.mapIndexed { i, q ->
                                             if (i == idx) q.copy(inMistakeBook = !q.inMistakeBook) else q
                                         }
-                                        repo.upsertHomework(record.copy(items = updatedItems))
+                                        repo.upsertHomework(displayRecord.copy(items = updatedItems))
                                         Toast.makeText(context, if (!item.inMistakeBook) "已加入复习本" else "已移出复习本", Toast.LENGTH_SHORT).show()
                                     }
                                     .padding(horizontal = 9.dp, vertical = 5.dp),
@@ -447,6 +499,27 @@ fun HomeworkDetailScreen(
             }
         }
     }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("删除批改记录", fontWeight = FontWeight.Bold) },
+            text = { Text("确定删除「${displayRecord.title}」吗？操作不可恢复。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        repo.deleteHomework(record.id)
+                        Toast.makeText(context, "已删除批改记录", Toast.LENGTH_SHORT).show()
+                        onBack()
+                    }
+                ) { Text("确认删除", color = ArcoColors.Danger, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -461,7 +534,7 @@ fun ReviewBookScreen(
     var subjectFilter by remember { mutableStateOf("全部") }
 
     val readingGroups = remember(snapshot.articles) {
-        snapshot.articles.filter { a -> a.pendingErrors.any { !it.resolved } }
+        snapshot.articles.filter { a -> !a.archived && a.pendingErrors.any { !it.resolved } }
     }
     val allMistakes = remember(snapshot.homeworks) {
         buildList {
@@ -610,7 +683,7 @@ fun ReviewBookScreen(
                         Text("原错答：${entry.item.userAnswer}", fontSize = 12.sp, color = ArcoColors.Danger)
                         Text("正确解：${entry.item.correctAnswer}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Success)
                         Spacer(Modifier.height(4.dp))
-                        Text(entry.item.explanation, fontSize = 12.sp, color = ArcoColors.TextSecondary, lineHeight = 18.sp)
+                        Text(HomeworkJsonParser.sanitizeExplanationForDisplay(entry.item.explanation), fontSize = 12.sp, color = ArcoColors.TextSecondary, lineHeight = 18.sp)
                     }
                 }
                 if (pagedMistakes.total > 0) {

@@ -175,6 +175,21 @@ enum ReadingDiffEngine {
         )
     }
 
+    static func summarizeDiffErrors(_ diff: ReadingDiffResult, maxItems: Int = 5) -> String {
+        var parts: [String] = []
+        for op in diff.ops {
+            switch op.type {
+            case .miss: parts.append("漏读「\(op.expected)」")
+            case .sub: parts.append("误读「\(op.expected) → \(op.actual)」")
+            case .extra: parts.append("多读「\(op.actual)」")
+            case .ok: break
+            }
+        }
+        if parts.isEmpty { return "发音基本准确，可再放慢语速巩固" }
+        let head = parts.prefix(maxItems).joined(separator: " · ")
+        return parts.count > maxItems ? "\(head) 等\(parts.count)处" : head
+    }
+
     static func detectErrorSentences(
         expectedText: String,
         actualText: String,

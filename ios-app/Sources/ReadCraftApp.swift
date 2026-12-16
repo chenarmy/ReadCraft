@@ -49,7 +49,7 @@ struct MainTabView: View {
     let aiClient: AiClient
 
     private var reviewBadgeCount: Int {
-        let r = store.snapshot.articles.reduce(0) { $0 + $1.pendingErrors.filter { !$0.resolved }.count }
+        let r = store.snapshot.articles.filter { !$0.archived }.reduce(0) { $0 + $1.pendingErrors.filter { !$0.resolved }.count }
         let h = store.snapshot.homeworks.reduce(0) { $0 + $1.items.filter { $0.inMistakeBook && !$0.mastered }.count }
         return r + h
     }

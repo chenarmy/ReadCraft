@@ -455,6 +455,7 @@ function saveArticle(): void {
     content: cleanContent,
     pages: cleanSegments.length > 1 ? cleanSegments : [],
     status: 'NEW',
+    archived: false,
     createdAt: now,
     updatedAt: now,
     lastPassedAt: 0,

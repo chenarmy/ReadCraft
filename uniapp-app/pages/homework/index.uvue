@@ -82,7 +82,13 @@
           <text class="hw-summary" :lines="2">{{ hw.summary }}</text>
           <view class="hw-footer">
             <text class="hw-time">{{ hw.createdAtLabel }}</text>
-            <text class="hw-link">查看分题解析 →</text>
+            <view class="hw-ops">
+              <view class="op-pill-danger" @click.stop="confirmDeleteHomework(hw)">
+                <ArcoIcon name="trash" tone="danger" :size="12" />
+                <text class="op-pill-danger-text">删除</text>
+              </view>
+              <text class="hw-link">查看分题解析 →</text>
+            </view>
           </view>
         </view>
 
@@ -115,8 +121,8 @@ import ArcoIcon from '@/components/ArcoIcon.uvue'
 import PaginationBar from '@/components/PaginationBar.uvue'
 import ImageCropperModal from '@/components/ImageCropperModal.uvue'
 import { HomeworkRecord, PageResult } from '@/types/models.uts'
-import { loadHomeworks, loadSettings, upsertHomework } from '@/services/storage.uts'
-import { gradeHomework, resolveProfile, HomeworkGradeResult } from '@/services/aiClient.uts'
+import { loadHomeworks, loadSettings, upsertHomework, deleteHomeworkById } from '@/services/storage.uts'
+import { gradeHomework, resolveProfile, rescueHomeworkRecordIfNeeded, HomeworkGradeResult } from '@/services/aiClient.uts'
 import { paginateList } from '@/utils/pagination.uts'
 import { formatTimestampLabel } from '@/utils/jsonHelper.uts'
 
@@ -136,7 +142,12 @@ function refreshList(): void {
   pageSize.value = settings.listPageSize > 0 ? settings.listPageSize : 10
   const vp = resolveProfile(settings, settings.routeVision)
   visionModelName.value = vp.visionModel.length > 0 ? vp.visionModel : 'deepseek-flash'
-  allHomeworks.value = loadHomeworks()
+  const rawList = loadHomeworks()
+  const cleaned: Array<HomeworkRecord> = []
+  for (let i = 0; i < rawList.length; i++) {
+    cleaned.push(rescueHomeworkRecordIfNeeded(rawList[i]))
+  }
+  allHomeworks.value = cleaned
 }
 
 onShow(() => {
@@ -215,6 +226,22 @@ function runGrade(imgPath: string): void {
 
 function openDetail(id: string): void {
   uni.navigateTo({ url: `/pages/homework/detail?id=${id}` })
+}
+
+function confirmDeleteHomework(hw: HomeworkRecord): void {
+  uni.showModal({
+    title: '删除批改记录',
+    content: `确定删除「${hw.title}」吗？该作业关联的复习本错题也会一并移除，不可恢复。`,
+    confirmText: '确认删除',
+    confirmColor: '#F53F3F',
+    success: (res) => {
+      if (res.confirm) {
+        deleteHomeworkById(hw.id)
+        refreshList()
+        uni.showToast({ title: '已删除批改记录', icon: 'none' })
+      }
+    }
+  })
 }
 </script>
 
@@ -306,4 +333,11 @@ function openDetail(id: string): void {
 }
 .hw-time { font-size: 11px; color: #86909C; }
 .hw-link { font-size: 12px; font-weight: 600; color: #165DFF; }
+.hw-ops { flex-direction: row; align-items: center; }
+.op-pill-danger {
+  background-color: #FFECE8; border-radius: 4px;
+  padding-top: 3px; padding-bottom: 3px; padding-left: 7px; padding-right: 7px;
+  margin-right: 10px; flex-direction: row; align-items: center;
+}
+.op-pill-danger-text { font-size: 11px; color: #F53F3F; margin-left: 2px; }
 </style>

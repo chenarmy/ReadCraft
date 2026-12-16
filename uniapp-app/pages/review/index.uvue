@@ -111,7 +111,7 @@
             <text class="m-question">{{ entry.item.question }}</text>
             <text class="m-wrong">原错答：{{ entry.item.userAnswer }}</text>
             <text class="m-correct">正确解：{{ entry.item.correctAnswer }}</text>
-            <text class="m-exp">{{ entry.item.explanation }}</text>
+            <text class="m-exp">{{ sanitizeExp(entry.item.explanation) }}</text>
           </view>
 
           <PaginationBar
@@ -151,6 +151,7 @@ import {
   upsertHomework
 } from '@/services/storage.uts'
 import { paginateList } from '@/utils/pagination.uts'
+import { sanitizeHomeworkExplanationForDisplay } from '@/services/aiClient.uts'
 
 const activeTab = ref<string>('reading')
 const articles = ref<Array<ArticleItem>>([])
@@ -184,7 +185,7 @@ function pendingOf(art: ArticleItem): Array<PendingReadingError> {
 const readingErrorGroups = computed((): Array<ArticleItem> => {
   const out: Array<ArticleItem> = []
   for (let i = 0; i < articles.value.length; i++) {
-    if (pendingOf(articles.value[i]).length > 0) {
+    if (articles.value[i].archived != true && pendingOf(articles.value[i]).length > 0) {
       out.push(articles.value[i])
     }
   }
@@ -282,6 +283,10 @@ function toggleMastered(entry: MistakeEntry): void {
   hw.items[entry.itemIndex].mastered = !hw.items[entry.itemIndex].mastered
   upsertHomework(hw)
   refreshAll()
+}
+
+function sanitizeExp(exp: string): string {
+  return sanitizeHomeworkExplanationForDisplay(exp)
 }
 </script>
 
