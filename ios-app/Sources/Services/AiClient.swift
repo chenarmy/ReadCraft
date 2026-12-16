@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 struct OcrResult {
     let pages: [String]
@@ -90,6 +91,79 @@ final class AiClient {
         body.append(fileData)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
         return body
+    }
+
+    func synthesizeSpeech(profile: LlmProfile, text: String, voiceId: String = "stella") async throws -> URL {
+        let key = profile.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw AiError.message("请先在「模型设置」中配置 DeepSeek API Key") }
+        let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanText.isEmpty else { throw AiError.message("朗读文本为空") }
+
+        let safeVoice = voiceId == "tide" ? "tide" : "stella"
+        let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let ttsDir = cachesDir.appendingPathComponent("tts_cache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: ttsDir, withIntermediateDirectories: true)
+
+        let digest = SHA256.hash(data: Data("\(safeVoice)|\(cleanText)".utf8))
+        let hashHex = digest.map { String(format: "%02x", $0) }.joined()
+        let cachedURL = ttsDir.appendingPathComponent("tts_\(String(hashHex.prefix(24))).wav")
+
+        if FileManager.default.fileExists(atPath: cachedURL.path),
+           let attrs = try? FileManager.default.attributesOfItem(atPath: cachedURL.path),
+           let size = attrs[.size] as? NSNumber, size.intValue > 44 {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: cachedURL.path)
+            return cachedURL
+        }
+
+        let urlStr = deepSeekToolURL(profile.baseUrl, toolPath: "/tools/tts")
+        guard let url = URL(string: urlStr) else { throw AiError.message("无效的 TTS 地址") }
+
+        let payload: [String: Any] = [
+            "text": String(cleanText.prefix(4000)),
+            "voice_id": safeVoice,
+            "format": "wav",
+            "filter_markdown": true
+        ]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        let (data, resp) = try await session.data(for: req)
+        let httpResp = resp as? HTTPURLResponse
+        let code = httpResp?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            let errText = String(data: data, encoding: .utf8)?.prefix(180) ?? ""
+            throw AiError.message("TTS 请求失败 (\(code)): \(errText)")
+        }
+        let ct = (httpResp?.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        guard !ct.contains("json"), data.count > 44 else {
+            throw AiError.message("TTS 未返回有效音频")
+        }
+
+        try data.write(to: cachedURL, options: .atomic)
+        pruneTtsCache(dir: ttsDir, maxFiles: 80)
+        return cachedURL
+    }
+
+    private func pruneTtsCache(dir: URL, maxFiles: Int) {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let wavs = files.filter { $0.pathExtension.lowercased() == "wav" }
+        guard wavs.count > maxFiles else { return }
+        let sorted = wavs.sorted { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da < db
+        }
+        for f in sorted.prefix(wavs.count - maxFiles) {
+            try? FileManager.default.removeItem(at: f)
+        }
     }
 
     func transcribeAudio(profile: LlmProfile, wavURL: URL) async throws -> String {

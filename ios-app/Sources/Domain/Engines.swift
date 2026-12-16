@@ -1,6 +1,62 @@
 import Foundation
 import UIKit
 
+enum ChinesePinyinHelper {
+    private static let extraReadings: [Character: Set<String>] = [
+        "雹": ["bao"], "暴": ["bao", "pu"], "薄": ["bao", "bo"], "瀑": ["pu", "bao"],
+        "汤": ["tang", "shang"], "商": ["shang"], "殇": ["shang"], "伤": ["shang"],
+        "予": ["yu"], "于": ["yu"], "余": ["yu"], "夫": ["fu"], "扶": ["fu"],
+        "朝": ["zhao", "chao"], "招": ["zhao"], "晖": ["hui"], "辉": ["hui"],
+        "说": ["shuo", "yue"], "悦": ["yue"], "乐": ["le", "yue", "yao"], "要": ["yao"],
+        "重": ["zhong", "chong"], "崇": ["chong"], "长": ["chang", "zhang"], "掌": ["zhang"],
+        "扁": ["bian", "pian"], "篇": ["pian"], "属": ["shu", "zhu"], "嘱": ["zhu"],
+        "数": ["shu", "shuo"], "见": ["jian", "xian"], "现": ["xian"],
+        "龟": ["gui", "jun"], "军": ["jun"], "行": ["xing", "hang"],
+        "还": ["hai", "huan"], "藏": ["cang", "zang"], "传": ["chuan", "zhuan"],
+        "的": ["de", "di"], "地": ["di", "de"], "得": ["de", "dei"], "着": ["zhe", "zhuo", "zhao"],
+        "了": ["le", "liao"], "盛": ["sheng", "cheng"]
+    ]
+
+    private static let lock = NSLock()
+    private static var cache: [Character: Set<String>] = [:]
+
+    static func syllablesOf(_ ch: Character) -> Set<String> {
+        lock.lock()
+        if let cached = cache[ch] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        var out: Set<String> = extraReadings[ch] ?? []
+        if let latin = String(ch).applyingTransform(.toLatin, reverse: false)?
+            .applyingTransform(.stripDiacritics, reverse: false)?
+            .lowercased() {
+            let cleaned = String(latin.unicodeScalars.filter { $0.value >= 97 && $0.value <= 122 })
+            if !cleaned.isEmpty {
+                out.insert(cleaned)
+            }
+        }
+
+        lock.lock()
+        if cache.count < 4096 {
+            cache[ch] = out
+        }
+        lock.unlock()
+        return out
+    }
+
+    static func isHomophoneChar(_ a: Character, _ b: Character) -> Bool {
+        if a == b { return true }
+        guard ReadingDiffEngine.isCjk(a), ReadingDiffEngine.isCjk(b) else { return false }
+        let sa = syllablesOf(a)
+        if sa.isEmpty { return false }
+        let sb = syllablesOf(b)
+        if sb.isEmpty { return false }
+        return !sa.isDisjoint(with: sb)
+    }
+}
+
 enum ReadingDiffEngine {
     private struct Token {
         let raw: String
@@ -95,7 +151,15 @@ enum ReadingDiffEngine {
         return tokens
     }
 
-    static func computeDiff(expectedText: String, actualText: String) -> ReadingDiffResult {
+    private static func isHomophoneToken(_ expTok: Token, _ actTok: Token) -> Bool {
+        guard !expTok.isEn, !actTok.isEn, expTok.norm.count == 1, actTok.norm.count == 1,
+              let a = expTok.norm.first, let b = actTok.norm.first else {
+            return false
+        }
+        return ChinesePinyinHelper.isHomophoneChar(a, b)
+    }
+
+    static func computeDiff(expectedText: String, actualText: String, homophoneTolerance: Bool = false) -> ReadingDiffResult {
         let exp = tokenize(expectedText)
         let act = tokenize(actualText)
         let m = exp.count
@@ -105,10 +169,13 @@ enum ReadingDiffEngine {
         if m > 0 && n > 0 {
             for i in stride(from: m - 1, through: 0, by: -1) {
                 for j in stride(from: n - 1, through: 0, by: -1) {
+                    let skipBest = max(dp[i + 1][j], dp[i][j + 1])
                     if exp[i].norm == act[j].norm {
-                        dp[i][j] = dp[i + 1][j + 1] + 1
+                        dp[i][j] = max(dp[i + 1][j + 1] + 100, skipBest)
+                    } else if homophoneTolerance && isHomophoneToken(exp[i], act[j]) {
+                        dp[i][j] = max(dp[i + 1][j + 1] + 99, skipBest)
                     } else {
-                        dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+                        dp[i][j] = skipBest
                     }
                 }
             }
@@ -118,8 +185,13 @@ enum ReadingDiffEngine {
         var i = 0
         var j = 0
         while i < m && j < n {
-            if exp[i].norm == act[j].norm {
+            let isExact = exp[i].norm == act[j].norm
+            let isHomo = !isExact && homophoneTolerance && isHomophoneToken(exp[i], act[j])
+            if isExact && dp[i][j] == dp[i + 1][j + 1] + 100 {
                 rawOps.append(DiffToken(type: .ok, expected: exp[i].raw, actual: act[j].raw, isEn: exp[i].isEn))
+                i += 1; j += 1
+            } else if isHomo && dp[i][j] == dp[i + 1][j + 1] + 99 {
+                rawOps.append(DiffToken(type: .homophone, expected: exp[i].raw, actual: act[j].raw, isEn: exp[i].isEn))
                 i += 1; j += 1
             } else if dp[i + 1][j] >= dp[i][j + 1] {
                 rawOps.append(DiffToken(type: .miss, expected: exp[i].raw, actual: "", isEn: exp[i].isEn))
@@ -141,14 +213,14 @@ enum ReadingDiffEngine {
         var ops: [DiffToken] = []
         var k = 0
         while k < rawOps.count {
-            if rawOps[k].type == .ok {
+            if rawOps[k].type == .ok || rawOps[k].type == .homophone {
                 ops.append(rawOps[k])
                 k += 1
                 continue
             }
             var misses: [DiffToken] = []
             var extras: [DiffToken] = []
-            while k < rawOps.count && rawOps[k].type != .ok {
+            while k < rawOps.count && rawOps[k].type != .ok && rawOps[k].type != .homophone {
                 if rawOps[k].type == .miss { misses.append(rawOps[k]) }
                 else { extras.append(rawOps[k]) }
                 k += 1
@@ -161,7 +233,9 @@ enum ReadingDiffEngine {
             if pairs < extras.count { ops.append(contentsOf: extras[pairs...]) }
         }
 
-        let ok = ops.filter { $0.type == .ok }.count
+        let exactOk = ops.filter { $0.type == .ok }.count
+        let homoCnt = ops.filter { $0.type == .homophone }.count
+        let ok = exactOk + homoCnt
         let miss = ops.filter { $0.type == .miss }.count
         let sub = ops.filter { $0.type == .sub }.count
         let extra = ops.filter { $0.type == .extra }.count
@@ -171,7 +245,7 @@ enum ReadingDiffEngine {
 
         return ReadingDiffResult(
             ops: ops, ok: ok, miss: miss, sub: sub, extra: extra,
-            totalExpected: m, accuracy: accuracy, completeness: completeness
+            totalExpected: m, accuracy: accuracy, completeness: completeness, homophone: homoCnt
         )
     }
 
@@ -182,7 +256,7 @@ enum ReadingDiffEngine {
             case .miss: parts.append("漏读「\(op.expected)」")
             case .sub: parts.append("误读「\(op.expected) → \(op.actual)」")
             case .extra: parts.append("多读「\(op.actual)」")
-            case .ok: break
+            case .ok, .homophone: break
             }
         }
         if parts.isEmpty { return "发音基本准确，可再放慢语速巩固" }
@@ -194,11 +268,12 @@ enum ReadingDiffEngine {
         expectedText: String,
         actualText: String,
         pageIndex: Int,
-        sentenceOffset: Int
+        sentenceOffset: Int,
+        homophoneTolerance: Bool = false
     ) -> [PendingReadingError] {
         let sentences = splitSentences(expectedText)
         if sentences.isEmpty { return [] }
-        let diff = computeDiff(expectedText: expectedText, actualText: actualText)
+        let diff = computeDiff(expectedText: expectedText, actualText: actualText, homophoneTolerance: homophoneTolerance)
         var tokenSentMap: [Int] = []
         for (idx, s) in sentences.enumerated() {
             for _ in 0..<tokenize(s).count { tokenSentMap.append(idx) }
@@ -209,7 +284,7 @@ enum ReadingDiffEngine {
         for op in diff.ops {
             let sIdx = tokenSentMap.isEmpty ? 0 : tokenSentMap[min(expCursor, maxCursor)]
             switch op.type {
-            case .ok: expCursor += 1
+            case .ok, .homophone: expCursor += 1
             case .miss:
                 details[sIdx].append("漏读「\(op.expected)」")
                 expCursor += 1

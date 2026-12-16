@@ -9,9 +9,10 @@ struct PendingReadingError: Codable, Identifiable, Equatable {
     var resolved: Bool = false
     var lastVerifyAccuracy: Int = 0
     var lastRecognizedText: String = ""
+    var lastAudioPath: String = ""
 
     enum CodingKeys: String, CodingKey {
-        case sentenceIndex, pageIndex, text, summary, resolved, lastVerifyAccuracy, lastRecognizedText
+        case sentenceIndex, pageIndex, text, summary, resolved, lastVerifyAccuracy, lastRecognizedText, lastAudioPath
     }
 
     init(
@@ -21,7 +22,8 @@ struct PendingReadingError: Codable, Identifiable, Equatable {
         summary: String,
         resolved: Bool = false,
         lastVerifyAccuracy: Int = 0,
-        lastRecognizedText: String = ""
+        lastRecognizedText: String = "",
+        lastAudioPath: String = ""
     ) {
         self.sentenceIndex = sentenceIndex
         self.pageIndex = pageIndex
@@ -30,6 +32,7 @@ struct PendingReadingError: Codable, Identifiable, Equatable {
         self.resolved = resolved
         self.lastVerifyAccuracy = lastVerifyAccuracy
         self.lastRecognizedText = lastRecognizedText
+        self.lastAudioPath = lastAudioPath
     }
 
     init(from decoder: Decoder) throws {
@@ -41,6 +44,7 @@ struct PendingReadingError: Codable, Identifiable, Equatable {
         resolved = try c.decodeIfPresent(Bool.self, forKey: .resolved) ?? false
         lastVerifyAccuracy = try c.decodeIfPresent(Int.self, forKey: .lastVerifyAccuracy) ?? 0
         lastRecognizedText = try c.decodeIfPresent(String.self, forKey: .lastRecognizedText) ?? ""
+        lastAudioPath = try c.decodeIfPresent(String.self, forKey: .lastAudioPath) ?? ""
     }
 }
 
@@ -182,6 +186,9 @@ struct AppSettings: Codable, Equatable {
     var listPageSize: Int = 10
     var routeVision: String = "deepseek"
     var routeText: String = "deepseek"
+    var ttsMode: String = "deepseek"
+    var ttsVoice: String = "stella"
+    var homophoneTolerance: Bool = true
     var updateProxyUrl: String = ""
     var deepseek: LlmProfile = LlmProfile(
         id: "deepseek",
@@ -203,7 +210,7 @@ struct AppSettings: Codable, Equatable {
     )
 
     enum CodingKeys: String, CodingKey {
-        case passThreshold, sentencesPerPage, listPageSize, routeVision, routeText, updateProxyUrl, deepseek, zhipu
+        case passThreshold, sentencesPerPage, listPageSize, routeVision, routeText, ttsMode, ttsVoice, homophoneTolerance, updateProxyUrl, deepseek, zhipu
     }
 
     init() {}
@@ -216,6 +223,9 @@ struct AppSettings: Codable, Equatable {
         listPageSize = try c.decodeIfPresent(Int.self, forKey: .listPageSize) ?? def.listPageSize
         routeVision = try c.decodeIfPresent(String.self, forKey: .routeVision) ?? def.routeVision
         routeText = try c.decodeIfPresent(String.self, forKey: .routeText) ?? def.routeText
+        ttsMode = try c.decodeIfPresent(String.self, forKey: .ttsMode) ?? def.ttsMode
+        ttsVoice = try c.decodeIfPresent(String.self, forKey: .ttsVoice) ?? def.ttsVoice
+        homophoneTolerance = try c.decodeIfPresent(Bool.self, forKey: .homophoneTolerance) ?? true
         updateProxyUrl = try c.decodeIfPresent(String.self, forKey: .updateProxyUrl) ?? ""
         deepseek = try c.decodeIfPresent(LlmProfile.self, forKey: .deepseek) ?? def.deepseek
         zhipu = try c.decodeIfPresent(LlmProfile.self, forKey: .zhipu) ?? def.zhipu
@@ -230,7 +240,7 @@ struct LocalDatabaseSnapshot: Codable, Equatable {
 }
 
 enum DiffOpType {
-    case ok, miss, sub, extra
+    case ok, homophone, miss, sub, extra
 }
 
 struct DiffToken: Identifiable {
@@ -250,6 +260,7 @@ struct ReadingDiffResult {
     let totalExpected: Int
     let accuracy: Int
     let completeness: Int
+    let homophone: Int
 }
 
 struct PageResult<T> {

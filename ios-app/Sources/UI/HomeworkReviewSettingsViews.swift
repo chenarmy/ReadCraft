@@ -471,6 +471,9 @@ struct SettingsView: View {
     @State private var alertMsg: String = ""
     @State private var showAlert: Bool = false
     @State private var showImportPicker: Bool = false
+    @State private var ttsPreviewPlayer = TtsPronunciationPlayer()
+    @State private var ttsPreviewActive: Bool = false
+    @State private var ttsPreviewLoading: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -545,6 +548,13 @@ struct SettingsView: View {
                             .font(.system(size: 13))
                         Stepper("列表每页加载：\(settings.listPageSize) 条", value: $settings.listPageSize, in: 5...30, step: 5)
                             .font(.system(size: 13))
+                        Toggle(isOn: $settings.homophoneTolerance) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("中文同音字 ASR 容错（推荐）").font(.system(size: 13, weight: .medium))
+                                Text("如「雹→暴」「汤→商」等同音转写偏差自动放行").font(.system(size: 11)).foregroundColor(Arco.textMuted)
+                            }
+                        }
+                        .tint(Arco.primary)
 
                         Button(action: {
                             store.saveSettings(settings)
@@ -555,6 +565,80 @@ struct SettingsView: View {
                                 .foregroundColor(.white)
                                 .frame(maxWidth: .infinity).padding(.vertical, 11)
                                 .background(Arco.primary).cornerRadius(8)
+                        }
+                    }
+
+                    // TTS Voice Settings
+                    ArcoCard {
+                        Text("朗读语音设置（TTS）").font(.system(size: 14, weight: .bold))
+                        Text("优先使用 DeepSeek 真人神经语音（本地缓存、慢速不变调）；离线自动切换系统高质量音色，并修正《岳阳楼记》“浩浩汤汤(shāng shāng)”等古文多音字。")
+                            .font(.system(size: 11))
+                            .foregroundColor(Arco.textMuted)
+
+                        Picker("语音引擎", selection: $settings.ttsMode) {
+                            Text("DeepSeek 真人语音").tag("deepseek")
+                            Text("仅系统离线语音").tag("system")
+                        }
+                        .pickerStyle(.segmented)
+
+                        if settings.ttsMode != "system" {
+                            Picker("AI 音色", selection: $settings.ttsVoice) {
+                                Text("海星女声 (stella)").tag("stella")
+                                Text("暗潮男声 (tide)").tag("tide")
+                            }
+                            .pickerStyle(.segmented)
+                        }
+
+                        Button(action: {
+                            store.saveSettings(settings)
+                            alertMsg = "语音设置已保存"; showAlert = true
+                        }) {
+                            Text("保存语音设置")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(Arco.textPrimary)
+                                .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Arco.borderStrong, lineWidth: 1))
+                        }
+
+                        Button(action: {
+                            if ttsPreviewActive || ttsPreviewLoading {
+                                ttsPreviewPlayer.stop()
+                                ttsPreviewActive = false
+                                ttsPreviewLoading = false
+                                return
+                            }
+                            store.saveSettings(settings)
+                            ttsPreviewPlayer.speak(
+                                key: "ios_settings_preview",
+                                text: "予观夫巴陵胜状，在洞庭一湖。衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千。",
+                                lang: "ZH",
+                                aiClient: aiClient,
+                                settings: settings,
+                                slow: false,
+                                loop: false,
+                                onState: { activeKey, loading in
+                                    ttsPreviewActive = !activeKey.isEmpty
+                                    ttsPreviewLoading = loading
+                                },
+                                onNotice: { msg in
+                                    alertMsg = msg
+                                    showAlert = true
+                                }
+                            )
+                        }) {
+                            HStack(spacing: 6) {
+                                if ttsPreviewLoading {
+                                    ProgressView().scaleEffect(0.75).tint(.white)
+                                } else {
+                                    Image(systemName: ttsPreviewActive ? "stop.fill" : "speaker.wave.2.fill")
+                                }
+                                Text(ttsPreviewLoading ? "正在合成真人语音…" : (ttsPreviewActive ? "停止试听" : "试听《岳阳楼记》· 校验「浩浩汤汤」读音"))
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .foregroundColor((ttsPreviewActive || ttsPreviewLoading) ? .white : Arco.primary)
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                            .background((ttsPreviewActive || ttsPreviewLoading) ? Arco.primary : Arco.primaryLight)
+                            .cornerRadius(8)
                         }
                     }
 
@@ -639,6 +723,7 @@ struct SettingsView: View {
             .navigationTitle("模型设置")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { settings = store.snapshot.settings }
+            .onDisappear { ttsPreviewPlayer.stop() }
             .sheet(isPresented: $showImportPicker) {
                 DocumentPickerView(types: [.json, .plainText]) { url in
                     if let raw = try? String(contentsOf: url, encoding: .utf8), store.importBackupJson(raw) {

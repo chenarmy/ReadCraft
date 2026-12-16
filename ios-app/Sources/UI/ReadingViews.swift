@@ -609,6 +609,7 @@ struct ArticlePracticeView: View {
     @State private var isAiLoading: Bool = false
     @State private var playingPath: String = ""
     @State private var ttsActiveKey: String = ""
+    @State private var ttsLoadingKey: String = ""
     @State private var ttsSlowMode: Bool = false
     @State private var ttsLoopMode: Bool = false
     @State private var expandedParaSentIdx: Int = -1
@@ -748,6 +749,13 @@ struct ArticlePracticeView: View {
         }
 
         let block = pages[min(max(0, readingPage - 1), max(0, pages.count - 1))]
+        let settings = store.snapshot.settings
+        let readParaKey = "read_para_\(block.pageIndex)"
+        let isReadingPara = ttsActiveKey == readParaKey
+        let isLoadingPara = ttsLoadingKey == readParaKey
+        let voiceBadge: String = (settings.ttsMode != "system" && !settings.deepseek.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            ? (settings.ttsVoice == "tide" ? "AI 暗潮" : "AI 海星")
+            : "系统语音"
         ArcoCard {
             HStack {
                 Picker("遮盖", selection: $maskMode) {
@@ -756,21 +764,58 @@ struct ArticlePracticeView: View {
                     Text("全遮").tag(2)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 155)
+                .frame(width: 165)
                 Spacer()
-                let readParaKey = "read_para_\(block.pageIndex)"
-                let isReadingPara = ttsActiveKey == readParaKey
-                Button(action: { toggleTtsPlay(key: readParaKey, text: block.text) }) {
-                    Label(isReadingPara ? "停" : "听读", systemImage: isReadingPara ? "stop.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(isReadingPara ? .white : Arco.primary)
-                        .padding(.horizontal, 7).padding(.vertical, 4)
-                        .background(isReadingPara ? Arco.primary : Arco.primaryLight)
-                        .cornerRadius(5)
-                }
                 Button("A-") { fontSize = max(13, fontSize - 2) }.font(.system(size: 12))
                 Button("A+") { fontSize = min(24, fontSize + 2) }.font(.system(size: 12))
             }
+            HStack(spacing: 6) {
+                Button(action: { toggleTtsPlay(key: readParaKey, text: block.text) }) {
+                    HStack(spacing: 4) {
+                        if isLoadingPara {
+                            ProgressView().scaleEffect(0.7).tint(.white)
+                        } else {
+                            Image(systemName: isReadingPara ? "stop.fill" : "speaker.wave.2.fill").font(.system(size: 11))
+                        }
+                        Text(isLoadingPara ? "合成中…" : (isReadingPara ? "停止朗读" : "听本段"))
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundColor(isReadingPara ? .white : Arco.primary)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(isReadingPara ? Arco.primary : Arco.primaryLight)
+                    .cornerRadius(6)
+                }
+                Button(action: {
+                    ttsSlowMode.toggle()
+                    ttsPlayer.updateSpeed(ttsSlowMode)
+                }) {
+                    Label(ttsSlowMode ? "慢速" : "常速", systemImage: "gauge.medium")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(ttsSlowMode ? Arco.primary : Arco.textSecondary)
+                        .padding(.horizontal, 7).padding(.vertical, 4)
+                        .background(ttsSlowMode ? Arco.primaryLight : Color.white)
+                        .cornerRadius(5)
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(ttsSlowMode ? Arco.primaryBorder : Arco.border, lineWidth: 1))
+                }
+                Button(action: {
+                    ttsLoopMode.toggle()
+                    ttsPlayer.updateLoop(ttsLoopMode)
+                }) {
+                    Label(ttsLoopMode ? "循环:开" : "循环", systemImage: "repeat")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(ttsLoopMode ? Arco.primary : Arco.textSecondary)
+                        .padding(.horizontal, 7).padding(.vertical, 4)
+                        .background(ttsLoopMode ? Arco.primaryLight : Color.white)
+                        .cornerRadius(5)
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(ttsLoopMode ? Arco.primaryBorder : Arco.border, lineWidth: 1))
+                }
+                Spacer()
+                ArcoTag(text: voiceBadge, bg: .white, fg: Arco.textMuted)
+            }
+            .padding(7)
+            .background(Arco.fillSubtle)
+            .cornerRadius(8)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Arco.border, lineWidth: 1))
             Divider()
             let txt: String = (maskMode == 0 || isPeeking) ? block.text : block.sentences.map { s in
                 maskMode == 2 ? "████████████" : "\(s.prefix(2)) ████████…"
@@ -831,7 +876,7 @@ struct ArticlePracticeView: View {
     private func reportTabView(art: ArticleItem, pages: [ArticlePageBlock], settings: AppSettings, pendingCnt: Int) -> some View {
         if let latest = art.sessions.last {
             let block = pages[min(max(0, latest.pageIndex), max(0, pages.count - 1))]
-            let diff = ReadingDiffEngine.computeDiff(expectedText: block.text, actualText: latest.recognizedText)
+            let diff = ReadingDiffEngine.computeDiff(expectedText: block.text, actualText: latest.recognizedText, homophoneTolerance: settings.homophoneTolerance)
             ArcoCard {
                 HStack {
                     VStack(alignment: .leading) {
@@ -872,6 +917,16 @@ struct ArticlePracticeView: View {
                     .cornerRadius(8)
                 }
 
+                HStack(spacing: 8) {
+                    Text("绿=正确").font(.system(size: 10)).foregroundColor(Arco.success)
+                    if diff.homophone > 0 {
+                        Text("蓝=同音放行(\(diff.homophone))").font(.system(size: 10)).foregroundColor(Arco.primary)
+                    }
+                    Text("红删=漏读").font(.system(size: 10)).foregroundColor(Arco.danger)
+                    Text("橙=错读").font(.system(size: 10)).foregroundColor(Arco.warning)
+                    Text("青=多读").font(.system(size: 10)).foregroundColor(Arco.cyan)
+                }
+
                 Text(buildDiffAttributed(diff))
                     .font(.system(size: 14))
                     .lineSpacing(6)
@@ -888,8 +943,8 @@ struct ArticlePracticeView: View {
                 HStack(spacing: 8) {
                     Button("重新比对") {
                         let clean = editableTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let nd = ReadingDiffEngine.computeDiff(expectedText: block.text, actualText: clean)
-                        let errs = ReadingDiffEngine.detectErrorSentences(expectedText: block.text, actualText: clean, pageIndex: block.pageIndex, sentenceOffset: block.sentenceStartIndex)
+                        let nd = ReadingDiffEngine.computeDiff(expectedText: block.text, actualText: clean, homophoneTolerance: settings.homophoneTolerance)
+                        let errs = ReadingDiffEngine.detectErrorSentences(expectedText: block.text, actualText: clean, pageIndex: block.pageIndex, sentenceOffset: block.sentenceStartIndex, homophoneTolerance: settings.homophoneTolerance)
                         var updatedArt = art
                         updatedArt.sessions[updatedArt.sessions.count - 1].recognizedText = clean
                         updatedArt.sessions[updatedArt.sessions.count - 1].accuracy = nd.accuracy
@@ -975,7 +1030,9 @@ struct ArticlePracticeView: View {
                 let sentTtsKey = "verify_sent_\(err.sentenceIndex)"
                 let paraTtsKey = "verify_para_\(err.sentenceIndex)"
                 let isPlayingSent = ttsActiveKey == sentTtsKey
+                let isLoadingSent = ttsLoadingKey == sentTtsKey
                 let isPlayingPara = ttsActiveKey == paraTtsKey
+                let isLoadingPara = ttsLoadingKey == paraTtsKey
                 let isFailed = !err.resolved && !err.lastRecognizedText.isEmpty
                 let isParaExpanded = expandedParaSentIdx == err.sentenceIndex
 
@@ -1008,13 +1065,16 @@ struct ArticlePracticeView: View {
                         .foregroundColor(err.resolved ? Arco.success : Arco.danger)
 
                     if isFailed {
-                        let verifyDiff = ReadingDiffEngine.computeDiff(expectedText: err.text, actualText: err.lastRecognizedText)
+                        let verifyDiff = ReadingDiffEngine.computeDiff(expectedText: err.text, actualText: err.lastRecognizedText, homophoneTolerance: settings.homophoneTolerance)
                         VStack(alignment: .leading, spacing: 5) {
                             Text("未达合格线（\(err.lastVerifyAccuracy)% < \(settings.passThreshold)%）· 错误位置对照")
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundColor(Arco.danger)
                             HStack(spacing: 8) {
                                 Text("绿=正确").font(.system(size: 10)).foregroundColor(Arco.success)
+                                if verifyDiff.homophone > 0 {
+                                    Text("蓝=同音放行").font(.system(size: 10)).foregroundColor(Arco.primary)
+                                }
                                 Text("红删=漏读").font(.system(size: 10)).foregroundColor(Arco.danger)
                                 Text("橙=错读").font(.system(size: 10)).foregroundColor(Arco.warning)
                                 Text("青=多读").font(.system(size: 10)).foregroundColor(Arco.cyan)
@@ -1026,9 +1086,24 @@ struct ArticlePracticeView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Color.white)
                                 .cornerRadius(6)
-                            Text("你刚刚读作：\(err.lastRecognizedText)")
+                            Text("ASR 转写结果：\(err.lastRecognizedText)")
                                 .font(.system(size: 11))
                                 .foregroundColor(Arco.textSecondary)
+                            if !err.lastAudioPath.isEmpty && FileManager.default.fileExists(atPath: err.lastAudioPath) {
+                                Button(action: {
+                                    ttsPlayer.stop()
+                                    ttsActiveKey = ""
+                                    toggleReplay(err.lastAudioPath)
+                                }) {
+                                    Label(playingPath == err.lastAudioPath ? "停止回放录音" : "回听我刚才的录音", systemImage: playingPath == err.lastAudioPath ? "pause.fill" : "play.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(Arco.primary)
+                                        .padding(.horizontal, 9).padding(.vertical, 5)
+                                        .background(Color.white)
+                                        .cornerRadius(5)
+                                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Arco.primaryBorder, lineWidth: 1))
+                                }
+                            }
                         }
                         .padding(9)
                         .background(Arco.dangerLight)
@@ -1040,7 +1115,7 @@ struct ArticlePracticeView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
                                 Button(action: { toggleTtsPlay(key: sentTtsKey, text: err.text) }) {
-                                    Label(isPlayingSent ? "停止本句" : "听本句读音", systemImage: isPlayingSent ? "stop.fill" : "speaker.wave.2.fill")
+                                    Label(isLoadingSent ? "合成中…" : (isPlayingSent ? "停止本句" : "听本句读音"), systemImage: isPlayingSent ? "stop.fill" : "speaker.wave.2.fill")
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundColor(isPlayingSent ? .white : Arco.primary)
                                         .frame(maxWidth: .infinity).padding(.vertical, 7)
@@ -1048,7 +1123,7 @@ struct ArticlePracticeView: View {
                                         .cornerRadius(6)
                                 }
                                 Button(action: { toggleTtsPlay(key: paraTtsKey, text: paraText) }) {
-                                    Label(isPlayingPara ? "停止本段" : "听本段读音", systemImage: isPlayingPara ? "stop.fill" : "speaker.wave.2")
+                                    Label(isLoadingPara ? "合成中…" : (isPlayingPara ? "停止本段" : "听本段读音"), systemImage: isPlayingPara ? "stop.fill" : "speaker.wave.2")
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundColor(isPlayingPara ? .white : Arco.textPrimary)
                                         .frame(maxWidth: .infinity).padding(.vertical, 7)
@@ -1058,8 +1133,11 @@ struct ArticlePracticeView: View {
                                 }
                             }
                             HStack(spacing: 6) {
-                                Button(action: { ttsSlowMode.toggle() }) {
-                                    Label(ttsSlowMode ? "慢速 0.7x" : "常速", systemImage: "gauge.medium")
+                                Button(action: {
+                                    ttsSlowMode.toggle()
+                                    ttsPlayer.updateSpeed(ttsSlowMode)
+                                }) {
+                                    Label(ttsSlowMode ? "慢速 0.78x" : "常速", systemImage: "gauge.medium")
                                         .font(.system(size: 10, weight: .medium))
                                         .foregroundColor(ttsSlowMode ? Arco.primary : Arco.textSecondary)
                                         .padding(.horizontal, 7).padding(.vertical, 4)
@@ -1116,6 +1194,15 @@ struct ArticlePracticeView: View {
                                 .foregroundColor(.white)
                                 .frame(maxWidth: .infinity).padding(.vertical, 9)
                                 .background(isThisRec ? Arco.danger : Arco.primary).cornerRadius(6)
+                        }
+                        Button(action: {
+                            markErrorManuallyResolved(art: art, pages: pages, sentenceIdx: err.sentenceIndex, settings: settings)
+                        }) {
+                            Label("识别偏差 · 我已读对，手动销项", systemImage: "checkmark.circle")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(Arco.textSecondary)
+                                .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Arco.borderStrong, lineWidth: 1))
                         }
                     }
                 }
@@ -1191,19 +1278,56 @@ struct ArticlePracticeView: View {
         playingPath = ""
         ttsPlayer.stop()
         ttsActiveKey = ""
+        ttsLoadingKey = ""
     }
 
     private func toggleTtsPlay(key: String, text: String) {
-        if ttsActiveKey == key {
+        if ttsActiveKey == key || ttsLoadingKey == key {
             ttsPlayer.stop()
             ttsActiveKey = ""
+            ttsLoadingKey = ""
             return
         }
         player.stop()
         playingPath = ""
         let lang = ReadingDiffEngine.detectLanguage(text)
-        ttsPlayer.speak(key: key, text: text, lang: lang, slow: ttsSlowMode, loop: ttsLoopMode) { active in
-            ttsActiveKey = active
+        ttsPlayer.speak(
+            key: key,
+            text: text,
+            lang: lang,
+            aiClient: aiClient,
+            settings: store.snapshot.settings,
+            slow: ttsSlowMode,
+            loop: ttsLoopMode,
+            onState: { active, loading in
+                ttsActiveKey = active
+                ttsLoadingKey = loading ? active : ""
+            },
+            onNotice: { msg in
+                alertMsg = msg
+                showAlert = true
+            }
+        )
+    }
+
+    private func markErrorManuallyResolved(art: ArticleItem, pages: [ArticlePageBlock], sentenceIdx: Int, settings: AppSettings) {
+        var updated = art
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        if let i = updated.pendingErrors.firstIndex(where: { $0.sentenceIndex == sentenceIdx }) {
+            updated.pendingErrors[i].resolved = true
+            updated.pendingErrors[i].lastVerifyAccuracy = max(updated.pendingErrors[i].lastVerifyAccuracy, settings.passThreshold)
+            updated.pendingErrors[i].lastRecognizedText = ""
+            updated.pendingErrors[i].summary = "已人工复核确认读对（同音/ASR 识别偏差）"
+            let segs = PaginationEngine.computeSegmentProgressList(pageCount: pages.count, sessions: updated.sessions, pendingErrors: updated.pendingErrors, passThreshold: settings.passThreshold)
+            if !segs.isEmpty && segs.allSatisfy({ $0.passed }) {
+                updated.status = "PASSED"
+                updated.lastPassedAt = now
+                updated.reviewStage += 1
+            }
+            updated.updatedAt = now
+            store.upsertArticle(updated)
+            alertMsg = "已确认读对并手动销项"
+            showAlert = true
         }
     }
 
@@ -1222,13 +1346,17 @@ struct ArticlePracticeView: View {
                     if targetSentenceIdx >= 0 {
                         var updated = art
                         if let i = updated.pendingErrors.firstIndex(where: { $0.sentenceIndex == targetSentenceIdx }) {
-                            let d = ReadingDiffEngine.computeDiff(expectedText: updated.pendingErrors[i].text, actualText: recognized)
+                            let d = ReadingDiffEngine.computeDiff(expectedText: updated.pendingErrors[i].text, actualText: recognized, homophoneTolerance: settings.homophoneTolerance)
                             let passedThis = d.accuracy >= settings.passThreshold
                             let errSummary = ReadingDiffEngine.summarizeDiffErrors(d)
                             updated.pendingErrors[i].lastVerifyAccuracy = d.accuracy
+                            updated.pendingErrors[i].lastAudioPath = wavURL.path
                             if passedThis {
                                 updated.pendingErrors[i].resolved = true
                                 updated.pendingErrors[i].lastRecognizedText = ""
+                                if d.homophone > 0 {
+                                    updated.pendingErrors[i].summary = "验证通过（含 \(d.homophone) 处同音转写自动放行）"
+                                }
                             } else {
                                 updated.pendingErrors[i].lastRecognizedText = recognized
                                 updated.pendingErrors[i].summary = errSummary
@@ -1238,14 +1366,16 @@ struct ArticlePracticeView: View {
                                 updated.status = "PASSED"; updated.lastPassedAt = now; updated.reviewStage += 1
                             }
                             store.upsertArticle(updated)
-                            alertMsg = passedThis ? "该句验证通过 (\(d.accuracy)%)" : "未通过 (\(d.accuracy)% < \(settings.passThreshold)%)：\(errSummary)\n可点击「听本句读音」或「听本段读音」反复跟读。"
+                            alertMsg = passedThis
+                                ? (d.homophone > 0 ? "该句验证通过 (\(d.accuracy)% · 含\(d.homophone)处同音放行)" : "该句验证通过 (\(d.accuracy)%)")
+                                : "未通过 (\(d.accuracy)% < \(settings.passThreshold)%)：\(errSummary)\n可回听刚才录音核对，若是识别偏差也可点击手动销项。"
                             showAlert = true
                         }
                         return
                     }
 
                     let block = pages[min(max(0, readingPage - 1), max(0, pages.count - 1))]
-                    let diff = ReadingDiffEngine.computeDiff(expectedText: block.text, actualText: recognized)
+                    let diff = ReadingDiffEngine.computeDiff(expectedText: block.text, actualText: recognized, homophoneTolerance: settings.homophoneTolerance)
                     let toks = ReadingDiffEngine.countTokens(recognized)
                     let wpm = durationSec > 0 ? (toks * 60) / durationSec : toks
                     let sess = ReadingSession(
@@ -1254,7 +1384,7 @@ struct ArticlePracticeView: View {
                         durationSec: durationSec, wpm: wpm, recognizedText: recognized,
                         accuracy: diff.accuracy, errorCount: diff.miss + diff.sub + diff.extra
                     )
-                    let newErrs = ReadingDiffEngine.detectErrorSentences(expectedText: block.text, actualText: recognized, pageIndex: block.pageIndex, sentenceOffset: block.sentenceStartIndex)
+                    let newErrs = ReadingDiffEngine.detectErrorSentences(expectedText: block.text, actualText: recognized, pageIndex: block.pageIndex, sentenceOffset: block.sentenceStartIndex, homophoneTolerance: settings.homophoneTolerance)
                     var updated = art
                     updated.sessions.append(sess)
                     updated.pendingErrors = art.pendingErrors.filter { $0.pageIndex != block.pageIndex && !$0.resolved } + newErrs
@@ -1332,6 +1462,10 @@ struct ArticlePracticeView: View {
             case .ok:
                 seg = AttributedString(op.expected + sp)
                 seg.foregroundColor = Color(red: 0, green: 122/255, blue: 28/255)
+            case .homophone:
+                seg = AttributedString("\(op.expected)(≈\(op.actual))" + sp)
+                seg.foregroundColor = Arco.primary
+                seg.backgroundColor = Arco.primaryLight
             case .miss:
                 seg = AttributedString(op.expected + sp)
                 seg.foregroundColor = Arco.danger

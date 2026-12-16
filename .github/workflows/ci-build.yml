@@ -1,4 +1,4 @@
-name: ReadCraft CI & Android Release (APK)
+name: ReadCraft CI & Multi-Platform Release (APK + IPA)
 
 on:
   push:
@@ -88,11 +88,58 @@ jobs:
           path: release-artifacts/*.apk
           retention-days: 30
 
+  build-ios-ipa:
+    name: Build iOS IPA (Unsigned for Self-Signing)
+    needs: verify-uniappx
+    runs-on: macos-15-intel
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        working-directory: ios-app
+        run: xcodegen generate
+
+      - name: Build iOS App Bundle (iphoneos, Unsigned)
+        working-directory: ios-app
+        run: |
+          xcodebuild \
+            -project ReadCraft.xcodeproj \
+            -scheme ReadCraft \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p release-artifacts/Payload
+          cp -R ios-app/build/Build/Products/Release-iphoneos/ReadCraft.app release-artifacts/Payload/
+          VERSION_TAG="${GITHUB_REF_NAME:-latest}"
+          cd release-artifacts
+          zip -qry "ReadCraft-${VERSION_TAG}-ios-unsigned.ipa" Payload
+          rm -rf Payload
+          ls -lh "ReadCraft-${VERSION_TAG}-ios-unsigned.ipa"
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReadCraft-iOS-IPA
+          path: release-artifacts/*.ipa
+          retention-days: 30
+
   publish-release:
-    name: Publish GitHub Release (Android APK)
-    needs: [ build-android-apk ]
+    name: Publish GitHub Release (APK + IPA)
+    needs: [ build-android-apk, build-ios-ipa ]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build-android-apk.result == 'success'
     steps:
       - name: Checkout repository for release metadata
         uses: actions/checkout@v4
@@ -105,7 +152,14 @@ jobs:
           name: ReadCraft-Android-APK
           path: release-files
 
-      - name: Generate Serverless Update Manifest (version.json)
+      - name: Download iOS IPA Artifact
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: ReadCraft-iOS-IPA
+          path: release-files
+
+      - name: Generate Serverless Update Manifests (version.json & altstore-source.json)
         run: |
           python3 - << 'PY'
           import datetime, hashlib, json, os, subprocess
@@ -118,7 +172,9 @@ jobs:
           now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
           apk_name = f"ReadCraft-{tag}-android.apk"
+          ipa_name = f"ReadCraft-{tag}-ios-unsigned.ipa"
           apk_path = os.path.join("release-files", apk_name)
+          ipa_path = os.path.join("release-files", ipa_name)
 
           def file_info(path):
               if not os.path.exists(path):
@@ -132,6 +188,7 @@ jobs:
               return size, h.hexdigest()
 
           apk_size, apk_sha = file_info(apk_path)
+          ipa_size, ipa_sha = file_info(ipa_path)
 
           notes = ""
           try:
@@ -149,6 +206,7 @@ jobs:
                   notes = f"读伴 ReadCraft {tag} 正式发布"
 
           base_dl = f"https://github.com/{repo}/releases/download/{tag}"
+          latest_dl = f"https://github.com/{repo}/releases/latest/download"
           release_page = f"https://github.com/{repo}/releases/tag/{tag}"
 
           version_manifest = {
@@ -162,12 +220,49 @@ jobs:
                   "fileName": apk_name,
                   "size": apk_size,
                   "sha256": apk_sha
+              },
+              "ios": {
+                  "ipaUrl": f"{base_dl}/{ipa_name}",
+                  "fileName": ipa_name,
+                  "size": ipa_size,
+                  "sha256": ipa_sha,
+                  "altStoreSourceUrl": f"{latest_dl}/altstore-source.json"
               }
+          }
+
+          altstore_source = {
+              "name": "读伴 ReadCraft 官方源",
+              "subtitle": "个人阅读训练与作业检查（无服务器自动更新源）",
+              "description": "读伴 ReadCraft iOS 自签发行源，支持 AltStore / SideStore 一键更新与自动续签。",
+              "website": f"https://github.com/{repo}",
+              "tintColor": "#165DFF",
+              "apps": [
+                  {
+                      "name": "读伴 ReadCraft",
+                      "bundleIdentifier": "com.readcraft.app",
+                      "developerName": "ReadCraft",
+                      "subtitle": "拍照分段录文 · 录音查错 · 作业批改",
+                      "localizedDescription": "全本地隐私存储的个人阅读训练与作业检查软件，支持 DeepSeek ASR/OCR 与智谱 GLM。",
+                      "tintColor": "#165DFF",
+                      "versions": [
+                          {
+                              "version": version,
+                              "date": now_iso,
+                              "localizedDescription": notes,
+                              "downloadURL": f"{base_dl}/{ipa_name}",
+                              "size": ipa_size,
+                              "minOSVersion": "16.0"
+                          }
+                      ]
+                  }
+              ]
           }
 
           with open("release-files/version.json", "w", encoding="utf-8") as f:
               json.dump(version_manifest, f, ensure_ascii=False, indent=2)
-          print("Generated Android version.json successfully.")
+          with open("release-files/altstore-source.json", "w", encoding="utf-8") as f:
+              json.dump(altstore_source, f, ensure_ascii=False, indent=2)
+          print("Generated version.json and altstore-source.json successfully.")
           PY
 
       - name: List Release Assets
@@ -176,16 +271,20 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "读伴 ReadCraft ${{ github.ref_name }} (Android)"
+          name: "读伴 ReadCraft ${{ github.ref_name }} (Android + iOS)"
           generate_release_notes: true
           body: |
-            ## 读伴 ReadCraft（Android 正式发行版）
+            ## 读伴 ReadCraft（Android APK + iOS IPA 双端发行版）
 
             ### 安装与无服务器更新说明
-            - **Android 安装包**：下载 `ReadCraft-${{ github.ref_name }}-android.apk` 直接安装；后续可在 App 内「模型设置 → 检查新版本」一键下载更新（支持配置 GitHub 加速代理前缀）。
+            - **Android（固定正式签名）**：下载 `ReadCraft-${{ github.ref_name }}-android.apk` 安装；已安装 `v1.3.2+` 的设备可直接在 App 内「模型设置 → 检查新版本」无损覆盖自动更新。
+            - **iOS（未签名自签包）**：
+              - 方式一（推荐）：在 **AltStore / SideStore** 中添加静态源 `https://github.com/${{ github.repository }}/releases/latest/download/altstore-source.json` 一键更新与自动续签。
+              - 方式二：下载 `ReadCraft-${{ github.ref_name }}-ios-unsigned.ipa` 使用 **Sideloadly / 爱思助手** 自签或 **TrollStore** 安装。
 
-            ### 本次重点升级
-            - **AI 真人语音朗读 + 古文多音字修正**：优先调用 DeepSeek 官方神经语音（`POST /v1/tools/tts`，海星女声 / 暗潮男声，本地缓存复听零延迟，支持慢速不变调与循环跟听）；离线自动切换高质量本地系统音色，并修正《岳阳楼记》“浩浩汤汤(shāng shāng)”“予观夫”“朝晖夕阴”等古诗文多音字发音。
-            - **安卓全面屏安全区与布局优化**：完整适配 Android 15 Edge-to-Edge 状态栏/导航栏/输入法避让，重排阅读训练页听读工具条与分段校对按钮，解决窄屏挤压换行问题。
-            - **独立安卓发布**：CI 专注构建验证并快速发布 Android APK。
+            ### 本次双端升级亮点
+            - **双端 AI 真人神经语音 + 古文多音字修正**：Android 与 iOS 均优先调用 DeepSeek 官方神经语音（`POST /v1/tools/tts`，海星女声 / 暗潮男声，本地 WAV 缓存复听零延迟，支持慢速 0.78x 不变调与循环跟听）；离线自动切换高质量系统音色，并修正《岳阳楼记》「浩浩汤汤(shāng shāng)」「予观夫」「朝晖夕阴」等古文多音字，设置页支持一键试听。
+            - **中文同音字 ASR 容错（默认开启，可开关）**：当 ASR 因高频词偏置将生僻词/古文转错为同音字（如「雹雨交加 → 暴雨交加」「浩浩汤汤 → 浩浩商商」）时自动识别放行，不再卡死验证。
+            - **错句验证回听录音 + 手动销项**：验证未通过时可当场回听自己刚才的录音，确认读对后支持一键「识别偏差 · 手动销项」。
+            - **Android 全面屏安全区与布局全面优化**：完整适配 Android 15 Edge-to-Edge 与窄屏排版。
           files: release-files/*

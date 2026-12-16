@@ -140,14 +140,62 @@ final class WavAudioPlayer: NSObject, AVAudioPlayerDelegate {
     }
 }
 
-final class TtsPronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate {
+enum ChinesePolyphoneNormalizer {
+    private static let replacements: [(String, String)] = [
+        ("何时眼前突兀见此屋", "何时眼前突兀现此屋"),
+        ("风吹草低见牛羊", "风吹草低现牛羊"),
+        ("驾一叶之扁舟", "驾一叶之篇舟"),
+        ("夫战，勇气也", "扶战，勇气也"),
+        ("数风流人物", "属风流人物"),
+        ("才美不外见", "才美不外现"),
+        ("浩浩汤汤", "浩浩商商"),
+        ("汤汤洪水", "商商洪水"),
+        ("属予作文", "嘱于作文"),
+        ("朝晖夕阴", "招晖夕阴"),
+        ("薄暮冥冥", "博暮冥冥"),
+        ("一叶扁舟", "一叶篇舟"),
+        ("不亦说乎", "不亦悦乎"),
+        ("重岩叠嶂", "崇岩叠嶂"),
+        ("重峦叠嶂", "崇峦叠嶂"),
+        ("重湖叠巘", "崇湖叠巘"),
+        ("仁者乐山", "仁者要山"),
+        ("智者乐水", "智者要水"),
+        ("少长咸集", "邵掌咸集"),
+        ("图穷匕见", "图穷匕现"),
+        ("一暴十寒", "一瀑十寒"),
+        ("悄怆幽邃", "巧怆幽邃"),
+        ("予观夫", "于观扶"),
+        ("朝晖", "招晖"),
+        ("若夫", "若扶"),
+        ("嗟夫", "嗟扶"),
+        ("扁舟", "篇舟"),
+        ("龟裂", "军裂")
+    ]
+
+    static func normalizeForTts(_ text: String) -> String {
+        var result = text
+        for (origin, phonetic) in replacements {
+            if result.contains(origin) {
+                result = result.replacingOccurrences(of: origin, with: phonetic)
+            }
+        }
+        return result
+    }
+}
+
+final class TtsPronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
+    private var audioPlayer: AVAudioPlayer?
+    private var fetchTask: Task<Void, Never>?
+    private var requestSeq: Int = 0
+
     private var activeKey: String = ""
-    private var activeText: String = ""
+    private var activeSpokenText: String = ""
     private var activeLang: String = "ZH"
     private var activeSlow: Bool = false
     private var activeLoop: Bool = false
-    private var onStateChanged: ((String) -> Void)?
+    private var activeAudioURL: URL? = nil
+    private var onStateChanged: ((String, Bool) -> Void)?
     private var replayWorkItem: DispatchWorkItem?
 
     override init() {
@@ -159,18 +207,23 @@ final class TtsPronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate {
         key: String,
         text: String,
         lang: String,
+        aiClient: AiClient? = nil,
+        settings: AppSettings = AppSettings(),
         slow: Bool = false,
         loop: Bool = false,
-        onState: @escaping (String) -> Void
+        onState: @escaping (_ activeKey: String, _ isLoading: Bool) -> Void,
+        onNotice: ((String) -> Void)? = nil
     ) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
 
-        cancelReplay()
-        synthesizer.stopSpeaking(at: .immediate)
+        stopInternal(notifyState: false)
+        requestSeq += 1
+        let seq = requestSeq
+        let spoken = ChinesePolyphoneNormalizer.normalizeForTts(clean)
 
         activeKey = key
-        activeText = clean
+        activeSpokenText = spoken
         activeLang = lang
         activeSlow = slow
         activeLoop = loop
@@ -181,10 +234,66 @@ final class TtsPronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate {
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {}
 
-        DispatchQueue.main.async {
-            onState(key)
+        let hasKey = !settings.deepseek.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let client = aiClient, settings.ttsMode != "system", hasKey {
+            DispatchQueue.main.async { onState(key, true) }
+            fetchTask = Task { [weak self] in
+                do {
+                    let wavURL = try await client.synthesizeSpeech(
+                        profile: settings.deepseek,
+                        text: spoken,
+                        voiceId: settings.ttsVoice
+                    )
+                    await MainActor.run {
+                        guard let self = self, self.requestSeq == seq, self.activeKey == key else { return }
+                        self.activeAudioURL = wavURL
+                        self.playNeuralWav(seq: seq, key: key, wavURL: wavURL, onNotice: onNotice)
+                    }
+                } catch {
+                    await MainActor.run {
+                        guard let self = self, self.requestSeq == seq, self.activeKey == key else { return }
+                        onNotice?("AI 真人语音暂不可用，已自动切换系统朗读")
+                        self.speakWithSystem(key: key, spokenText: spoken, lang: lang, slow: slow)
+                    }
+                }
+            }
+        } else {
+            speakWithSystem(key: key, spokenText: spoken, lang: lang, slow: slow)
         }
-        enqueueUtterance(text: clean, lang: lang, slow: slow)
+    }
+
+    private func playNeuralWav(seq: Int, key: String, wavURL: URL, onNotice: ((String) -> Void)?) {
+        releaseAudioPlayer()
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try AVAudioSession.sharedInstance().setActive(true)
+            let p = try AVAudioPlayer(contentsOf: wavURL)
+            p.delegate = self
+            p.enableRate = true
+            p.rate = activeSlow ? 0.78 : 1.0
+            p.prepareToPlay()
+            p.play()
+            audioPlayer = p
+            onStateChanged?(key, false)
+        } catch {
+            releaseAudioPlayer()
+            onNotice?("音频播放异常，已切换系统朗读")
+            speakWithSystem(key: key, spokenText: activeSpokenText, lang: activeLang, slow: activeSlow)
+        }
+    }
+
+    private func speakWithSystem(key: String, spokenText: String, lang: String, slow: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            self?.onStateChanged?(key, false)
+        }
+        enqueueUtterance(text: spokenText, lang: lang, slow: slow)
+    }
+
+    func updateSpeed(_ slow: Bool) {
+        activeSlow = slow
+        if let p = audioPlayer, p.isPlaying {
+            p.rate = slow ? 0.78 : 1.0
+        }
     }
 
     func updateLoop(_ loop: Bool) {
@@ -193,18 +302,43 @@ final class TtsPronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func stop() {
+        stopInternal(notifyState: true)
+    }
+
+    private func stopInternal(notifyState: Bool) {
+        requestSeq += 1
+        fetchTask?.cancel()
+        fetchTask = nil
         cancelReplay()
         activeKey = ""
-        activeLoop = false
+        activeAudioURL = nil
+        releaseAudioPlayer()
         synthesizer.stopSpeaking(at: .immediate)
-        let cb = onStateChanged
-        DispatchQueue.main.async { cb?("") }
+        if notifyState {
+            let cb = onStateChanged
+            DispatchQueue.main.async { cb?("", false) }
+        }
+    }
+
+    private func releaseAudioPlayer() {
+        audioPlayer?.stop()
+        audioPlayer = nil
+    }
+
+    private func bestSystemVoice(for lang: String) -> AVSpeechSynthesisVoice? {
+        let targetPrefix = lang.uppercased() == "EN" ? "en-US" : "zh-CN"
+        let voices = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.lowercased().hasPrefix(targetPrefix.lowercased())
+        }
+        if let best = voices.max(by: { $0.quality.rawValue < $1.quality.rawValue }) {
+            return best
+        }
+        return AVSpeechSynthesisVoice(language: targetPrefix)
     }
 
     private func enqueueUtterance(text: String, lang: String, slow: Bool) {
         let utterance = AVSpeechUtterance(string: text)
-        let voiceLang = lang.uppercased() == "EN" ? "en-US" : "zh-CN"
-        utterance.voice = AVSpeechSynthesisVoice(language: voiceLang)
+        utterance.voice = bestSystemVoice(for: lang)
         utterance.rate = slow ? 0.38 : AVSpeechUtteranceDefaultSpeechRate
         utterance.pitchMultiplier = 1.0
         synthesizer.speak(utterance)
@@ -215,6 +349,28 @@ final class TtsPronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate {
         replayWorkItem = nil
     }
 
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let seq = requestSeq
+        let key = activeKey
+        let url = activeAudioURL
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.requestSeq == seq, !self.activeKey.isEmpty, self.activeKey == key else { return }
+            if self.activeLoop, let u = url {
+                self.cancelReplay()
+                let item = DispatchWorkItem { [weak self] in
+                    guard let self = self, self.requestSeq == seq, self.activeKey == key, self.activeLoop else { return }
+                    self.playNeuralWav(seq: seq, key: key, wavURL: u, onNotice: nil)
+                }
+                self.replayWorkItem = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: item)
+            } else {
+                self.releaseAudioPlayer()
+                self.activeKey = ""
+                self.onStateChanged?("", false)
+            }
+        }
+    }
+
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, !self.activeKey.isEmpty else { return }
@@ -222,13 +378,13 @@ final class TtsPronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate {
                 self.cancelReplay()
                 let item = DispatchWorkItem { [weak self] in
                     guard let self = self, !self.activeKey.isEmpty, self.activeLoop else { return }
-                    self.enqueueUtterance(text: self.activeText, lang: self.activeLang, slow: self.activeSlow)
+                    self.enqueueUtterance(text: self.activeSpokenText, lang: self.activeLang, slow: self.activeSlow)
                 }
                 self.replayWorkItem = item
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: item)
             } else {
                 self.activeKey = ""
-                self.onStateChanged?("")
+                self.onStateChanged?("", false)
             }
         }
     }
