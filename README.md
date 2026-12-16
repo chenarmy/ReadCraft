@@ -1,6 +1,29 @@
-# 读伴 ReadCraft（uni-app x 个人阅读训练软件）
+# 读伴 ReadCraft（多端个人阅读训练与作业检查软件）
 
-一款基于 **uni-app x**（`.uvue` + 强类型 `.uts` 原生渲染）与 **Arco Design + IconBox** 视觉风格打造的个人阅读训练与作业检查学习软件。所有文章、录音、批改记录与 API Key **100% 本地保存**。
+一款采用 **Arco Design + IconBox** 视觉风格打造的个人阅读训练与作业检查学习软件，当前仓库同时维护 **Android 原生（Kotlin + Jetpack Compose）**、**iOS 原生（SwiftUI）** 与 **uni-app x（`.uvue` + `.uts`）** 三端独立工程。所有文章、录音、批改记录与 API Key **100% 本地保存**。
+
+---
+
+## 多端同步维护规范（重要）
+
+> **每次功能迭代、Bug 修复或逻辑调整，均需同步修改三份客户端代码**（`android-app/`、`ios-app/`、`uniapp-app/`），确保三端功能体验、AI 接口协议、以及本地 JSON 备份数据结构保持一致（涉及交互方案变更时同步更新 `prototype/index.html`）。
+
+### 三端模块修改对照表
+
+| 改动类型 | Android 原生 (`android-app/`) | iOS 原生 (`ios-app/`) | uni-app x (`uniapp-app/`) |
+| --- | --- | --- | --- |
+| **数据模型 / JSON 备份字段** | `app/src/main/java/com/readcraft/app/model/Models.kt` | `Sources/Models/Models.swift` | `types/models.uts` |
+| **查错 / 分页 / 裁剪核心算法** | `domain/ReadingDiffEngine.kt`、`domain/PaginationEngine.kt`、`media/ImageCropHelper.kt` | `Sources/Domain/Engines.swift` | `utils/readingDiff.uts`、`utils/pagination.uts`、`utils/cropMath.uts`、`utils/jsonHelper.uts` |
+| **AI 接口与模型路由** | `network/AiClient.kt` | `Sources/Services/AiClient.swift` | `services/aiClient.uts` |
+| **本地存储与导入导出** | `data/LocalStoreRepository.kt` | `Sources/Services/LocalStore.swift` | `services/storage.uts` |
+| **录音与音频处理** | `audio/WavRecorder.kt` | `Sources/Services/AudioTools.swift` | `pages/reading/practice.uvue`（原生录音 API） |
+| **页面交互与主题组件** | `ui/screens/`、`ui/components/`、`ui/theme/ArcoTheme.kt` | `Sources/UI/` | `pages/`、`components/`、`uni.scss` |
+
+### 提交前同步检查清单
+- [ ] **Android**：确认 `android-app/` 已同步修改，并可运行 `gradle testDebugUnitTest` / `gradle assembleDebug`（CI 会自动执行）。
+- [ ] **iOS**：确认 `ios-app/` 已同步修改，必要时同步 `project.yml` / `Info.plist`。
+- [ ] **uni-app x**：确认 `uniapp-app/` 已同步修改，并运行 `cd uniapp-app && npm test` 通过所有算法与资源校验。
+- [ ] **仅限单端改动**：若某次修改明确只针对某一端（如平台权限、原生录音适配），请在提交说明（Commit Message）中注明作用范围（如 `fix(android): ...`、`fix(ios): ...`、`fix(uniapp): ...`）。
 
 ---
 
@@ -29,29 +52,34 @@
 
 ```text
 .
-├── manifest.json                 # uni-app x 配置与 Android 相机/录音权限
-├── pages.json                    # 4 TabBar 与页面路由
-├── uni.scss                      # Arco Design 色彩与圆角变量
-├── App.uvue / main.uts           # 应用入口
-├── components/
-│   ├── ArcoIcon.uvue             # Arco IconBox 线性矢量图标组件
-│   └── PaginationBar.uvue        # 统一列表加载更多 & 多页切换分页组件
-├── pages/
-│   ├── reading/                  # 阅读训练主页、拍照/多页OCR录文、训练台与复读验证
-│   ├── homework/                 # 拍照检查作业与分题解析
-│   ├── review/                   # 复习本（待复读错句 + 作业错题）
-│   └── settings/                 # DeepSeek / 智谱 GLM Coding Plan 配置与备份
-├── services/
-│   ├── aiClient.uts              # DeepSeek (ASR/OCR/Vision/Chat) & 智谱 GLM 客户端
-│   └── storage.uts               # 100% 本地持久化与 JSON 导入导出
-├── utils/
-│   ├── readingDiff.uts           # 中英文分词 + LCS 精确查错与错句提取
-│   ├── pagination.uts            # 列表分页、长文分页与艾宾浩斯复习计算
-│   └── jsonHelper.uts            # URL 规范化与容错 JSON 提取
-├── static/                       # Arco IconBox 140 个 SVG 图标 + 8 张 81×81 TabBar PNG
-├── prototype/index.html          # Arco Design 风格可交互 HTML 移动原型
-├── tests/run-tests.mjs           # 核心算法、分页逻辑与工程资源自动化校验
-└── .github/workflows/ci-build.yml
+├── android-app/                      # Android 原生端（Kotlin + Jetpack Compose）
+├── ios-app/                          # iOS 原生端（SwiftUI + XcodeGen）
+├── uniapp-app/                       # uni-app x 跨端工程（可直接拖入 HBuilderX）
+│   ├── manifest.json                 # uni-app x 配置与 Android 相机/录音权限
+│   ├── pages.json                    # 4 TabBar 与页面路由
+│   ├── uni.scss                      # Arco Design 色彩与圆角变量
+│   ├── App.uvue / main.uts           # 应用入口
+│   ├── components/
+│   │   ├── ArcoIcon.uvue             # Arco IconBox 线性矢量图标组件
+│   │   ├── ImageCropperModal.uvue    # 自由区域裁剪弹窗组件
+│   │   └── PaginationBar.uvue        # 统一列表加载更多 & 多页切换分页组件
+│   ├── pages/
+│   │   ├── reading/                  # 阅读训练主页、拍照/多页OCR录文、训练台与复读验证
+│   │   ├── homework/                 # 拍照检查作业与分题解析
+│   │   ├── review/                   # 复习本（待复读错句 + 作业错题）
+│   │   └── settings/                 # DeepSeek / 智谱 GLM Coding Plan 配置与备份
+│   ├── services/
+│   │   ├── aiClient.uts              # DeepSeek (ASR/OCR/Vision/Chat) & 智谱 GLM 客户端
+│   │   └── storage.uts               # 100% 本地持久化与 JSON 导入导出
+│   ├── utils/
+│   │   ├── readingDiff.uts           # 中英文分词 + LCS 精确查错与错句提取
+│   │   ├── pagination.uts            # 列表分页、长文分页与艾宾浩斯复习计算
+│   │   ├── cropMath.uts              # 自由裁剪框约束与导出视口计算
+│   │   └── jsonHelper.uts            # URL 规范化与容错 JSON 提取
+│   ├── static/                       # Arco IconBox 140 个 SVG 图标 + 8 张 81×81 TabBar PNG
+│   └── tests/run-tests.mjs           # 核心算法、分页逻辑与工程资源自动化校验
+├── prototype/index.html              # Arco Design 风格可交互 HTML 移动原型
+└── .github/workflows/ci-build.yml    # 多端 CI 校验与 APK / IPA 构建发布
 ```
 
 ---
@@ -60,7 +88,7 @@
 
 ### 方式一：HBuilderX 云打包（最简推荐，免装 Android SDK）
 1. 下载绿色免安装版 **HBuilderX**（含 uni-app x 插件）。
-2. 将本目录直接拖入 HBuilderX 打开。
+2. 将 `uniapp-app/` 目录直接拖入 HBuilderX 打开。
 3. 点击顶部菜单 **「发行 → 原生App-云打包」**，选择 Android（可使用 DCloud 公共测试证书或自有证书），等待 2–3 分钟即可直接下载 `.apk` 安装到手机。
 
 ### 方式二：GitHub Actions 自动化验证与打包
@@ -82,6 +110,7 @@
 
 - **运行自动化测试**：
   ```bash
+  cd uniapp-app
   npm test
   ```
 - **浏览器预览 Arco Design 交互原型**：直接双击打开 `prototype/index.html`。

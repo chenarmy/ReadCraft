@@ -25,6 +25,7 @@ jobs:
           node-version: '20'
 
       - name: Run UTS Unit & Asset Tests
+        working-directory: uniapp-app
         run: npm test
 
   build-android-apk:

@@ -1,10 +1,11 @@
 node_modules/
-unpackage/
-.hbuilderx/
 .DS_Store
 *.jks
 *.keystore
 release-artifacts/
+uniapp-app/node_modules/
+uniapp-app/unpackage/
+uniapp-app/.hbuilderx/
 android-app/.gradle/
 android-app/build/
 android-app/app/build/
