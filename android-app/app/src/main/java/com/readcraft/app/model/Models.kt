@@ -96,6 +96,7 @@ data class AppSettings(
     val listPageSize: Int = 10,
     val routeVision: String = "deepseek",
     val routeText: String = "deepseek",
+    val updateProxyUrl: String = "",
     val deepseek: LlmProfile = LlmProfile(
         id = "deepseek",
         name = "DeepSeek（主力）",

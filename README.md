@@ -114,3 +114,29 @@
   npm test
   ```
 - **浏览器预览 Arco Design 交互原型**：直接双击打开 `prototype/index.html`。
+
+---
+
+## 无服务器自动升级与 Android 固定签名配置
+
+本应用无需自建后端服务器，每次推送 `v*` 标签后，GitHub Actions 会自动在 Release 附件中生成：
+- `version.json`（三端 App 通过 `https://github.com/chenarmy/ReadCraft/releases/latest/download/version.json` 检查版本，走 CDN 无 API 限流，并在「模型设置」中支持自定义 GitHub 加速代理前缀）
+- `altstore-source.json`（iOS 用户可在 **AltStore / SideStore** 中添加 `https://github.com/chenarmy/ReadCraft/releases/latest/download/altstore-source.json` 实现一键更新与自动续签）
+
+### 配置 Android 固定签名（推荐，支持覆盖升级保留本地数据）
+若未配置固定签名，CI 默认回退生成 Debug 包（每次云端签名不同，覆盖安装时会提示签名不一致）。按以下步骤一次性配置固定签名后，即可在 Android 端直接应用内下载覆盖升级、完整保留本地文章与 API Key：
+
+1. 本机生成一份 `.jks` 签名证书（仅需执行一次，请妥善保管密码与文件）：
+   ```bash
+   keytool -genkeypair -v -keystore readcraft-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias readcraft
+   ```
+2. 将 `readcraft-release.jks` 转为 Base64 字符串（PowerShell）：
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("readcraft-release.jks")) | Set-Clipboard
+   ```
+3. 打开 GitHub 仓库 **Settings → Secrets and variables → Actions → New repository secret**，添加以下 4 个 Secret：
+   - `ANDROID_KEYSTORE_BASE64`：上一步复制的 Base64 内容
+   - `ANDROID_KEYSTORE_PASSWORD`：keystore 密码
+   - `ANDROID_KEY_ALIAS`：`readcraft`
+   - `ANDROID_KEY_PASSWORD`：key 密码
+4. 下次推送 `v*` 标签时，CI 会自动检测到 Secret 并产出固定签名的 Release APK。

@@ -185,6 +185,13 @@ const parsedLatex = JSON.parse(repairedLatex);
 assert.ok(parsedLatex.explanation.includes('frac'), 'Should repair LaTeX backslash JSON without crashing');
 const fallbackText = jsonMod.formatReadableHomeworkFallback('{"summary":"共2题对1题","explanation":"分子相乘再约分"}');
 assert.ok(!fallbackText.includes('{') && fallbackText.includes('分子相乘再约分'), 'Fallback must never leak raw JSON');
+assert.equal(jsonMod.isNewerVersion('v1.3.0', '1.2.0'), true);
+assert.equal(jsonMod.isNewerVersion('1.10.0', '1.2.9'), true);
+assert.equal(jsonMod.isNewerVersion('1.2.0', '1.2.0'), false);
+assert.equal(
+  jsonMod.applyUpdateProxyPrefix('https://github.com/chenarmy/ReadCraft/releases/latest/download/version.json', 'https://ghfast.top'),
+  'https://ghfast.top/https://github.com/chenarmy/ReadCraft/releases/latest/download/version.json'
+);
 console.log('   PASSED jsonHelper.uts');
 
 console.log('3.5) Testing cropMath.uts (Free-Region Crop Clamping & Export Layout)...');

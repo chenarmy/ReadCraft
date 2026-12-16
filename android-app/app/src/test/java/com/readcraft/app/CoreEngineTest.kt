@@ -9,6 +9,7 @@ import com.readcraft.app.model.PendingReadingError
 import com.readcraft.app.model.ReadingSession
 import com.readcraft.app.network.ApiUrlUtils
 import com.readcraft.app.network.HomeworkJsonParser
+import com.readcraft.app.network.VersionUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -155,5 +156,15 @@ class CoreEngineTest {
         val summary = ReadingDiffEngine.summarizeDiffErrors(diff)
         assertTrue(summary.contains("merely"))
         assertTrue(summary.contains("moving"))
+
+        // Serverless updater version comparison & proxy prefix
+        assertTrue(VersionUtils.isNewerVersion("v1.3.0", "1.2.0"))
+        assertTrue(VersionUtils.isNewerVersion("1.10.0", "1.2.9"))
+        assertFalse(VersionUtils.isNewerVersion("1.2.0", "1.2.0"))
+        assertFalse(VersionUtils.isNewerVersion("1.1.9", "1.2.0"))
+        assertEquals(
+            "https://ghfast.top/https://github.com/chenarmy/ReadCraft/releases/latest/download/version.json",
+            VersionUtils.applyProxyPrefix(VersionUtils.VERSION_MANIFEST_URL, "https://ghfast.top")
+        )
     }
 }

@@ -13,15 +13,32 @@ android {
         applicationId = "com.readcraft.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    val keystorePath = System.getenv("READCRAFT_KEYSTORE_PATH").orEmpty()
+    val hasReleaseSigning = keystorePath.isNotBlank() && file(keystorePath).exists()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("READCRAFT_KEYSTORE_PASSWORD").orEmpty()
+                keyAlias = System.getenv("READCRAFT_KEY_ALIAS").orEmpty()
+                keyPassword = System.getenv("READCRAFT_KEY_PASSWORD").orEmpty()
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

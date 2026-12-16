@@ -5,6 +5,7 @@ import UIKit
 struct ReadCraftApp: App {
     @StateObject private var store = LocalStore()
     private let aiClient = AiClient()
+    private let appUpdater = AppUpdater()
 
     init() {
         // 统一配置 Arco Design 浅色导航栏与底部标签栏，彻底避免系统深色模式造成白字或黑底冲突
@@ -35,7 +36,7 @@ struct ReadCraftApp: App {
 
     var body: some Scene {
         WindowGroup {
-            MainTabView(aiClient: aiClient)
+            MainTabView(aiClient: aiClient, appUpdater: appUpdater)
                 .environmentObject(store)
                 .tint(Arco.primary)
                 .preferredColorScheme(.light)
@@ -47,6 +48,9 @@ struct ReadCraftApp: App {
 struct MainTabView: View {
     @EnvironmentObject var store: LocalStore
     let aiClient: AiClient
+    let appUpdater: AppUpdater
+
+    @State private var startupUpdate: AppUpdateInfo? = nil
 
     private var reviewBadgeCount: Int {
         let r = store.snapshot.articles.filter { !$0.archived }.reduce(0) { $0 + $1.pendingErrors.filter { !$0.resolved }.count }
@@ -72,10 +76,42 @@ struct MainTabView: View {
                 }
                 .badge(reviewBadgeCount)
 
-            SettingsView(aiClient: aiClient)
+            SettingsView(aiClient: aiClient, appUpdater: appUpdater)
                 .tabItem {
                     Label("模型设置", systemImage: "gearshape")
                 }
+        }
+        .task {
+            let proxy = store.snapshot.settings.updateProxyUrl
+            if let info = try? await appUpdater.checkForUpdate(proxyPrefix: proxy), info.hasUpdate {
+                await MainActor.run {
+                    startupUpdate = info
+                }
+            }
+        }
+        .alert("发现新版本 \(startupUpdate?.tag ?? "")", isPresented: Binding(
+            get: { startupUpdate != nil },
+            set: { if !$0 { startupUpdate = nil } }
+        )) {
+            Button("下载 IPA / 发布页") {
+                if let info = startupUpdate {
+                    let target = VersionUtils.applyProxyPrefix(info.ipaUrl, proxyPrefix: store.snapshot.settings.updateProxyUrl)
+                    if let url = URL(string: target) { UIApplication.shared.open(url) }
+                }
+                startupUpdate = nil
+            }
+            Button("TrollStore 安装") {
+                if let info = startupUpdate {
+                    let target = VersionUtils.applyProxyPrefix(info.ipaUrl, proxyPrefix: store.snapshot.settings.updateProxyUrl)
+                    if let tsUrl = VersionUtils.trollStoreInstallURL(ipaUrl: target) {
+                        UIApplication.shared.open(tsUrl)
+                    }
+                }
+                startupUpdate = nil
+            }
+            Button("稍后", role: .cancel) { startupUpdate = nil }
+        } message: {
+            Text("当前 v\(AppUpdater.currentVersion()) → 最新 v\(startupUpdate?.version ?? "")\n\(String((startupUpdate?.releaseNotes ?? "").prefix(240)))")
         }
     }
 }

@@ -114,6 +114,7 @@ export type AppSettings = {
   routeOcr: string
   routeVision: string
   routeText: string
+  updateProxyUrl: string
   deepseek: LlmProfile
   zhipu: LlmProfile
   custom: LlmProfile

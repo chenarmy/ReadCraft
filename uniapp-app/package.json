@@ -1,6 +1,6 @@
 {
   "name": "readcraft-uniappx",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "读伴 ReadCraft · 基于 uni-app x + Arco Design 风格的个人阅读训练与作业检查软件",
   "scripts": {

@@ -182,6 +182,7 @@ struct AppSettings: Codable, Equatable {
     var listPageSize: Int = 10
     var routeVision: String = "deepseek"
     var routeText: String = "deepseek"
+    var updateProxyUrl: String = ""
     var deepseek: LlmProfile = LlmProfile(
         id: "deepseek",
         name: "DeepSeek（主力）",
@@ -200,6 +201,25 @@ struct AppSettings: Codable, Equatable {
         visionModel: "glm-4.6v",
         ocrPurpose: "vision_fallback"
     )
+
+    enum CodingKeys: String, CodingKey {
+        case passThreshold, sentencesPerPage, listPageSize, routeVision, routeText, updateProxyUrl, deepseek, zhipu
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let def = AppSettings()
+        passThreshold = try c.decodeIfPresent(Int.self, forKey: .passThreshold) ?? def.passThreshold
+        sentencesPerPage = try c.decodeIfPresent(Int.self, forKey: .sentencesPerPage) ?? def.sentencesPerPage
+        listPageSize = try c.decodeIfPresent(Int.self, forKey: .listPageSize) ?? def.listPageSize
+        routeVision = try c.decodeIfPresent(String.self, forKey: .routeVision) ?? def.routeVision
+        routeText = try c.decodeIfPresent(String.self, forKey: .routeText) ?? def.routeText
+        updateProxyUrl = try c.decodeIfPresent(String.self, forKey: .updateProxyUrl) ?? ""
+        deepseek = try c.decodeIfPresent(LlmProfile.self, forKey: .deepseek) ?? def.deepseek
+        zhipu = try c.decodeIfPresent(LlmProfile.self, forKey: .zhipu) ?? def.zhipu
+    }
 }
 
 struct LocalDatabaseSnapshot: Codable, Equatable {

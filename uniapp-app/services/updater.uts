@@ -1,0 +1,117 @@
+import {
+  normalizeSemver,
+  isNewerVersion,
+  applyUpdateProxyPrefix
+} from '@/utils/jsonHelper.uts'
+
+export const APP_CURRENT_VERSION = '1.3.0'
+export const VERSION_MANIFEST_URL = 'https://github.com/chenarmy/ReadCraft/releases/latest/download/version.json'
+export const GITHUB_LATEST_API_URL = 'https://api.github.com/repos/chenarmy/ReadCraft/releases/latest'
+export const RELEASES_PAGE_URL = 'https://github.com/chenarmy/ReadCraft/releases'
+
+export type AppUpdateInfo = {
+  version: string
+  tag: string
+  releaseNotes: string
+  androidApkUrl: string
+  iosIpaUrl: string
+  releasePageUrl: string
+  hasUpdate: boolean
+}
+
+function requestJson(url: string): Promise<UTSJSONObject> {
+  return new Promise<UTSJSONObject>((resolve, reject) => {
+    uni.request({
+      url: url,
+      method: 'GET',
+      timeout: 20000,
+      header: {
+        'Accept': 'application/json'
+      } as UTSJSONObject,
+      success: (res) => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          reject(new Error(`HTTP ${res.statusCode}`))
+          return
+        }
+        try {
+          if (res.data instanceof UTSJSONObject) {
+            resolve(res.data as UTSJSONObject)
+          } else {
+            resolve(JSON.parse(`${res.data}`) as UTSJSONObject)
+          }
+        } catch (e) {
+          reject(new Error('版本清单解析失败'))
+        }
+      },
+      fail: (err) => {
+        reject(new Error(err.errMsg))
+      }
+    })
+  })
+}
+
+function parseManifest(obj: UTSJSONObject): AppUpdateInfo | null {
+  const rawVer = (obj.getString('version') ?? obj.getString('tag') ?? '').trim()
+  if (rawVer.length == 0) return null
+  const version = normalizeSemver(rawVer)
+  const tag = (obj.getString('tag') ?? `v${version}`).trim()
+  const notes = (obj.getString('releaseNotes') ?? '包含功能优化与问题修复。').trim()
+  const releasePage = (obj.getString('releasePageUrl') ?? `${RELEASES_PAGE_URL}/tag/${tag}`).trim()
+  const androidObj = obj.getJSON('android')
+  const iosObj = obj.getJSON('ios')
+  const androidApkUrl = (androidObj != null ? (androidObj.getString('apkUrl') ?? releasePage) : releasePage).trim()
+  const iosIpaUrl = (iosObj != null ? (iosObj.getString('ipaUrl') ?? releasePage) : releasePage).trim()
+  return {
+    version,
+    tag,
+    releaseNotes: notes,
+    androidApkUrl,
+    iosIpaUrl,
+    releasePageUrl: releasePage,
+    hasUpdate: isNewerVersion(version, APP_CURRENT_VERSION)
+  }
+}
+
+function parseGithubApi(obj: UTSJSONObject): AppUpdateInfo | null {
+  const tag = (obj.getString('tag_name') ?? '').trim()
+  if (tag.length == 0) return null
+  const version = normalizeSemver(tag)
+  const notes = (obj.getString('body') ?? '包含功能优化与问题修复。').trim()
+  const releasePage = (obj.getString('html_url') ?? RELEASES_PAGE_URL).trim()
+  let androidApkUrl = releasePage
+  let iosIpaUrl = releasePage
+  const assets = obj.getArray('assets')
+  if (assets != null) {
+    for (let i = 0; i < assets.length; i++) {
+      const a = assets[i] as UTSJSONObject
+      const name = (a.getString('name') ?? '').toLowerCase()
+      const dl = (a.getString('browser_download_url') ?? '').trim()
+      if (name.endsWith('.apk') && dl.length > 0) androidApkUrl = dl
+      if (name.endsWith('.ipa') && dl.length > 0) iosIpaUrl = dl
+    }
+  }
+  return {
+    version,
+    tag,
+    releaseNotes: notes,
+    androidApkUrl,
+    iosIpaUrl,
+    releasePageUrl: releasePage,
+    hasUpdate: isNewerVersion(version, APP_CURRENT_VERSION)
+  }
+}
+
+export function checkAppUpdate(proxyPrefix: string): Promise<AppUpdateInfo> {
+  const manifestUrl = applyUpdateProxyPrefix(VERSION_MANIFEST_URL, proxyPrefix)
+  return requestJson(manifestUrl).then((obj: UTSJSONObject): AppUpdateInfo => {
+    const parsed = parseManifest(obj)
+    if (parsed != null) return parsed
+    throw new Error('manifest_empty')
+  }).catch((): Promise<AppUpdateInfo> => {
+    return requestJson(GITHUB_LATEST_API_URL).then((apiObj: UTSJSONObject): AppUpdateInfo => {
+      const parsed = parseGithubApi(apiObj)
+      if (parsed != null) return parsed
+      throw new Error('未能解析最新版本信息')
+    })
+  })
+}

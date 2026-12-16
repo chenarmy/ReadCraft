@@ -25,15 +25,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,21 +56,30 @@ import androidx.compose.ui.unit.sp
 import com.readcraft.app.data.LocalStoreRepository
 import com.readcraft.app.model.LocalDatabaseSnapshot
 import com.readcraft.app.network.AiClient
+import com.readcraft.app.network.AppUpdateInfo
+import com.readcraft.app.network.AppUpdater
+import com.readcraft.app.network.VersionUtils
 import com.readcraft.app.ui.components.ArcoCard
 import com.readcraft.app.ui.components.ArcoSegmentedBar
+import com.readcraft.app.ui.components.ArcoTag
 import com.readcraft.app.ui.theme.ArcoColors
 import kotlinx.coroutines.launch
+import java.io.File
 
 @Composable
 fun SettingsScreen(
     snapshot: LocalDatabaseSnapshot,
     repo: LocalStoreRepository,
-    aiClient: AiClient
+    aiClient: AiClient,
+    appUpdater: AppUpdater
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var settings by remember(snapshot.settings) { mutableStateOf(snapshot.settings) }
     var testingKey by remember { mutableStateOf("") }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var foundUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    val currentVer = remember { appUpdater.currentVersionName() }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -327,8 +342,204 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // Serverless Update via GitHub Releases
+            ArcoCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("应用版本与无服务器更新", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("更新源：GitHub Releases 静态清单（免自建服务器）", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                    }
+                    ArcoTag("v$currentVer", ArcoColors.PrimaryLight, ArcoColors.Primary)
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = settings.updateProxyUrl,
+                    onValueChange = { settings = settings.copy(updateProxyUrl = it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("GitHub 加速代理前缀（选填，留空直连）") },
+                    placeholder = { Text("如 https://ghfast.top/") }
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (isCheckingUpdate) return@Button
+                            repo.saveSettings(settings)
+                            isCheckingUpdate = true
+                            scope.launch {
+                                runCatching {
+                                    appUpdater.checkForUpdate(settings.updateProxyUrl)
+                                }.onSuccess { info ->
+                                    isCheckingUpdate = false
+                                    if (info.hasUpdate) {
+                                        foundUpdate = info
+                                    } else {
+                                        Toast.makeText(context, "当前已是最新版本 (v$currentVer)", Toast.LENGTH_SHORT).show()
+                                    }
+                                }.onFailure { err ->
+                                    isCheckingUpdate = false
+                                    Toast.makeText(context, "检查更新失败：${err.message}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                        } else {
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(15.dp))
+                        }
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (isCheckingUpdate) "检查中…" else "检查新版本", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = { appUpdater.openUrlInBrowser(VersionUtils.RELEASES_PAGE_URL) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("打开发布页", fontSize = 12.sp)
+                    }
+                }
+            }
         }
     }
+
+    foundUpdate?.let { info ->
+        AppUpdateDialog(
+            info = info,
+            proxyUrl = settings.updateProxyUrl,
+            appUpdater = appUpdater,
+            onDismiss = { foundUpdate = null }
+        )
+    }
+}
+
+@Composable
+fun AppUpdateDialog(
+    info: AppUpdateInfo,
+    proxyUrl: String,
+    appUpdater: AppUpdater,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isDownloading by remember { mutableStateOf(false) }
+    var progressPct by remember { mutableIntStateOf(0) }
+    var downloadedApk by remember { mutableStateOf<File?>(null) }
+    var errorMsg by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = { if (!isDownloading) onDismiss() },
+        title = {
+            Text("发现新版本 ${info.tag}", fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "当前版本 v${appUpdater.currentVersionName()} → 最新版本 v${info.version}",
+                    fontSize = 12.sp,
+                    color = ArcoColors.Primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(ArcoColors.FillSubtle)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        info.releaseNotes.take(450),
+                        fontSize = 12.sp,
+                        color = ArcoColors.TextSecondary,
+                        lineHeight = 18.sp
+                    )
+                }
+                if (isDownloading) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LinearProgressIndicator(
+                            progress = { (progressPct / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = ArcoColors.Primary
+                        )
+                        Text("正在下载安装包… $progressPct%", fontSize = 11.sp, color = ArcoColors.Primary)
+                    }
+                }
+                if (errorMsg.isNotEmpty()) {
+                    Text(errorMsg, fontSize = 11.sp, color = ArcoColors.Danger)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isDownloading,
+                onClick = {
+                    val readyFile = downloadedApk
+                    if (readyFile != null && readyFile.exists()) {
+                        appUpdater.installApk(readyFile)
+                        return@Button
+                    }
+                    if (!info.downloadUrl.lowercase().endsWith(".apk")) {
+                        appUpdater.openUrlInBrowser(info.releasePageUrl)
+                        onDismiss()
+                        return@Button
+                    }
+                    errorMsg = ""
+                    isDownloading = true
+                    progressPct = 0
+                    scope.launch {
+                        runCatching {
+                            appUpdater.downloadApk(info.downloadUrl, proxyUrl) { pct ->
+                                progressPct = pct
+                            }
+                        }.onSuccess { file ->
+                            isDownloading = false
+                            downloadedApk = file
+                            val launched = appUpdater.installApk(file)
+                            if (launched) {
+                                Toast.makeText(context, "已调起系统安装器", Toast.LENGTH_SHORT).show()
+                            }
+                        }.onFailure { err ->
+                            isDownloading = false
+                            errorMsg = "下载失败：${err.message}（可尝试配置加速代理或用浏览器下载）"
+                        }
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary)
+            ) {
+                Text(
+                    when {
+                        isDownloading -> "下载中 $progressPct%"
+                        downloadedApk != null -> "立即安装"
+                        else -> "下载并安装"
+                    },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    enabled = !isDownloading,
+                    onClick = {
+                        appUpdater.openUrlInBrowser(VersionUtils.applyProxyPrefix(info.downloadUrl, proxyUrl))
+                    }
+                ) { Text("浏览器下载", fontSize = 12.sp) }
+                TextButton(enabled = !isDownloading, onClick = onDismiss) {
+                    Text("稍后", fontSize = 12.sp)
+                }
+            }
+        }
+    )
 }
 
 @Composable

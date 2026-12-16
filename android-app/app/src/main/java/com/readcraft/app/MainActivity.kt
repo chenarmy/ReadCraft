@@ -20,6 +20,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,6 +34,9 @@ import androidx.compose.ui.unit.sp
 import com.readcraft.app.data.LocalStoreRepository
 import com.readcraft.app.model.ArticleItem
 import com.readcraft.app.network.AiClient
+import com.readcraft.app.network.AppUpdateInfo
+import com.readcraft.app.network.AppUpdater
+import com.readcraft.app.ui.screens.AppUpdateDialog
 import com.readcraft.app.ui.screens.ArticleCaptureScreen
 import com.readcraft.app.ui.screens.ArticlePracticeScreen
 import com.readcraft.app.ui.screens.HomeworkDetailScreen
@@ -55,10 +59,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val repo = LocalStoreRepository(applicationContext)
         val aiClient = AiClient(cacheDir)
+        val appUpdater = AppUpdater(applicationContext)
 
         setContent {
             ReadCraftTheme {
-                ReadCraftAppRoot(repo = repo, aiClient = aiClient)
+                ReadCraftAppRoot(repo = repo, aiClient = aiClient, appUpdater = appUpdater)
             }
         }
     }
@@ -67,11 +72,24 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ReadCraftAppRoot(
     repo: LocalStoreRepository,
-    aiClient: AiClient
+    aiClient: AiClient,
+    appUpdater: AppUpdater
 ) {
     val snapshot by repo.state.collectAsState()
     var activeTab by remember { mutableIntStateOf(0) }
     var route by remember { mutableStateOf<ScreenRoute>(ScreenRoute.Tabs) }
+    var startupUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
+
+    // 启动静默检查一次新版本（不阻塞主流程，无网络或已是最新不打扰）
+    LaunchedEffect(Unit) {
+        runCatching {
+            appUpdater.checkForUpdate(snapshot.settings.updateProxyUrl)
+        }.onSuccess { info ->
+            if (info.hasUpdate) {
+                startupUpdateInfo = info
+            }
+        }
+    }
 
     val pendingReviewBadge = remember(snapshot) {
         val readingErrs = snapshot.articles.filter { !it.archived }.sumOf { a -> a.pendingErrors.count { !it.resolved } }
@@ -210,11 +228,21 @@ private fun ReadCraftAppRoot(
                         else -> SettingsScreen(
                             snapshot = snapshot,
                             repo = repo,
-                            aiClient = aiClient
+                            aiClient = aiClient,
+                            appUpdater = appUpdater
                         )
                     }
                 }
             }
         }
+    }
+
+    startupUpdateInfo?.let { info ->
+        AppUpdateDialog(
+            info = info,
+            proxyUrl = snapshot.settings.updateProxyUrl,
+            appUpdater = appUpdater,
+            onDismiss = { startupUpdateInfo = null }
+        )
     }
 }

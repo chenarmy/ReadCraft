@@ -230,3 +230,44 @@ export function formatTimestampLabel(ts: number): string {
   const minStr = mm < 10 ? '0' + mm.toString() : mm.toString()
   return `${mStr}-${dStr} ${hStr}:${minStr}`
 }
+
+export function normalizeSemver(raw: string): string {
+  let s = raw.trim()
+  if (s.startsWith('v') || s.startsWith('V')) {
+    s = s.substring(1)
+  }
+  const dash = s.indexOf('-')
+  if (dash >= 0) {
+    s = s.substring(0, dash)
+  }
+  return s.trim()
+}
+
+export function compareSemver(v1: string, v2: string): number {
+  const p1 = normalizeSemver(v1).split('.')
+  const p2 = normalizeSemver(v2).split('.')
+  const len = p1.length > p2.length ? p1.length : p2.length
+  for (let i = 0; i < len; i++) {
+    const a = i < p1.length ? parseInt(p1[i]) : 0
+    const b = i < p2.length ? parseInt(p2[i]) : 0
+    const sa = isNaN(a) ? 0 : a
+    const sb = isNaN(b) ? 0 : b
+    if (sa != sb) {
+      return sa < sb ? -1 : 1
+    }
+  }
+  return 0
+}
+
+export function isNewerVersion(remoteVer: string, localVer: string): boolean {
+  return compareSemver(remoteVer, localVer) > 0
+}
+
+export function applyUpdateProxyPrefix(url: string, proxyPrefix: string): string {
+  const clean = proxyPrefix.trim()
+  if (clean.length == 0 || !url.startsWith('https://github.com/')) {
+    return url
+  }
+  const normalized = clean.endsWith('/') ? clean : clean + '/'
+  return normalized + url
+}

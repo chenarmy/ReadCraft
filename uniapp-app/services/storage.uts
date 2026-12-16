@@ -49,6 +49,7 @@ export function createDefaultSettings(): AppSettings {
     routeOcr: 'deepseek',
     routeVision: 'deepseek',
     routeText: 'deepseek',
+    updateProxyUrl: '',
     deepseek,
     zhipu,
     custom

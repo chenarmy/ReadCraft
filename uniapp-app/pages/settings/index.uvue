@@ -157,6 +157,32 @@
           </view>
         </view>
 
+        <!-- Serverless App Update -->
+        <view class="arco-card">
+          <view class="card-head">
+            <view class="head-left">
+              <text class="section-title">应用版本与无服务器更新</text>
+              <text class="card-sub">更新源：GitHub Releases 静态清单（免自建服务器）</text>
+            </view>
+            <view class="ver-badge">
+              <text class="ver-badge-text">v{{ currentVersion }}</text>
+            </view>
+          </view>
+
+          <text class="field-label">GitHub 加速代理前缀（选填，留空直连）</text>
+          <input class="arco-input" v-model="settings.updateProxyUrl" placeholder="如 https://ghfast.top/" />
+
+          <view class="backup-row">
+            <view class="btn-primary-half" @click="handleCheckUpdate">
+              <ArcoIcon name="refresh" tone="white" :size="14" />
+              <text class="btn-primary-half-text">{{ isCheckingUpdate ? '检查中…' : '检查新版本' }}</text>
+            </view>
+            <view class="btn-outline-half" @click="copyReleaseUrl">
+              <text class="btn-outline-text">复制发布页地址</text>
+            </view>
+          </view>
+        </view>
+
       </view>
     </scroll-view>
   </view>
@@ -177,10 +203,19 @@ import {
   importAllLocalDataJson
 } from '@/services/storage.uts'
 import { testProfileConnection } from '@/services/aiClient.uts'
+import {
+  APP_CURRENT_VERSION,
+  RELEASES_PAGE_URL,
+  AppUpdateInfo,
+  checkAppUpdate
+} from '@/services/updater.uts'
+import { applyUpdateProxyPrefix } from '@/utils/jsonHelper.uts'
 
 const settings = ref<AppSettings>(createDefaultSettings())
 const articleCount = ref<number>(0)
 const homeworkCount = ref<number>(0)
+const currentVersion = ref<string>(APP_CURRENT_VERSION)
+const isCheckingUpdate = ref<boolean>(false)
 
 onShow(() => {
   settings.value = loadSettings()
@@ -249,6 +284,49 @@ function importFromClipboard(): void {
       } else {
         uni.showToast({ title: '剪贴板不是有效备份 JSON', icon: 'none' })
       }
+    }
+  })
+}
+
+function handleCheckUpdate(): void {
+  if (isCheckingUpdate.value) return
+  saveSettings(settings.value)
+  isCheckingUpdate.value = true
+  const proxy = settings.value.updateProxyUrl ?? ''
+  checkAppUpdate(proxy).then((info: AppUpdateInfo) => {
+    isCheckingUpdate.value = false
+    if (!info.hasUpdate) {
+      uni.showToast({ title: `当前已是最新版本 (v${currentVersion.value})`, icon: 'none' })
+      return
+    }
+    const dlUrl = applyUpdateProxyPrefix(info.androidApkUrl, proxy)
+    uni.showModal({
+      title: `发现新版本 ${info.tag}`,
+      content: `当前 v${currentVersion.value} → 最新 v${info.version}\n\n${info.releaseNotes.substring(0, 260)}`,
+      confirmText: '复制下载地址',
+      cancelText: '稍后',
+      success: (res) => {
+        if (res.confirm) {
+          uni.setClipboardData({
+            data: dlUrl,
+            success: () => {
+              uni.showToast({ title: '已复制安装包下载地址，可在浏览器打开安装', icon: 'none' })
+            }
+          })
+        }
+      }
+    })
+  }).catch((err: Error) => {
+    isCheckingUpdate.value = false
+    uni.showModal({ title: '检查更新失败', content: err.message, showCancel: false })
+  })
+}
+
+function copyReleaseUrl(): void {
+  uni.setClipboardData({
+    data: RELEASES_PAGE_URL,
+    success: () => {
+      uni.showToast({ title: '已复制 GitHub Releases 地址', icon: 'none' })
     }
   })
 }
@@ -341,4 +419,15 @@ function importFromClipboard(): void {
   flex-direction: row; align-items: center; justify-content: center;
 }
 .btn-outline-text { font-size: 12px; font-weight: 500; color: #1D2129; margin-left: 5px; }
+.ver-badge {
+  background-color: #E8F3FF; border-radius: 5px;
+  padding-top: 3px; padding-bottom: 3px; padding-left: 8px; padding-right: 8px;
+}
+.ver-badge-text { font-size: 11px; font-weight: 600; color: #165DFF; }
+.btn-primary-half {
+  flex: 1; background-color: #165DFF; border-radius: 8px;
+  padding-top: 10px; padding-bottom: 10px; margin-right: 8px;
+  flex-direction: row; align-items: center; justify-content: center;
+}
+.btn-primary-half-text { font-size: 12px; font-weight: 600; color: #FFFFFF; margin-left: 5px; }
 </style>

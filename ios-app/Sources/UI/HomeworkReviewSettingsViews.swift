@@ -462,12 +462,14 @@ struct ReviewBookView: View {
 struct SettingsView: View {
     @EnvironmentObject var store: LocalStore
     let aiClient: AiClient
+    let appUpdater: AppUpdater
 
     @State private var settings: AppSettings = AppSettings()
     @State private var testingProvider: String = ""
+    @State private var isCheckingUpdate: Bool = false
+    @State private var foundUpdate: AppUpdateInfo? = nil
     @State private var alertMsg: String = ""
     @State private var showAlert: Bool = false
-    @State private var deleteTarget: HomeworkRecord? = nil
     @State private var showImportPicker: Bool = false
 
     var body: some View {
@@ -581,6 +583,55 @@ struct SettingsView: View {
                             }
                         }
                     }
+
+                    // Serverless Update via GitHub Releases & AltStore/SideStore Source
+                    ArcoCard {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("应用版本与无服务器更新").font(.system(size: 14, weight: .bold))
+                                Text("更新源：GitHub Releases（支持 AltStore / SideStore / TrollStore）")
+                                    .font(.system(size: 11)).foregroundColor(Arco.textMuted)
+                            }
+                            Spacer()
+                            ArcoTag(text: "v\(AppUpdater.currentVersion())", bg: Arco.primaryLight, fg: Arco.primary)
+                        }
+                        TextField("GitHub 加速代理前缀（选填，如 https://ghfast.top/）", text: $settings.updateProxyUrl)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+                        HStack(spacing: 8) {
+                            Button(action: checkUpdate) {
+                                Label(isCheckingUpdate ? "检查中…" : "检查新版本", systemImage: "arrow.down.circle")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 10)
+                                    .background(Arco.primary).cornerRadius(8)
+                            }
+                            .disabled(isCheckingUpdate)
+
+                            Button(action: {
+                                if let url = URL(string: VersionUtils.releasesPageUrl) {
+                                    UIApplication.shared.open(url)
+                                }
+                            }) {
+                                Text("打开发布页")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(Arco.textPrimary)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 10)
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Arco.borderStrong, lineWidth: 1))
+                            }
+                        }
+                        Button(action: {
+                            UIPasteboard.general.string = VersionUtils.applyProxyPrefix(VersionUtils.altStoreSourceUrl, proxyPrefix: settings.updateProxyUrl)
+                            alertMsg = "已复制 AltStore / SideStore 软件源地址！在 AltStore 或 SideStore 中添加该源后即可一键更新并自动续签。"
+                            showAlert = true
+                        }) {
+                            Label("复制 AltStore / SideStore 订阅源地址", systemImage: "link")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(Arco.primary)
+                                .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                .background(Arco.primaryLight).cornerRadius(6)
+                        }
+                    }
                 }
                 .padding(14)
             }
@@ -601,19 +652,55 @@ struct SettingsView: View {
             .alert("提示", isPresented: $showAlert) {
                 Button("好的", role: .cancel) {}
             } message: { Text(alertMsg) }
-            .alert("删除批改记录", isPresented: Binding(
-                get: { deleteTarget != nil },
-                set: { if !$0 { deleteTarget = nil } }
+            .alert("发现新版本 \(foundUpdate?.tag ?? "")", isPresented: Binding(
+                get: { foundUpdate != nil },
+                set: { if !$0 { foundUpdate = nil } }
             )) {
-                Button("取消", role: .cancel) { deleteTarget = nil }
-                Button("确认删除", role: .destructive) {
-                    if let target = deleteTarget {
-                        store.deleteHomework(target.id)
+                Button("下载 IPA / 发布页") {
+                    if let info = foundUpdate {
+                        let target = VersionUtils.applyProxyPrefix(info.ipaUrl, proxyPrefix: settings.updateProxyUrl)
+                        if let url = URL(string: target) { UIApplication.shared.open(url) }
                     }
-                    deleteTarget = nil
+                    foundUpdate = nil
                 }
+                Button("TrollStore 安装") {
+                    if let info = foundUpdate {
+                        let target = VersionUtils.applyProxyPrefix(info.ipaUrl, proxyPrefix: settings.updateProxyUrl)
+                        if let tsUrl = VersionUtils.trollStoreInstallURL(ipaUrl: target) {
+                            UIApplication.shared.open(tsUrl)
+                        }
+                    }
+                    foundUpdate = nil
+                }
+                Button("稍后", role: .cancel) { foundUpdate = nil }
             } message: {
-                Text("确定删除「\(deleteTarget?.title ?? "")」吗？关联的复习本错题也会一并移除，不可恢复。")
+                Text("当前 v\(AppUpdater.currentVersion()) → 最新 v\(foundUpdate?.version ?? "")\n\(String((foundUpdate?.releaseNotes ?? "").prefix(260)))")
+            }
+        }
+    }
+
+    private func checkUpdate() {
+        store.saveSettings(settings)
+        isCheckingUpdate = true
+        let proxy = settings.updateProxyUrl
+        Task {
+            do {
+                let info = try await appUpdater.checkForUpdate(proxyPrefix: proxy)
+                await MainActor.run {
+                    isCheckingUpdate = false
+                    if info.hasUpdate {
+                        foundUpdate = info
+                    } else {
+                        alertMsg = "当前已是最新版本 (v\(AppUpdater.currentVersion()))"
+                        showAlert = true
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    isCheckingUpdate = false
+                    alertMsg = "检查更新失败：\(error.localizedDescription)"
+                    showAlert = true
+                }
             }
         }
     }
