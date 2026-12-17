@@ -123,6 +123,8 @@
 - `version.json`（三端 App 通过 `https://github.com/chenarmy/ReadCraft/releases/latest/download/version.json` 检查版本，走 CDN 无 API 限流，并在「模型设置」中支持自定义 GitHub 加速代理前缀）
 - `altstore-source.json`（iOS 用户可在 **AltStore / SideStore** 中添加 `https://github.com/chenarmy/ReadCraft/releases/latest/download/altstore-source.json` 实现一键更新与自动续签）
 
+iOS 的 IPA 为未签名自签包，使用 `ditto` 归档并已裁剪调试符号，可导入 AltStore / SideStore / TrollStore / Sideloadly / 爱思助手 / 全能签 / 轻松签等工具自签。若签名工具提示「未得到可用的浅层主包(Payload/*.app/Info.plist)」，说明下载到的文件不完整，请在「文件」中核对大小与 Release 附件一致后重新下载。
+
 ### 配置 Android 固定签名（推荐，支持覆盖升级保留本地数据）
 若未配置固定签名，CI 默认回退生成 Debug 包（每次云端签名不同，覆盖安装时会提示签名不一致）。按以下步骤一次性配置固定签名后，即可在 Android 端直接应用内下载覆盖升级、完整保留本地文章与 API Key：
 

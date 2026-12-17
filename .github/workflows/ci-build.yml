@@ -118,15 +118,30 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
+      - name: Strip debug symbols from executable
+        # xcodebuild build（非 archive 导出）不会自动裁剪符号表，可执行文件里约 2/3 是运行时用不到的
+        # 调试符号。裁剪后体积从约 3.9MB 降到约 1.3MB，IPA 更小，也更容易被手机端签名工具导入。
+        run: |
+          APP="ios-app/build/Build/Products/Release-iphoneos/ReadCraft.app"
+          echo "before strip: $(stat -f%z "$APP/ReadCraft") bytes"
+          xcrun strip -x "$APP/ReadCraft"
+          echo "after strip:  $(stat -f%z "$APP/ReadCraft") bytes"
+
       - name: Package Unsigned IPA
         run: |
+          VERSION_TAG="${GITHUB_REF_NAME:-latest}"
+          IPA="release-artifacts/ReadCraft-${VERSION_TAG}-ios-unsigned.ipa"
+          rm -rf release-artifacts
           mkdir -p release-artifacts/Payload
           cp -R ios-app/build/Build/Products/Release-iphoneos/ReadCraft.app release-artifacts/Payload/
-          VERSION_TAG="${GITHUB_REF_NAME:-latest}"
-          cd release-artifacts
-          zip -qry "ReadCraft-${VERSION_TAG}-ios-unsigned.ipa" Payload
-          rm -rf Payload
-          ls -lh "ReadCraft-${VERSION_TAG}-ios-unsigned.ipa"
+          # 使用 Apple 自带的 ditto 打包（与 Xcode 导出的 IPA 同类归档格式）。
+          # Info-ZIP 的 zip 生成的归档在部分手机端签名工具（如新版全能签的“兼容解压”）中会报
+          # “未得到可用的浅层主包(Payload/*.app/Info.plist)”，参见 https://github.com/Minireel/HGhub/issues/78
+          ditto -c -k --norsrc --keepParent release-artifacts/Payload "$IPA"
+          rm -rf release-artifacts/Payload
+          unzip -tq "$IPA"
+          unzip -Z1 "$IPA" | grep -Fx 'Payload/ReadCraft.app/Info.plist' >/dev/null
+          ls -lh "$IPA"
 
       - name: Upload iOS IPA Artifact
         uses: actions/upload-artifact@v4
@@ -281,10 +296,9 @@ jobs:
             - **iOS（未签名自签包）**：
               - 方式一（推荐）：在 **AltStore / SideStore** 中添加静态源 `https://github.com/${{ github.repository }}/releases/latest/download/altstore-source.json` 一键更新与自动续签。
               - 方式二：下载 `ReadCraft-${{ github.ref_name }}-ios-unsigned.ipa` 使用 **Sideloadly / 爱思助手** 自签或 **TrollStore** 安装。
+              - 方式三：把同一个 IPA 分享/导入 **全能签、轻松签** 等手机端签名工具自签。下载后请先核对文件大小与下方附件一致——未下载完整的文件导入时会提示“未得到可用的浅层主包(Payload/*.app/Info.plist)”，重新下载即可。
 
-            ### 本次双端升级亮点
-            - **双端 AI 真人神经语音 + 古文多音字修正**：Android 与 iOS 均优先调用 DeepSeek 官方神经语音（`POST /v1/tools/tts`，海星女声 / 暗潮男声，本地 WAV 缓存复听零延迟，支持慢速 0.78x 不变调与循环跟听）；离线自动切换高质量系统音色，并修正《岳阳楼记》「浩浩汤汤(shāng shāng)」「予观夫」「朝晖夕阴」等古文多音字，设置页支持一键试听。
-            - **中文同音字 ASR 容错（默认开启，可开关）**：当 ASR 因高频词偏置将生僻词/古文转错为同音字（如「雹雨交加 → 暴雨交加」「浩浩汤汤 → 浩浩商商」）时自动识别放行，不再卡死验证。
-            - **错句验证回听录音 + 手动销项**：验证未通过时可当场回听自己刚才的录音，确认读对后支持一键「识别偏差 · 手动销项」。
-            - **Android 全面屏安全区与布局全面优化**：完整适配 Android 15 Edge-to-Edge 与窄屏排版。
+            ### 本次更新亮点
+            - **iOS 自签包兼容性改进**：IPA 改用 Apple `ditto` 归档并裁剪可执行文件中的调试符号（包体缩小约 30%），针对导入新版全能签等手机端签名工具时提示“未得到可用的浅层主包(Payload/*.app/Info.plist)”的问题；功能与 v1.3.4 一致。
+            - **v1.3.4 功能回顾**：双端 AI 真人神经语音 + 古文多音字修正、中文同音字 ASR 容错（默认开启，可开关）、错句验证回听录音 + 手动销项、Android 全面屏安全区与布局优化。
           files: release-files/*
