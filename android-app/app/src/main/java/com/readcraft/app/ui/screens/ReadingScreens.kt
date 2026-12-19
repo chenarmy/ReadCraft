@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
@@ -67,6 +69,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -85,6 +88,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -92,6 +96,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.readcraft.app.audio.TtsPronunciationPlayer
@@ -100,6 +106,7 @@ import com.readcraft.app.audio.WavAudioRecorder
 import com.readcraft.app.data.LocalStoreRepository
 import com.readcraft.app.domain.PaginationEngine
 import com.readcraft.app.domain.ReadingDiffEngine
+import com.readcraft.app.domain.ReadingLoad
 import com.readcraft.app.media.ImageFileHelper
 import com.readcraft.app.model.AppSettings
 import com.readcraft.app.model.ArticleItem
@@ -852,14 +859,20 @@ fun ArticleCaptureScreen(
                         }
                         val now = System.currentTimeMillis()
                         if (appendToArticle != null) {
+                            // 追加时保留原有分段原文（长页再切分只用于朗读，不改写已保存的段落）
+                            val baseSegs = if (appendToArticle.pages.size > 1) appendToArticle.pages else listOf(appendToArticle.content)
+                            val combined = baseSegs.map { it.trim() }.filter { it.isNotEmpty() } + cleanSegs
                             val baseBlocks = PaginationEngine.buildArticlePages(appendToArticle.content, appendToArticle.pages, settings.sentencesPerPage)
-                            val combined = baseBlocks.map { it.text } + cleanSegs
                             val firstNewPage = baseBlocks.size + 1
+                            val mergedContent = PaginationEngine.mergeSegments(combined)
                             val updated = appendToArticle.copy(
                                 pages = combined,
-                                content = PaginationEngine.mergeSegments(combined),
-                                lang = ReadingDiffEngine.detectLanguage(PaginationEngine.mergeSegments(combined)),
+                                content = mergedContent,
+                                lang = ReadingDiffEngine.detectLanguage(mergedContent),
                                 status = "PRACTICING",
+                                // 文章有新增内容，复习周期从下一次通关重新开始
+                                lastPassedAt = 0L,
+                                reviewStage = 0,
                                 updatedAt = now
                             )
                             repo.upsertArticle(updated)
@@ -940,7 +953,7 @@ private fun CaptureActionTile(
 
 @Composable
 fun ArticlePracticeScreen(
-    article: ArticleItem,
+    sourceArticle: ArticleItem,
     settings: AppSettings,
     repo: LocalStoreRepository,
     aiClient: AiClient,
@@ -955,16 +968,23 @@ fun ArticlePracticeScreen(
     val recorder = remember { WavAudioRecorder() }
     val player = remember { WavAudioPlayer() }
     val ttsPlayer = remember(aiClient) { TtsPronunciationPlayer(context, aiClient) }
+    var pendingRetry by remember { mutableStateOf<PendingTranscribe?>(null) }
     DisposableEffect(ttsPlayer) {
         onDispose {
             recorder.stop()
             player.stop()
             ttsPlayer.release()
+            // 离开页面时丢弃尚未重试成功的转写录音，避免遗留无引用文件
+            pendingRetry?.file?.delete()
         }
     }
 
-    val articlePages = remember(article.content, article.pages, settings.sentencesPerPage) {
-        PaginationEngine.buildArticlePages(article.content, article.pages, settings.sentencesPerPage)
+    val articlePages = remember(sourceArticle.content, sourceArticle.pages, settings.sentencesPerPage) {
+        PaginationEngine.buildArticlePages(sourceArticle.content, sourceArticle.pages, settings.sentencesPerPage)
+    }
+    // 分段方式可能变化（每页句数调整、长页再切分、内容修改）：先把错句与朗读记录重新归位到当前分段
+    val article = remember(sourceArticle, articlePages) {
+        PaginationEngine.reconcileArticle(sourceArticle, articlePages)
     }
     val segmentProgressList = remember(articlePages.size, article.sessions, article.pendingErrors, settings.passThreshold) {
         PaginationEngine.computeSegmentProgressList(
@@ -977,6 +997,10 @@ fun ArticlePracticeScreen(
 
     var subTab by remember(article.id) { mutableIntStateOf(initialSubTab) }
     var readingPage by remember(article.id) { mutableIntStateOf(initialPage.coerceIn(1, articlePages.size.coerceAtLeast(1))) }
+    LaunchedEffect(articlePages.size) {
+        // 编辑文章后段数可能变少，保证当前页码有效
+        if (readingPage > articlePages.size) readingPage = articlePages.size.coerceAtLeast(1)
+    }
     var maskMode by remember { mutableIntStateOf(0) } // 0=原文, 1=首字提示, 2=全遮背诵
     var isPeeking by remember { mutableStateOf(false) }
     var fontSizeSp by remember { mutableIntStateOf(16) }
@@ -993,6 +1017,7 @@ fun ArticlePracticeScreen(
     var ttsLoopMode by remember { mutableStateOf(false) }
     var expandedParaSentIdx by remember { mutableIntStateOf(-1) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showEditor by remember { mutableStateOf(false) }
 
     var verifyPage by remember { mutableIntStateOf(1) }
     var historyPage by remember { mutableIntStateOf(1) }
@@ -1076,131 +1101,145 @@ fun ArticlePracticeScreen(
         )
         val allPassed = segList.isNotEmpty() && segList.all { it.passed }
         val now = System.currentTimeMillis()
+        val pass = PaginationEngine.applyPassResult(article, allPassed, now)
         repo.upsertArticle(
             article.copy(
                 pendingErrors = updatedErrors,
-                status = if (allPassed) "PASSED" else "PRACTICING",
-                lastPassedAt = if (allPassed) now else article.lastPassedAt,
-                reviewStage = if (allPassed) article.reviewStage + 1 else article.reviewStage,
+                status = pass.status,
+                lastPassedAt = pass.lastPassedAt,
+                reviewStage = pass.reviewStage,
                 updatedAt = now
             )
         )
         Toast.makeText(context, "已确认读对并手动销项", Toast.LENGTH_SHORT).show()
     }
 
-    fun processRecordedWav(file: File, durationSec: Int, targetSentenceIdx: Int) {
+    fun discardPendingRetry() {
+        pendingRetry?.file?.delete()
+        pendingRetry = null
+    }
+
+    fun transcribeWav(file: File, durationSec: Int, targetSentenceIdx: Int) {
         isBusy = true
+        pendingRetry = null
         scope.launch {
-            runCatching {
-                aiClient.transcribeAudio(settings.deepseek, file)
-            }.onSuccess { recognized ->
-                isBusy = false
-                if (recognized.isBlank()) {
-                    Toast.makeText(context, "未识别到清晰语音，请靠近麦克风重试", Toast.LENGTH_SHORT).show()
-                    return@onSuccess
+            val recognized = runCatching { aiClient.transcribeAudio(settings.deepseek, file) }
+                .getOrElse { err ->
+                    isBusy = false
+                    // 保留录音，允许直接重试转写，不必重新朗读
+                    pendingRetry = PendingTranscribe(file, durationSec, targetSentenceIdx)
+                    Toast.makeText(context, "语音转写失败：${err.message}", Toast.LENGTH_LONG).show()
+                    return@launch
                 }
+            isBusy = false
+            if (recognized.isBlank()) {
+                pendingRetry = PendingTranscribe(file, durationSec, targetSentenceIdx)
+                Toast.makeText(context, "未识别到清晰语音，可重试转写或重新朗读", Toast.LENGTH_LONG).show()
+                return@launch
+            }
 
-                if (targetSentenceIdx >= 0) {
-                    val targetErr = article.pendingErrors.firstOrNull { it.sentenceIndex == targetSentenceIdx } ?: return@onSuccess
-                    val diff = ReadingDiffEngine.computeDiff(
-                        targetErr.text,
-                        recognized,
-                        homophoneTolerance = settings.homophoneTolerance
-                    )
-                    val passedThis = diff.accuracy >= settings.passThreshold
-                    val errSummary = ReadingDiffEngine.summarizeDiffErrors(diff)
-                    val updatedErrors = article.pendingErrors.map { e ->
-                        if (e.sentenceIndex == targetSentenceIdx) {
-                            e.copy(
-                                resolved = passedThis || e.resolved,
-                                lastVerifyAccuracy = diff.accuracy,
-                                lastRecognizedText = if (passedThis) "" else recognized,
-                                lastAudioPath = file.absolutePath,
-                                summary = if (passedThis) {
-                                    if (diff.homophone > 0) "验证通过（含 ${diff.homophone} 处同音转写自动放行）" else e.summary
-                                } else errSummary
-                            )
-                        } else e
-                    }
-                    val segList = PaginationEngine.computeSegmentProgressList(
-                        articlePages.size, article.sessions, updatedErrors, settings.passThreshold
-                    )
-                    val allPassed = segList.isNotEmpty() && segList.all { it.passed }
-                    val now = System.currentTimeMillis()
-                    repo.upsertArticle(
-                        article.copy(
-                            pendingErrors = updatedErrors,
-                            status = if (allPassed) "PASSED" else "PRACTICING",
-                            lastPassedAt = if (allPassed) now else article.lastPassedAt,
-                            reviewStage = if (allPassed) article.reviewStage + 1 else article.reviewStage,
-                            updatedAt = now
-                        )
-                    )
-                    Toast.makeText(
-                        context,
-                        if (passedThis) {
-                            if (diff.homophone > 0) "验证通过 (${diff.accuracy}% · 含${diff.homophone}处同音放行)" else "验证通过 (${diff.accuracy}%)"
-                        } else "未通过 (${diff.accuracy}%)：$errSummary",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    return@onSuccess
-                }
-
-                val block = articlePages.getOrNull(readingPage - 1) ?: articlePages.first()
+            if (targetSentenceIdx >= 0) {
+                val targetErr = article.pendingErrors.firstOrNull { it.sentenceIndex == targetSentenceIdx } ?: return@launch
                 val diff = ReadingDiffEngine.computeDiff(
-                    block.text,
+                    targetErr.text,
                     recognized,
                     homophoneTolerance = settings.homophoneTolerance
                 )
-                val errCount = diff.miss + diff.sub + diff.extra
-                val tokens = ReadingDiffEngine.countTokens(recognized)
-                val wpm = if (durationSec > 0) (tokens * 60) / durationSec else tokens
-                val now = System.currentTimeMillis()
-
-                val newSession = ReadingSession(
-                    id = "sess_$now",
-                    articleId = article.id,
-                    createdAt = now,
-                    createdAtLabel = LocalStoreRepository.formatTime(now),
-                    mode = if (maskMode == 0) "分段朗读" else "背诵遮盖",
-                    pageIndex = block.pageIndex,
-                    audioPath = file.absolutePath,
-                    durationSec = durationSec,
-                    wpm = wpm,
-                    recognizedText = recognized,
-                    accuracy = diff.accuracy,
-                    errorCount = errCount
-                )
-                val newPageErrors = ReadingDiffEngine.detectErrorSentences(
-                    block.text,
-                    recognized,
-                    block.pageIndex,
-                    block.sentenceStartIndex,
-                    homophoneTolerance = settings.homophoneTolerance
-                )
-                val mergedErrors = article.pendingErrors.filter { it.pageIndex != block.pageIndex && !it.resolved } + newPageErrors
-                val updatedSessions = article.sessions + newSession
+                val passedThis = diff.accuracy >= settings.passThreshold
+                val errSummary = ReadingDiffEngine.summarizeDiffErrors(diff)
+                val updatedErrors = article.pendingErrors.map { e ->
+                    if (e.sentenceIndex == targetSentenceIdx) {
+                        e.copy(
+                            resolved = passedThis || e.resolved,
+                            lastVerifyAccuracy = diff.accuracy,
+                            lastRecognizedText = if (passedThis) "" else recognized,
+                            lastAudioPath = file.absolutePath,
+                            summary = if (passedThis) {
+                                if (diff.homophone > 0) "验证通过（含 ${diff.homophone} 处同音转写自动放行）" else e.summary
+                            } else errSummary
+                        )
+                    } else e
+                }
                 val segList = PaginationEngine.computeSegmentProgressList(
-                    articlePages.size, updatedSessions, mergedErrors, settings.passThreshold
+                    articlePages.size, article.sessions, updatedErrors, settings.passThreshold
                 )
                 val allPassed = segList.isNotEmpty() && segList.all { it.passed }
-
+                val now = System.currentTimeMillis()
+                val pass = PaginationEngine.applyPassResult(article, allPassed, now)
                 repo.upsertArticle(
                     article.copy(
-                        sessions = updatedSessions,
-                        pendingErrors = mergedErrors,
-                        status = if (allPassed) "PASSED" else "PRACTICING",
-                        lastPassedAt = if (allPassed) now else article.lastPassedAt,
+                        pendingErrors = updatedErrors,
+                        status = pass.status,
+                        lastPassedAt = pass.lastPassedAt,
+                        reviewStage = pass.reviewStage,
                         updatedAt = now
                     )
                 )
-                editableTranscript = recognized
-                subTab = 1
-                Toast.makeText(context, "查错完成 · 准确度 ${diff.accuracy}%", Toast.LENGTH_SHORT).show()
-            }.onFailure { err ->
-                isBusy = false
-                Toast.makeText(context, "语音转写失败：${err.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    context,
+                    if (passedThis) {
+                        if (diff.homophone > 0) "验证通过 (${diff.accuracy}% · 含${diff.homophone}处同音放行)" else "验证通过 (${diff.accuracy}%)"
+                    } else "未通过 (${diff.accuracy}%)：$errSummary",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@launch
             }
+
+            val block = articlePages.getOrNull(readingPage - 1) ?: articlePages.first()
+            val diff = ReadingDiffEngine.computeDiff(
+                block.text,
+                recognized,
+                homophoneTolerance = settings.homophoneTolerance
+            )
+            val errCount = diff.miss + diff.sub + diff.extra
+            val tokens = ReadingDiffEngine.countTokens(recognized)
+            val wpm = if (durationSec > 0) (tokens * 60) / durationSec else tokens
+            val now = System.currentTimeMillis()
+
+            val newSession = ReadingSession(
+                id = "sess_$now",
+                articleId = article.id,
+                createdAt = now,
+                createdAtLabel = LocalStoreRepository.formatTime(now),
+                mode = if (maskMode == 0) "分段朗读" else "背诵遮盖",
+                pageIndex = block.pageIndex,
+                audioPath = file.absolutePath,
+                durationSec = durationSec,
+                wpm = wpm,
+                recognizedText = recognized,
+                accuracy = diff.accuracy,
+                errorCount = errCount,
+                sentenceStartIndex = block.sentenceStartIndex,
+                sentenceCount = block.sentences.size
+            )
+            val newPageErrors = ReadingDiffEngine.detectErrorSentences(
+                block.text,
+                recognized,
+                block.pageIndex,
+                block.sentenceStartIndex,
+                homophoneTolerance = settings.homophoneTolerance
+            )
+            val mergedErrors = article.pendingErrors.filter { it.pageIndex != block.pageIndex && !it.resolved } + newPageErrors
+            val updatedSessions = article.sessions + newSession
+            val segList = PaginationEngine.computeSegmentProgressList(
+                articlePages.size, updatedSessions, mergedErrors, settings.passThreshold
+            )
+            val allPassed = segList.isNotEmpty() && segList.all { it.passed }
+            val pass = PaginationEngine.applyPassResult(article, allPassed, now)
+
+            repo.upsertArticle(
+                article.copy(
+                    sessions = updatedSessions,
+                    pendingErrors = mergedErrors,
+                    status = pass.status,
+                    lastPassedAt = pass.lastPassedAt,
+                    reviewStage = pass.reviewStage,
+                    updatedAt = now
+                )
+            )
+            editableTranscript = recognized
+            subTab = 1
+            Toast.makeText(context, "查错完成 · 准确度 ${diff.accuracy}%", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1238,6 +1277,14 @@ fun ArticlePracticeScreen(
                     .padding(horizontal = 8.dp, vertical = 5.dp)
             ) {
                 Text("+ 追加段", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary, maxLines = 1, softWrap = false)
+            }
+            IconButton(onClick = { showEditor = true }, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    Icons.Rounded.Edit,
+                    contentDescription = "编辑文章",
+                    tint = ArcoColors.Primary,
+                    modifier = Modifier.size(18.dp)
+                )
             }
             Spacer(Modifier.width(2.dp))
             IconButton(
@@ -1507,10 +1554,19 @@ fun ArticlePracticeScreen(
                     // Recorder Card
                     ArcoCard {
                         Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            val estimatedSec = remember(curBlock.text) { ReadingLoad.estimateSeconds(curBlock.text) }
+                            val recordingTooLong = isFullRecording && recordSec >= LONG_RECORD_HINT_SEC
                             Text(
-                                if (isFullRecording) "正在录制 WAV · ${formatSec(recordSec)}" else "点击开始录音，结束后自动 DeepSeek ASR 查错",
+                                when {
+                                    isFullRecording -> (
+                                        "正在录制 · ${formatSec(recordSec)}" +
+                                            if (recordingTooLong) " · 已偏长，读完本段请及时停止" else ""
+                                    )
+                                    estimatedSec > 0 -> "点击开始录音 · 本段预计朗读约 $estimatedSec 秒"
+                                    else -> "点击开始录音，结束后自动 DeepSeek ASR 查错"
+                                },
                                 fontSize = 12.sp,
-                                color = ArcoColors.TextSecondary
+                                color = if (recordingTooLong) ArcoColors.Warning else ArcoColors.TextSecondary
                             )
                             Spacer(Modifier.height(12.dp))
                             Box(
@@ -1522,12 +1578,13 @@ fun ArticlePracticeScreen(
                                         if (isFullRecording) {
                                             val (file, dur) = recorder.stop()
                                             isFullRecording = false
-                                            if (file != null) processRecordedWav(file, dur, -1)
+                                            if (file != null) transcribeWav(file, dur, -1)
                                         } else {
                                             if (!hasAudioPerm()) {
                                                 audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                                 return@clickable
                                             }
+                                            discardPendingRetry()
                                             stopAllPlayback()
                                             val ok = recorder.start(repo.newAudioFile()) { err ->
                                                 Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
@@ -1545,7 +1602,7 @@ fun ArticlePracticeScreen(
                                 )
                             }
                             Spacer(Modifier.height(8.dp))
-                            Text("16kHz PCM WAV · 超长自动分段 · POST /v1/tools/asr", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                            Text("16kHz PCM WAV · 超长按停顿自动分段上传 · POST /v1/tools/asr", fontSize = 11.sp, color = ArcoColors.TextMuted)
                             if (isBusy) {
                                 Spacer(Modifier.height(8.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1707,7 +1764,22 @@ fun ArticlePracticeScreen(
                                             errorCount = newDiff.miss + newDiff.sub + newDiff.extra
                                         )
                                         val mergedErrs = article.pendingErrors.filter { it.pageIndex != expectedBlock.pageIndex && !it.resolved } + newErrs
-                                        repo.upsertArticle(article.copy(sessions = updatedSessions, pendingErrors = mergedErrs))
+                                        val segList = PaginationEngine.computeSegmentProgressList(
+                                            articlePages.size, updatedSessions, mergedErrs, settings.passThreshold
+                                        )
+                                        val allPassed = segList.isNotEmpty() && segList.all { it.passed }
+                                        val now = System.currentTimeMillis()
+                                        val pass = PaginationEngine.applyPassResult(article, allPassed, now)
+                                        repo.upsertArticle(
+                                            article.copy(
+                                                sessions = updatedSessions,
+                                                pendingErrors = mergedErrs,
+                                                status = pass.status,
+                                                lastPassedAt = pass.lastPassedAt,
+                                                reviewStage = pass.reviewStage,
+                                                updatedAt = now
+                                            )
+                                        )
                                         Toast.makeText(context, "重算准确度：${newDiff.accuracy}%", Toast.LENGTH_SHORT).show()
                                     },
                                     modifier = Modifier.weight(1f),
@@ -2147,12 +2219,13 @@ fun ArticlePracticeScreen(
                                             if (isThisRec) {
                                                 val (file, dur) = recorder.stop()
                                                 recSentenceIndex = -1
-                                                if (file != null) processRecordedWav(file, dur, err.sentenceIndex)
+                                                if (file != null) transcribeWav(file, dur, err.sentenceIndex)
                                             } else {
                                                 if (!hasAudioPerm()) {
                                                     audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                                     return@Button
                                                 }
+                                                discardPendingRetry()
                                                 stopAllPlayback()
                                                 if (recorder.start(repo.newAudioFile()) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }) {
                                                     recSentenceIndex = err.sentenceIndex
@@ -2269,6 +2342,205 @@ fun ArticlePracticeScreen(
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
             }
         )
+    }
+
+    pendingRetry?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { discardPendingRetry() },
+            title = { Text("录音转写未完成", fontWeight = FontWeight.Bold) },
+            text = { Text("刚才的录音已保留，可以直接重试转写，无需重新朗读。") },
+            confirmButton = {
+                TextButton(onClick = { transcribeWav(pending.file, pending.durationSec, pending.targetSentenceIdx) }) {
+                    Text("重试转写", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { discardPendingRetry() }) { Text("放弃", color = ArcoColors.Danger) }
+            }
+        )
+    }
+
+    if (showEditor) {
+        ArticleEditorDialog(
+            article = article,
+            sentencesPerPage = settings.sentencesPerPage,
+            passThreshold = settings.passThreshold,
+            onDismiss = { showEditor = false },
+            onSaved = { updated ->
+                showEditor = false
+                stopAllPlayback()
+                repo.upsertArticle(updated)
+                Toast.makeText(context, "文章已更新，进度已按新内容重算", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+}
+
+/** 转写失败后保留的录音，等待用户重试或放弃 */
+private data class PendingTranscribe(val file: File, val durationSec: Int, val targetSentenceIdx: Int)
+
+/** 录音超过该秒数时提示及时停止（DeepSeek ASR 单段上限 120 秒，110 秒起按停顿自动分段上传） */
+private const val LONG_RECORD_HINT_SEC = 100
+
+/**
+ * 编辑已保存的文章：修改标题、逐段改文字、调序、删除或新增段落。
+ * OCR 识别错的字如果只能重新录文，就会被当成标准答案反复判错，所以保存后必须能改。
+ */
+@Composable
+private fun ArticleEditorDialog(
+    article: ArticleItem,
+    sentencesPerPage: Int,
+    passThreshold: Int,
+    onDismiss: () -> Unit,
+    onSaved: (ArticleItem) -> Unit
+) {
+    val context = LocalContext.current
+    var title by remember { mutableStateOf(article.title) }
+    var segments by remember {
+        mutableStateOf(
+            if (article.pages.size > 1) {
+                article.pages.map { it.trim() }.filter { it.isNotEmpty() }
+            } else {
+                listOf(article.content)
+            }
+        )
+    }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxSize().padding(12.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = Color.White
+        ) {
+            Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("编辑文章", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
+                        Text("保存后朗读进度与错句会按新内容重新归位", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                    }
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("文章标题") }
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(segments.size) { idx ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "第 ${idx + 1} 段 · ${segments[idx].length} 字",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ArcoColors.TextSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        if (idx > 0) {
+                                            segments = segments.toMutableList().apply { add(idx - 1, removeAt(idx)) }
+                                        }
+                                    },
+                                    enabled = idx > 0,
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.ExpandLess,
+                                        contentDescription = "上移本段",
+                                        tint = ArcoColors.TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (idx < segments.lastIndex) {
+                                            segments = segments.toMutableList().apply { add(idx + 1, removeAt(idx)) }
+                                        }
+                                    },
+                                    enabled = idx < segments.lastIndex,
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.ExpandMore,
+                                        contentDescription = "下移本段",
+                                        tint = ArcoColors.TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (segments.size > 1) {
+                                            segments = segments.filterIndexed { i, _ -> i != idx }
+                                        }
+                                    },
+                                    enabled = segments.size > 1,
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "删除本段",
+                                        tint = ArcoColors.Danger,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = segments[idx],
+                                onValueChange = { newText ->
+                                    segments = segments.toMutableList().apply { set(idx, newText) }
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+                                textStyle = TextStyle(fontSize = 14.sp, lineHeight = 21.sp, color = ArcoColors.TextPrimary)
+                            )
+                        }
+                    }
+                    item {
+                        OutlinedButton(
+                            onClick = { segments = segments + "" },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("+ 在末尾新增一段", fontSize = 12.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        val updated = PaginationEngine.applyEditedContent(
+                            article = article,
+                            segments = segments,
+                            sentencesPerPage = sentencesPerPage,
+                            passThreshold = passThreshold,
+                            newTitle = title,
+                            nowMs = System.currentTimeMillis()
+                        )
+                        if (updated == null) {
+                            Toast.makeText(context, "至少保留一段有效内容", Toast.LENGTH_SHORT).show()
+                        } else {
+                            onSaved(updated)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("保存修改", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }
 

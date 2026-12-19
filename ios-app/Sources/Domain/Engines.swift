@@ -126,6 +126,26 @@ enum ReadingDiffEngine {
         tokenize(text).count
     }
 
+    /// (汉字数, 英文/数字词数)，用于估算朗读负荷
+    static func readingCounts(_ text: String) -> (cjk: Int, en: Int) {
+        let toks = tokenize(text)
+        var cjk = 0
+        var en = 0
+        for t in toks {
+            if t.isEn { en += 1 } else { cjk += 1 }
+        }
+        return (cjk, en)
+    }
+
+    /// 归一化 token -> 出现次数，用于把一段转写文本归位到最匹配的朗读段
+    static func tokenNormCounts(_ text: String) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for t in tokenize(text) {
+            counts[t.norm, default: 0] += 1
+        }
+        return counts
+    }
+
     private static func tokenize(_ text: String) -> [Token] {
         let chars = Array(text)
         var tokens: [Token] = []
@@ -315,6 +335,26 @@ enum ReadingDiffEngine {
     }
 }
 
+/**
+ * 朗读负荷估算：汉字按 3.2 字/秒、英文按 2.2 词/秒（中小学生朗读偏慢，取保守值）。
+ * 1 个英文词折算 1.5 个负荷单位，单个朗读段不超过 maxBlockUnits（约 70 秒），
+ * 这样正常语速下一段录音不会触及 DeepSeek ASR 单段 120 秒的上限。
+ */
+enum ReadingLoad {
+    static let maxBlockUnits = 220
+
+    static func units(_ text: String) -> Int {
+        let (cjk, en) = ReadingDiffEngine.readingCounts(text)
+        return cjk + Int((Double(en) * 1.5).rounded())
+    }
+
+    static func estimateSeconds(_ text: String) -> Int {
+        let (cjk, en) = ReadingDiffEngine.readingCounts(text)
+        if cjk == 0 && en == 0 { return 0 }
+        return max(1, Int((Double(cjk) / 3.2 + Double(en) / 2.2).rounded()))
+    }
+}
+
 enum PaginationEngine {
     static func paginateList<T>(_ items: [T], page: Int, pageSize: Int, cumulative: Bool = true) -> PageResult<T> {
         let safeSize = max(1, pageSize)
@@ -327,33 +367,61 @@ enum PaginationEngine {
         return PageResult(list: slice, page: safePage, pageSize: safeSize, total: total, totalPages: totalPages, hasMore: end < total)
     }
 
+    /**
+     * 把文章切分成朗读段：
+     * - 多页录入的文章以 OCR 原页为边界，原页内再按「每页句数」和朗读负荷上限继续切分，
+     *   避免一整页书（300~700 字）成为一段、录音超过 ASR 单段上限；
+     * - 单段/粘贴文本直接按句子切分。
+     * sentenceStartIndex 始终是句子在全文中的全局序号，分段方式变化后仍可据此重新归位。
+     */
     static func buildArticlePages(content: String, explicitPages: [String], sentencesPerPage: Int) -> [ArticlePageBlock] {
         let perPage = max(1, sentencesPerPage)
+
         if explicitPages.count > 1 {
-            var blocks: [ArticlePageBlock] = []
-            var cursor = 0
-            for raw in explicitPages {
-                let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                if clean.isEmpty { continue }
-                let sents = ReadingDiffEngine.splitSentences(clean)
-                blocks.append(ArticlePageBlock(pageIndex: blocks.count, pageNumber: blocks.count + 1, text: clean, sentences: sents, sentenceStartIndex: cursor))
-                cursor += sents.count
-            }
+            let groups = explicitPages.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            let blocks = packSentenceGroups(groups, perPage: perPage, keepRawTextWhenSingle: true)
             if !blocks.isEmpty { return blocks }
         }
+
         let allSentences = ReadingDiffEngine.splitSentences(content)
         if allSentences.isEmpty {
             return [ArticlePageBlock(pageIndex: 0, pageNumber: 1, text: content.trimmingCharacters(in: .whitespacesAndNewlines), sentences: [], sentenceStartIndex: 0)]
         }
+        return packSentenceGroups([content], perPage: perPage, keepRawTextWhenSingle: false)
+    }
+
+    private static func packSentenceGroups(_ groups: [String], perPage: Int, keepRawTextWhenSingle: Bool) -> [ArticlePageBlock] {
         var blocks: [ArticlePageBlock] = []
-        var idx = 0
-        while idx < allSentences.count {
-            let end = min(idx + perPage, allSentences.count)
-            let chunk = Array(allSentences[idx..<end])
-            blocks.append(ArticlePageBlock(pageIndex: blocks.count, pageNumber: blocks.count + 1, text: chunk.joined(separator: " "), sentences: chunk, sentenceStartIndex: idx))
-            idx = end
+        var cursor = 0
+        for raw in groups {
+            let sents = ReadingDiffEngine.splitSentences(raw)
+            if sents.isEmpty { continue }
+            let chunks = chunkSentencesByLoad(sents, perPage: perPage)
+            for chunk in chunks {
+                let text = (keepRawTextWhenSingle && chunks.count == 1) ? raw : chunk.joined(separator: " ")
+                blocks.append(ArticlePageBlock(pageIndex: blocks.count, pageNumber: blocks.count + 1, text: text, sentences: chunk, sentenceStartIndex: cursor))
+                cursor += chunk.count
+            }
         }
         return blocks
+    }
+
+    private static func chunkSentencesByLoad(_ sents: [String], perPage: Int) -> [[String]] {
+        var chunks: [[String]] = []
+        var current: [String] = []
+        var currentUnits = 0
+        for s in sents {
+            let u = ReadingLoad.units(s)
+            if !current.isEmpty && (current.count >= perPage || currentUnits + u > ReadingLoad.maxBlockUnits) {
+                chunks.append(current)
+                current = []
+                currentUnits = 0
+            }
+            current.append(s)
+            currentUnits += u
+        }
+        if !current.isEmpty { chunks.append(current) }
+        return chunks
     }
 
     static func mergeSegments(_ segments: [String]) -> String {
@@ -403,21 +471,176 @@ enum PaginationEngine {
         }
     }
 
+    private static let reviewIntervalDays: [Int64] = [1, 3, 7, 15, 30]
+    private static let dayMs: Int64 = 24 * 3600 * 1000
+
+    /// 完成全部 5 个复习阶段（1/3/7/15/30 天）后不再安排复习
+    static func isReviewGraduated(_ reviewStage: Int) -> Bool {
+        reviewStage >= reviewIntervalDays.count
+    }
+
     static func isDueForReview(lastPassedAt: Int64, reviewStage: Int, nowMs: Int64) -> Bool {
         if lastPassedAt <= 0 { return false }
-        let intervals: [Int64] = [1, 3, 7, 15, 30]
-        let days = intervals[min(max(0, reviewStage), intervals.count - 1)]
-        return nowMs - lastPassedAt >= days * 24 * 3600 * 1000
+        if isReviewGraduated(reviewStage) { return false }
+        let days = reviewIntervalDays[min(max(0, reviewStage), reviewIntervalDays.count - 1)]
+        return nowMs - lastPassedAt >= days * dayMs
     }
 
     static func reviewLabel(lastPassedAt: Int64, reviewStage: Int, nowMs: Int64) -> String {
         if lastPassedAt <= 0 { return "待完成首次通关" }
-        let intervals: [Int64] = [1, 3, 7, 15, 30]
-        let days = intervals[min(max(0, reviewStage), intervals.count - 1)]
+        if isReviewGraduated(reviewStage) { return "已通关 · 复习计划已完成" }
+        let days = reviewIntervalDays[min(max(0, reviewStage), reviewIntervalDays.count - 1)]
         return isDueForReview(lastPassedAt: lastPassedAt, reviewStage: reviewStage, nowMs: nowMs)
             ? "第 \(days) 天复习到期"
             : "已通关 · \(days)天后复测"
     }
+
+    /// 统一计算一次朗读/验证之后的通关与复习状态（三条路径共用，避免各自加一轮复习周期）：
+    /// - 未全部通过：回到练习中，复习计划不动；
+    /// - 首次通关：从今天起算第 1 阶段（1 天后复习）；
+    /// - 已通关且「到期复习」再次通过：进入下一阶段；
+    /// - 已通关但未到期的重复朗读（如同日重测）：不改变复习计划。
+    static func applyPassResult(article: ArticleItem, allPassed: Bool, nowMs: Int64) -> PassStateUpdate {
+        if !allPassed {
+            return PassStateUpdate(status: "PRACTICING", lastPassedAt: article.lastPassedAt, reviewStage: article.reviewStage)
+        }
+        if article.lastPassedAt <= 0 {
+            return PassStateUpdate(status: "PASSED", lastPassedAt: nowMs, reviewStage: 0)
+        }
+        if isDueForReview(lastPassedAt: article.lastPassedAt, reviewStage: article.reviewStage, nowMs: nowMs) {
+            return PassStateUpdate(status: "PASSED", lastPassedAt: nowMs, reviewStage: article.reviewStage + 1)
+        }
+        return PassStateUpdate(status: "PASSED", lastPassedAt: article.lastPassedAt, reviewStage: article.reviewStage)
+    }
+
+    /// 全局句子序号落在哪个朗读段；不在任何段内返回 -1
+    static func pageIndexOfSentence(_ pages: [ArticlePageBlock], sentenceIndex: Int) -> Int {
+        if sentenceIndex < 0 { return -1 }
+        for b in pages where sentenceIndex >= b.sentenceStartIndex && sentenceIndex < b.sentenceStartIndex + b.sentences.count {
+            return b.pageIndex
+        }
+        return -1
+    }
+
+    /// 没有句序号信息的历史朗读记录：按转写文本与各段原文的 token 重合度（覆盖率）推断它属于哪一段。
+    /// 最佳覆盖率不足 50% 时返回 -1，交回调用方沿用原记录的页码。
+    static func guessPageIndexFromTranscript(_ pages: [ArticlePageBlock], recognizedText: String) -> Int {
+        let recCounts = ReadingDiffEngine.tokenNormCounts(recognizedText)
+        if recCounts.isEmpty { return -1 }
+        var bestPage = -1
+        var bestScore = 0.0
+        for b in pages {
+            let blockCounts = ReadingDiffEngine.tokenNormCounts(b.text)
+            let total = blockCounts.values.reduce(0, +)
+            if total == 0 { continue }
+            var hit = 0
+            for (norm, cnt) in blockCounts {
+                hit += min(cnt, recCounts[norm] ?? 0)
+            }
+            let score = Double(hit) / Double(total)
+            if score > bestScore {
+                bestScore = score
+                bestPage = b.pageIndex
+            }
+        }
+        return bestScore >= 0.5 ? bestPage : -1
+    }
+
+    private static func reconcileSession(_ session: ReadingSession, pages: [ArticlePageBlock]) -> ReadingSession {
+        var out = session
+        let total = pages.reduce(0) { $0 + $1.sentences.count }
+        let derived: Int
+        if out.sentenceStartIndex >= 0 && out.sentenceStartIndex < total {
+            derived = pageIndexOfSentence(pages, sentenceIndex: out.sentenceStartIndex)
+        } else {
+            derived = guessPageIndexFromTranscript(pages, recognizedText: out.recognizedText)
+        }
+        out.pageIndex = derived >= 0 ? derived : min(max(0, out.pageIndex), pages.count - 1)
+        return out
+    }
+
+    /// 分段方式变化（每页句数调整、长页再切分、内容修改）后，把依赖页码的数据重新归位：
+    /// 错句按全局句序号归位；朗读记录优先按句序号、否则按转写文本归位。
+    static func reconcileArticle(_ article: ArticleItem, pages: [ArticlePageBlock]) -> ArticleItem {
+        guard !pages.isEmpty else { return article }
+        let total = pages.reduce(0) { $0 + $1.sentences.count }
+        var out = article
+        out.pendingErrors = article.pendingErrors.map { e in
+            var err = e
+            let derived = (e.sentenceIndex >= 0 && e.sentenceIndex < total) ? pageIndexOfSentence(pages, sentenceIndex: e.sentenceIndex) : -1
+            err.pageIndex = derived >= 0 ? derived : min(max(0, e.pageIndex), pages.count - 1)
+            return err
+        }
+        out.sessions = article.sessions.map { reconcileSession($0, pages: pages) }
+        return out
+    }
+
+    /// 文章内容被人工修改后，同步修正依赖句子序号的数据：
+    /// - 错句：按原句文字重新定位全局句序号；原句被改写或删除的错句一并移除；
+    /// - 朗读记录：保留，但清除句序号标记，由 reconcileArticle 按转写文本重新归位；
+    /// - 通关/复习状态：按新的分段进度重新计算（未到期的重复通关不改动复习计划）。
+    /// - Returns: 没有任何有效段落时返回 nil
+    static func applyEditedContent(
+        article: ArticleItem,
+        segments: [String],
+        sentencesPerPage: Int,
+        passThreshold: Int,
+        newTitle: String,
+        nowMs: Int64
+    ) -> ArticleItem? {
+        let cleanSegs = segments.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !cleanSegs.isEmpty else { return nil }
+        let content = mergeSegments(cleanSegs)
+        let explicit = cleanSegs.count > 1 ? cleanSegs : []
+        let pages = buildArticlePages(content: content, explicitPages: explicit, sentencesPerPage: sentencesPerPage)
+        let allSentences = pages.flatMap { $0.sentences }
+
+        var used = [Bool](repeating: false, count: allSentences.count)
+        var keptErrors: [PendingReadingError] = []
+        for e in article.pendingErrors {
+            var found = -1
+            for i in allSentences.indices where !used[i] && allSentences[i] == e.text {
+                found = i
+                break
+            }
+            if found < 0 { continue }
+            used[found] = true
+            var err = e
+            err.sentenceIndex = found
+            err.pageIndex = max(0, pageIndexOfSentence(pages, sentenceIndex: found))
+            keptErrors.append(err)
+        }
+
+        let sessions = article.sessions.map { s -> ReadingSession in
+            var cleared = s
+            cleared.sentenceStartIndex = -1
+            cleared.sentenceCount = 0
+            return reconcileSession(cleared, pages: pages)
+        }
+        let segProgress = computeSegmentProgressList(pageCount: pages.count, sessions: sessions, pendingErrors: keptErrors, passThreshold: passThreshold)
+        let allPassed = !segProgress.isEmpty && segProgress.allSatisfy { $0.passed }
+        let pass = applyPassResult(article: article, allPassed: allPassed, nowMs: nowMs)
+
+        var base = article
+        let trimmedTitle = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        base.title = trimmedTitle.isEmpty ? article.title : trimmedTitle
+        base.content = content
+        base.pages = explicit
+        base.lang = ReadingDiffEngine.detectLanguage(content)
+        base.sessions = sessions
+        base.pendingErrors = keptErrors
+        base.status = pass.status
+        base.lastPassedAt = pass.lastPassedAt
+        base.reviewStage = pass.reviewStage
+        base.updatedAt = nowMs
+        return reconcileArticle(base, pages: pages)
+    }
+}
+
+struct PassStateUpdate {
+    let status: String
+    let lastPassedAt: Int64
+    let reviewStage: Int
 }
 
 struct CropRectPct: Equatable {

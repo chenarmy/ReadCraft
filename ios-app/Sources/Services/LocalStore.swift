@@ -26,6 +26,7 @@ final class LocalStore: ObservableObject {
             self.snapshot = seeded
             self.persist(seeded)
         }
+        cleanupOrphanFiles()
     }
 
     private static func makeSeed() -> LocalDatabaseSnapshot {
@@ -112,10 +113,53 @@ final class LocalStore: ObservableObject {
         snapshot = next
         persist(next)
         if let target = target {
+            // 朗读录音、错句验证录音与录文原图一并清理，避免存储空间只增不减
             for s in target.sessions where !s.audioPath.isEmpty {
-                let u = URL(fileURLWithPath: s.audioPath)
-                if u.deletingLastPathComponent().standardizedFileURL == audioDir.standardizedFileURL {
-                    try? FileManager.default.removeItem(at: u)
+                deleteFileIfOwned(s.audioPath, in: audioDir)
+            }
+            for e in target.pendingErrors where !e.lastAudioPath.isEmpty {
+                deleteFileIfOwned(e.lastAudioPath, in: audioDir)
+            }
+            deleteFileIfOwned(target.sourceImagePath, in: imagesDir)
+        }
+    }
+
+    private func deleteFileIfOwned(_ path: String, in dir: URL) {
+        guard !path.isEmpty else { return }
+        let u = URL(fileURLWithPath: path)
+        if u.deletingLastPathComponent().standardizedFileURL == dir.standardizedFileURL {
+            try? FileManager.default.removeItem(at: u)
+        }
+    }
+
+    /// 清理不再被任何数据引用的录音与图片（如识别完成后的裁剪图、转写失败后遗弃的录音、
+    /// 被新一轮朗读替换掉的错句验证录音）。仅在 App 启动时调用一次，
+    /// 且只清理启动前就已存在的文件，不会误删刚进入的录文/录音流程正在使用的文件。
+    private func cleanupOrphanFiles() {
+        var referenced = Set<String>()
+        func add(_ path: String) {
+            if !path.isEmpty {
+                referenced.insert(URL(fileURLWithPath: path).standardizedFileURL.path)
+            }
+        }
+        for a in snapshot.articles {
+            add(a.sourceImagePath)
+            a.sessions.forEach { add($0.audioPath) }
+            a.pendingErrors.forEach { add($0.lastAudioPath) }
+        }
+        snapshot.homeworks.forEach { add($0.imagePath) }
+        let dirs = [audioDir, imagesDir]
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            let cutoff = Date().timeIntervalSince1970 - 60
+            for dir in dirs {
+                guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { continue }
+                for f in files {
+                    guard !referenced.contains(f.standardizedFileURL.path) else { continue }
+                    let mod = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                    if let mod = mod, mod.timeIntervalSince1970 < cutoff {
+                        try? fm.removeItem(at: f)
+                    }
                 }
             }
         }

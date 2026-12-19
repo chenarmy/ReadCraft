@@ -28,7 +28,10 @@ data class ReadingSession(
     val recognizedText: String,
     val accuracy: Int,
     val errorCount: Int,
-    val aiFeedback: String = ""
+    val aiFeedback: String = "",
+    // 本次朗读覆盖的句子在全文中的全局起始序号与句数（-1 表示旧数据，按转写文本归位）
+    val sentenceStartIndex: Int = -1,
+    val sentenceCount: Int = 0
 )
 
 @Serializable

@@ -62,6 +62,68 @@ struct ReadingSession: Codable, Identifiable, Equatable {
     var accuracy: Int
     var errorCount: Int
     var aiFeedback: String = ""
+    // 本次朗读覆盖的句子在全文中的全局起始序号与句数（-1 表示旧数据，按转写文本归位）
+    var sentenceStartIndex: Int = -1
+    var sentenceCount: Int = 0
+
+    enum CodingKeys: String, CodingKey {
+        case id, articleId, createdAt, createdAtLabel, mode, pageIndex, audioPath, durationSec, wpm
+        case recognizedText, accuracy, errorCount, aiFeedback, sentenceStartIndex, sentenceCount
+    }
+
+    init(
+        id: String,
+        articleId: String,
+        createdAt: Int64,
+        createdAtLabel: String,
+        mode: String,
+        pageIndex: Int = 0,
+        audioPath: String = "",
+        durationSec: Int = 0,
+        wpm: Int = 0,
+        recognizedText: String,
+        accuracy: Int,
+        errorCount: Int,
+        aiFeedback: String = "",
+        sentenceStartIndex: Int = -1,
+        sentenceCount: Int = 0
+    ) {
+        self.id = id
+        self.articleId = articleId
+        self.createdAt = createdAt
+        self.createdAtLabel = createdAtLabel
+        self.mode = mode
+        self.pageIndex = pageIndex
+        self.audioPath = audioPath
+        self.durationSec = durationSec
+        self.wpm = wpm
+        self.recognizedText = recognizedText
+        self.accuracy = accuracy
+        self.errorCount = errorCount
+        self.aiFeedback = aiFeedback
+        self.sentenceStartIndex = sentenceStartIndex
+        self.sentenceCount = sentenceCount
+    }
+
+    // 兼容旧备份：缺失的字段（含后加的 sentenceStartIndex / sentenceCount）一律取默认值
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        articleId = try c.decode(String.self, forKey: .articleId)
+        createdAt = try c.decode(Int64.self, forKey: .createdAt)
+        createdAtLabel = try c.decodeIfPresent(String.self, forKey: .createdAtLabel) ?? ""
+        mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? ""
+        pageIndex = try c.decodeIfPresent(Int.self, forKey: .pageIndex) ?? 0
+        audioPath = try c.decodeIfPresent(String.self, forKey: .audioPath) ?? ""
+        durationSec = try c.decodeIfPresent(Int.self, forKey: .durationSec) ?? 0
+        wpm = try c.decodeIfPresent(Int.self, forKey: .wpm) ?? 0
+        recognizedText = try c.decodeIfPresent(String.self, forKey: .recognizedText) ?? ""
+        accuracy = try c.decodeIfPresent(Int.self, forKey: .accuracy) ?? 0
+        errorCount = try c.decodeIfPresent(Int.self, forKey: .errorCount) ?? 0
+        aiFeedback = try c.decodeIfPresent(String.self, forKey: .aiFeedback) ?? ""
+        sentenceStartIndex = try c.decodeIfPresent(Int.self, forKey: .sentenceStartIndex) ?? -1
+        sentenceCount = try c.decodeIfPresent(Int.self, forKey: .sentenceCount) ?? 0
+    }
 }
 
 struct ArticleItem: Codable, Identifiable, Equatable {

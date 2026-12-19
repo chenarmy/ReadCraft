@@ -558,12 +558,19 @@ struct ArticleCaptureView: View {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
 
         if var existing = appendToArticle {
-            let baseBlocks = PaginationEngine.buildArticlePages(content: existing.content, explicitPages: existing.pages, sentencesPerPage: store.snapshot.settings.sentencesPerPage)
-            let combined = baseBlocks.map { $0.text } + cleanSegs
+            // 追加时保留原有分段原文（长页再切分只用于朗读，不改写已保存的段落）
+            let baseSegs = existing.pages.count > 1
+                ? existing.pages.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                : [existing.content]
+            let combined = baseSegs + cleanSegs
+            let merged = PaginationEngine.mergeSegments(combined)
             existing.pages = combined
-            existing.content = PaginationEngine.mergeSegments(combined)
-            existing.lang = ReadingDiffEngine.detectLanguage(existing.content)
+            existing.content = merged
+            existing.lang = ReadingDiffEngine.detectLanguage(merged)
             existing.status = "PRACTICING"
+            // 文章有新增内容，复习周期从下一次通关重新开始
+            existing.lastPassedAt = 0
+            existing.reviewStage = 0
             existing.updatedAt = now
             store.upsertArticle(existing)
             dismiss()
@@ -601,6 +608,9 @@ struct ArticlePracticeView: View {
     @State private var fontSize: CGFloat = 16
     @State private var showAppendSheet: Bool = false
     @State private var showDeleteConfirm: Bool = false
+    @State private var showEditorSheet: Bool = false
+    /// 转写失败后保留的录音，等待用户重试或放弃
+    @State private var pendingRetry: PendingTranscribe? = nil
 
     @State private var isFullRecording: Bool = false
     @State private var recSentenceIdx: Int = -1
@@ -630,9 +640,11 @@ struct ArticlePracticeView: View {
 
     var body: some View {
         Group {
-            if let art = article {
+            if let source = article {
                 let settings = store.snapshot.settings
-                let pages = PaginationEngine.buildArticlePages(content: art.content, explicitPages: art.pages, sentencesPerPage: settings.sentencesPerPage)
+                let pages = PaginationEngine.buildArticlePages(content: source.content, explicitPages: source.pages, sentencesPerPage: settings.sentencesPerPage)
+                // 分段方式可能变化（每页句数调整、长页再切分、内容修改）：先把错句与朗读记录重新归位到当前分段
+                let art = PaginationEngine.reconcileArticle(source, pages: pages)
                 let segProg = PaginationEngine.computeSegmentProgressList(pageCount: pages.count, sessions: art.sessions, pendingErrors: art.pendingErrors, passThreshold: settings.passThreshold)
                 let pendingCnt = art.pendingErrors.filter { !$0.resolved }.count
 
@@ -673,6 +685,10 @@ struct ArticlePracticeView: View {
                         Button("+ 追加段") { showAppendSheet = true }
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(Arco.primary)
+                        Button(action: { showEditorSheet = true }) {
+                            Image(systemName: "pencil")
+                                .foregroundColor(Arco.primary)
+                        }
                         Button(action: {
                             store.setArticleArchived(art.id, archived: !art.archived)
                             alertMsg = art.archived ? "已取消归档" : "已归档到「已归档」分类"
@@ -697,6 +713,8 @@ struct ArticlePracticeView: View {
                 .onDisappear {
                     _ = recorder.stop()
                     stopAllPlayback()
+                    // 离开页面时丢弃尚未重试成功的转写录音，避免遗留无引用文件
+                    discardPendingRetry()
                 }
                 .onReceive(timer) { _ in
                     if isFullRecording || recSentenceIdx >= 0 {
@@ -715,6 +733,26 @@ struct ArticlePracticeView: View {
                     }
                 } message: {
                     Text("确定删除《\(art.title)》吗？相关朗读录音与错句记录将一并移除，不可恢复。")
+                }
+                .alert("录音转写未完成", isPresented: Binding(
+                    get: { pendingRetry != nil },
+                    set: { _ in }
+                )) {
+                    Button("重试转写") {
+                        if let p = pendingRetry {
+                            pendingRetry = nil
+                            processWav(art: art, pages: pages, wavURL: p.url, durationSec: p.durationSec, targetSentenceIdx: p.sentenceIdx)
+                        }
+                    }
+                    Button("放弃", role: .destructive) { discardPendingRetry() }
+                } message: {
+                    Text(pendingRetry?.message ?? "")
+                }
+                .sheet(isPresented: $showEditorSheet) {
+                    ArticleEditorView(article: art, sentencesPerPage: settings.sentencesPerPage, passThreshold: settings.passThreshold) { updated in
+                        stopAllPlayback()
+                        store.upsertArticle(updated)
+                    }
                 }
             } else {
                 Text("文章不存在")
@@ -843,9 +881,15 @@ struct ArticlePracticeView: View {
 
         ArcoCard {
             VStack(spacing: 10) {
-                Text(isFullRecording ? "正在录制 WAV · \(formatSec(recordSec))" : "点击开始录音，结束后自动 DeepSeek ASR 查错")
+                let estimatedSec = ReadingLoad.estimateSeconds(block.text)
+                let recordingTooLong = isFullRecording && recordSec >= longRecordHintSec
+                Text(
+                    isFullRecording
+                        ? "正在录制 · \(formatSec(recordSec))" + (recordingTooLong ? " · 已偏长，读完本段请及时停止" : "")
+                        : (estimatedSec > 0 ? "点击开始录音 · 本段预计朗读约 \(estimatedSec) 秒" : "点击开始录音，结束后自动 DeepSeek ASR 查错")
+                )
                     .font(.system(size: 12))
-                    .foregroundColor(Arco.textSecondary)
+                    .foregroundColor(recordingTooLong ? Arco.warning : Arco.textSecondary)
 
                 Button(action: { toggleFullRecord(art: art, pages: pages) }) {
                     Image(systemName: isFullRecording ? "stop.fill" : "mic.fill")
@@ -857,7 +901,7 @@ struct ArticlePracticeView: View {
                 }
                 .disabled(isBusy)
 
-                Text("16kHz PCM WAV · 超长自动分段 · POST /v1/tools/asr")
+                Text("16kHz PCM WAV · 超长按停顿自动分段上传 · POST /v1/tools/asr")
                     .font(.system(size: 11))
                     .foregroundColor(Arco.textMuted)
 
@@ -950,6 +994,14 @@ struct ArticlePracticeView: View {
                         updatedArt.sessions[updatedArt.sessions.count - 1].accuracy = nd.accuracy
                         updatedArt.sessions[updatedArt.sessions.count - 1].errorCount = nd.miss + nd.sub + nd.extra
                         updatedArt.pendingErrors = art.pendingErrors.filter { $0.pageIndex != block.pageIndex && !$0.resolved } + errs
+                        let segs = PaginationEngine.computeSegmentProgressList(pageCount: pages.count, sessions: updatedArt.sessions, pendingErrors: updatedArt.pendingErrors, passThreshold: settings.passThreshold)
+                        let allPassed = !segs.isEmpty && segs.allSatisfy({ $0.passed })
+                        let now = Int64(Date().timeIntervalSince1970 * 1000)
+                        let pass = PaginationEngine.applyPassResult(article: art, allPassed: allPassed, nowMs: now)
+                        updatedArt.status = pass.status
+                        updatedArt.lastPassedAt = pass.lastPassedAt
+                        updatedArt.reviewStage = pass.reviewStage
+                        updatedArt.updatedAt = now
                         store.upsertArticle(updatedArt)
                     }
                     .font(.system(size: 12))
@@ -1249,6 +1301,7 @@ struct ArticlePracticeView: View {
             isFullRecording = false
             if let u = url { processWav(art: art, pages: pages, wavURL: u, durationSec: dur, targetSentenceIdx: -1) }
         } else {
+            discardPendingRetry()
             stopAllPlayback()
             recordSec = 0
             recorder.start(outputURL: store.newAudioURL()) { ok, err in
@@ -1264,6 +1317,7 @@ struct ArticlePracticeView: View {
             recSentenceIdx = -1
             if let u = url { processWav(art: art, pages: pages, wavURL: u, durationSec: dur, targetSentenceIdx: sentenceIdx) }
         } else {
+            discardPendingRetry()
             stopAllPlayback()
             recordSec = 0
             recorder.start(outputURL: store.newAudioURL()) { ok, err in
@@ -1319,11 +1373,11 @@ struct ArticlePracticeView: View {
             updated.pendingErrors[i].lastRecognizedText = ""
             updated.pendingErrors[i].summary = "已人工复核确认读对（同音/ASR 识别偏差）"
             let segs = PaginationEngine.computeSegmentProgressList(pageCount: pages.count, sessions: updated.sessions, pendingErrors: updated.pendingErrors, passThreshold: settings.passThreshold)
-            if !segs.isEmpty && segs.allSatisfy({ $0.passed }) {
-                updated.status = "PASSED"
-                updated.lastPassedAt = now
-                updated.reviewStage += 1
-            }
+            let allPassed = !segs.isEmpty && segs.allSatisfy({ $0.passed })
+            let pass = PaginationEngine.applyPassResult(article: art, allPassed: allPassed, nowMs: now)
+            updated.status = pass.status
+            updated.lastPassedAt = pass.lastPassedAt
+            updated.reviewStage = pass.reviewStage
             updated.updatedAt = now
             store.upsertArticle(updated)
             alertMsg = "已确认读对并手动销项"
@@ -1331,16 +1385,30 @@ struct ArticlePracticeView: View {
         }
     }
 
+    /// 放弃尚未重试的转写录音（开始新录音或离开页面时调用），避免遗留无引用文件
+    private func discardPendingRetry() {
+        if let p = pendingRetry {
+            try? FileManager.default.removeItem(at: p.url)
+        }
+        pendingRetry = nil
+    }
+
+    /// 转写失败或没有识别到语音时不丢弃录音：弹窗让用户「重试转写」或「放弃」，无需重新朗读
     private func processWav(art: ArticleItem, pages: [ArticlePageBlock], wavURL: URL, durationSec: Int, targetSentenceIdx: Int) {
         isBusy = true
+        pendingRetry = nil
         let settings = store.snapshot.settings
         Task {
             do {
                 let recognized = try await aiClient.transcribeAudio(profile: settings.deepseek, wavURL: wavURL)
                 await MainActor.run {
                     isBusy = false
-                    guard !recognized.isEmpty else {
-                        alertMsg = "未识别到清晰语音，请重试"; showAlert = true; return
+                    if recognized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        pendingRetry = PendingTranscribe(
+                            url: wavURL, durationSec: durationSec, sentenceIdx: targetSentenceIdx,
+                            message: "没有识别到清晰的语音。可以重试转写，或放弃后重新朗读。"
+                        )
+                        return
                     }
                     let now = Int64(Date().timeIntervalSince1970 * 1000)
                     if targetSentenceIdx >= 0 {
@@ -1362,9 +1430,11 @@ struct ArticlePracticeView: View {
                                 updated.pendingErrors[i].summary = errSummary
                             }
                             let segs = PaginationEngine.computeSegmentProgressList(pageCount: pages.count, sessions: updated.sessions, pendingErrors: updated.pendingErrors, passThreshold: settings.passThreshold)
-                            if !segs.isEmpty && segs.allSatisfy({ $0.passed }) {
-                                updated.status = "PASSED"; updated.lastPassedAt = now; updated.reviewStage += 1
-                            }
+                            let allPassed = !segs.isEmpty && segs.allSatisfy({ $0.passed })
+                            let pass = PaginationEngine.applyPassResult(article: art, allPassed: allPassed, nowMs: now)
+                            updated.status = pass.status
+                            updated.lastPassedAt = pass.lastPassedAt
+                            updated.reviewStage = pass.reviewStage
                             store.upsertArticle(updated)
                             alertMsg = passedThis
                                 ? (d.homophone > 0 ? "该句验证通过 (\(d.accuracy)% · 含\(d.homophone)处同音放行)" : "该句验证通过 (\(d.accuracy)%)")
@@ -1382,7 +1452,8 @@ struct ArticlePracticeView: View {
                         id: "sess_\(now)", articleId: art.id, createdAt: now, createdAtLabel: LocalStore.formatTime(now),
                         mode: maskMode == 0 ? "分段朗读" : "背诵遮盖", pageIndex: block.pageIndex, audioPath: wavURL.path,
                         durationSec: durationSec, wpm: wpm, recognizedText: recognized,
-                        accuracy: diff.accuracy, errorCount: diff.miss + diff.sub + diff.extra
+                        accuracy: diff.accuracy, errorCount: diff.miss + diff.sub + diff.extra,
+                        sentenceStartIndex: block.sentenceStartIndex, sentenceCount: block.sentences.count
                     )
                     let newErrs = ReadingDiffEngine.detectErrorSentences(expectedText: block.text, actualText: recognized, pageIndex: block.pageIndex, sentenceOffset: block.sentenceStartIndex, homophoneTolerance: settings.homophoneTolerance)
                     var updated = art
@@ -1390,11 +1461,11 @@ struct ArticlePracticeView: View {
                     updated.pendingErrors = art.pendingErrors.filter { $0.pageIndex != block.pageIndex && !$0.resolved } + newErrs
                     updated.updatedAt = now
                     let segs = PaginationEngine.computeSegmentProgressList(pageCount: pages.count, sessions: updated.sessions, pendingErrors: updated.pendingErrors, passThreshold: settings.passThreshold)
-                    if !segs.isEmpty && segs.allSatisfy({ $0.passed }) {
-                        updated.status = "PASSED"; updated.lastPassedAt = now
-                    } else {
-                        updated.status = "PRACTICING"
-                    }
+                    let allPassed = !segs.isEmpty && segs.allSatisfy({ $0.passed })
+                    let pass = PaginationEngine.applyPassResult(article: art, allPassed: allPassed, nowMs: now)
+                    updated.status = pass.status
+                    updated.lastPassedAt = pass.lastPassedAt
+                    updated.reviewStage = pass.reviewStage
                     store.upsertArticle(updated)
                     editableTranscript = recognized
                     subTab = 1
@@ -1402,8 +1473,10 @@ struct ArticlePracticeView: View {
             } catch {
                 await MainActor.run {
                     isBusy = false
-                    alertMsg = "转写失败：\(error.localizedDescription)"
-                    showAlert = true
+                    pendingRetry = PendingTranscribe(
+                        url: wavURL, durationSec: durationSec, sentenceIdx: targetSentenceIdx,
+                        message: "转写失败：\(error.localizedDescription)\n刚才的录音已保留，可以直接重试转写，无需重新朗读。"
+                    )
                 }
             }
         }
@@ -1487,5 +1560,148 @@ struct ArticlePracticeView: View {
 
     private func formatSec(_ s: Int) -> String {
         String(format: "%02d:%02d", s / 60, s % 60)
+    }
+}
+
+/// 转写失败后保留的录音，等待用户重试或放弃
+private struct PendingTranscribe {
+    let url: URL
+    let durationSec: Int
+    let sentenceIdx: Int
+    let message: String
+}
+
+/// 录音超过该秒数时提示及时停止（DeepSeek ASR 单段上限 120 秒，110 秒起按停顿自动分段上传）
+private let longRecordHintSec = 100
+
+/// 编辑已保存的文章：修改标题、逐段改文字、调序、删除或新增段落。
+/// OCR 识别错的字如果只能重新录文，就会被当成标准答案反复判错，所以保存后必须能改。
+struct ArticleEditorView: View {
+    @Environment(\.dismiss) private var dismiss
+    let article: ArticleItem
+    let sentencesPerPage: Int
+    let passThreshold: Int
+    let onSave: (ArticleItem) -> Void
+
+    @State private var title: String
+    @State private var segments: [String]
+    @State private var showEmptyAlert: Bool = false
+
+    init(article: ArticleItem, sentencesPerPage: Int, passThreshold: Int, onSave: @escaping (ArticleItem) -> Void) {
+        self.article = article
+        self.sentencesPerPage = sentencesPerPage
+        self.passThreshold = passThreshold
+        self.onSave = onSave
+        _title = State(initialValue: article.title)
+        let trimmed = article.pages.count > 1
+            ? article.pages.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            : [article.content]
+        _segments = State(initialValue: trimmed.isEmpty ? [article.content] : trimmed)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("保存后朗读进度与错句会按新内容重新归位")
+                        .font(.system(size: 11))
+                        .foregroundColor(Arco.textMuted)
+                    TextField("文章标题", text: $title)
+                        .textFieldStyle(.roundedBorder)
+                    ForEach(segments.indices, id: \.self) { idx in
+                        // 删除/调序后索引会变化，越界时跳过渲染，避免崩溃
+                        if segments.indices.contains(idx) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Text("第 \(idx + 1) 段 · \(segments[idx].count) 字")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(Arco.textSecondary)
+                                    Spacer()
+                                    Button(action: { move(idx, -1) }) { Image(systemName: "chevron.up") }
+                                        .disabled(idx == 0)
+                                    Button(action: { move(idx, 1) }) { Image(systemName: "chevron.down") }
+                                        .disabled(idx == segments.count - 1)
+                                    Button(role: .destructive, action: { remove(idx) }) { Image(systemName: "trash") }
+                                        .disabled(segments.count == 1)
+                                }
+                                TextEditor(text: Binding(
+                                    get: { segments.indices.contains(idx) ? segments[idx] : "" },
+                                    set: { newValue in
+                                        if segments.indices.contains(idx) { segments[idx] = newValue }
+                                    }
+                                ))
+                                .font(.system(size: 14))
+                                .frame(minHeight: 96)
+                                .padding(6)
+                                .background(Arco.fillSubtle)
+                                .cornerRadius(6)
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Arco.borderStrong, lineWidth: 1))
+                            }
+                        }
+                    }
+                    Button(action: { segments.append("") }) {
+                        Label("+ 在末尾新增一段", systemImage: "plus")
+                            .font(.system(size: 12))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(Arco.fillSubtle)
+                            .cornerRadius(6)
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Arco.border, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    Button(action: save) {
+                        Text("保存修改")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Arco.primary)
+                            .cornerRadius(8)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(14)
+            }
+            .background(Arco.pageBg)
+            .navigationTitle("编辑文章")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .alert("无法保存", isPresented: $showEmptyAlert) {
+                Button("好的", role: .cancel) {}
+            } message: {
+                Text("至少保留一段有效内容")
+            }
+        }
+    }
+
+    private func move(_ idx: Int, _ direction: Int) {
+        let target = idx + direction
+        guard segments.indices.contains(idx), segments.indices.contains(target) else { return }
+        segments.swapAt(idx, target)
+    }
+
+    private func remove(_ idx: Int) {
+        guard segments.count > 1, segments.indices.contains(idx) else { return }
+        segments.remove(at: idx)
+    }
+
+    private func save() {
+        guard let updated = PaginationEngine.applyEditedContent(
+            article: article,
+            segments: segments,
+            sentencesPerPage: sentencesPerPage,
+            passThreshold: passThreshold,
+            newTitle: title,
+            nowMs: Int64(Date().timeIntervalSince1970 * 1000)
+        ) else {
+            showEmptyAlert = true
+            return
+        }
+        onSave(updated)
+        dismiss()
     }
 }

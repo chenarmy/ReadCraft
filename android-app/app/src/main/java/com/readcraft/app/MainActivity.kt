@@ -74,6 +74,8 @@ class MainActivity : ComponentActivity() {
         val repo = LocalStoreRepository(applicationContext)
         val aiClient = AiClient(cacheDir)
         val appUpdater = AppUpdater(applicationContext)
+        // 启动时清理已无引用的录音与图片（裁剪图、遗弃录音等），放在后台线程避免拖慢首屏
+        Thread({ repo.cleanupOrphanFiles() }, "ReadCraftOrphanCleanup").start()
 
         setContent {
             ReadCraftTheme {
@@ -135,7 +137,7 @@ private fun ReadCraftAppRoot(
                 route = ScreenRoute.Tabs
             } else {
                 ArticlePracticeScreen(
-                    article = art,
+                    sourceArticle = art,
                     settings = snapshot.settings,
                     repo = repo,
                     aiClient = aiClient,

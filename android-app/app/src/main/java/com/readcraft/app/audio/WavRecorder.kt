@@ -49,7 +49,9 @@ object WavHeaderUtils {
     }
 
     /**
-     * DeepSeek ASR 限制单段 <= 120s 且 <= 8 MiB，超长 WAV 自动按 110s 安全分段
+     * DeepSeek ASR 限制单段 <= 120s 且 <= 8 MiB，超长 WAV 自动按 110s 安全分段。
+     * 切点不取固定的 110s，而是在其前 10 秒范围内找最安静的一帧（词句间的停顿），
+     * 避免把一个字切进两段录音导致两端都识别出错。
      */
     fun splitWavIfNeeded(sourceFile: File, tempDir: File, maxSeconds: Int = 110): List<File> {
         val raw = sourceFile.readBytes()
@@ -64,7 +66,12 @@ object WavHeaderUtils {
         var offset = 44
         var idx = 0
         while (offset < raw.size) {
-            val len = minOf(maxPcmBytes, raw.size - offset)
+            val remaining = raw.size - offset
+            val len = if (remaining <= maxPcmBytes) {
+                remaining
+            } else {
+                findQuietCutOffset(raw, offset, offset + maxPcmBytes) - offset
+            }
             val alignedLen = len - (len % 2)
             if (alignedLen <= 0) break
             val chunkFile = File(tempDir, "chunk_${System.currentTimeMillis()}_${idx}.wav")
@@ -77,6 +84,46 @@ object WavHeaderUtils {
             idx++
         }
         return if (chunks.isEmpty()) listOf(sourceFile) else chunks
+    }
+
+    /** 20ms 一帧（16kHz / 16bit / 单声道） */
+    private const val FRAME_BYTES = BYTES_PER_SECOND / 50
+    /** 在理想切点之前回溯搜索停顿的范围 */
+    private const val QUIET_SEARCH_BYTES = 10 * BYTES_PER_SECOND
+
+    /**
+     * 在 [idealEnd - QUIET_SEARCH_BYTES, idealEnd) 内返回能量最低的 20ms 帧的起始偏移（PCM 文件内偏移，偶数对齐）。
+     * 该帧将作为下一段录音的开头，当前段在它之前结束。
+     */
+    internal fun findQuietCutOffset(raw: ByteArray, chunkStart: Int, idealEnd: Int): Int {
+        val hardEnd = minOf(idealEnd, raw.size)
+        val searchStart = maxOf(chunkStart, hardEnd - QUIET_SEARCH_BYTES)
+        if (hardEnd - searchStart < FRAME_BYTES) return hardEnd - (hardEnd % 2)
+
+        var minEnergy = Double.MAX_VALUE
+        var minOffset = -1
+        var offset = searchStart - (searchStart % 2)
+        while (offset + FRAME_BYTES <= hardEnd) {
+            val energy = frameEnergy(raw, offset)
+            if (energy < minEnergy) {
+                minEnergy = energy
+                minOffset = offset
+            }
+            offset += FRAME_BYTES
+        }
+        return if (minOffset >= 0) minOffset else hardEnd - (hardEnd % 2)
+    }
+
+    private fun frameEnergy(raw: ByteArray, offset: Int): Double {
+        var sum = 0L
+        val end = offset + FRAME_BYTES
+        var i = offset
+        while (i < end) {
+            val sample = ((raw[i].toInt() and 0xFF) or (raw[i + 1].toInt() shl 8)).toShort().toInt()
+            sum += sample.toLong() * sample
+            i += 2
+        }
+        return sum.toDouble()
     }
 }
 

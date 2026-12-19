@@ -27,6 +27,13 @@ enum WavChunker {
         return data
     }
 
+    /// 一帧 20ms（16kHz / 16bit / 单声道）
+    private static let frameBytes = bytesPerSecond / 50
+    /// 在理想切点之前回溯搜索停顿的范围
+    private static let quietSearchBytes = 10 * bytesPerSecond
+
+    /// 超长 WAV 自动分段上传（DeepSeek ASR 单段上限 120 秒）。切点不取固定的 110 秒，
+    /// 而是在其前 10 秒范围内找最安静的一帧（词句间的停顿），避免把一个字切进两段录音。
     static func splitIfNeeded(sourceURL: URL, maxSeconds: Int = 110) -> [URL] {
         guard let raw = try? Data(contentsOf: sourceURL), raw.count > 44 else {
             return [sourceURL]
@@ -40,18 +47,55 @@ enum WavChunker {
         var offset = 44
         var idx = 0
         while offset < raw.count {
-            var len = min(maxPcmBytes, raw.count - offset)
-            len -= len % 2
-            if len <= 0 { break }
+            let remaining = raw.count - offset
+            let len = remaining <= maxPcmBytes
+                ? remaining
+                : findQuietCutOffset(raw, chunkStart: offset, idealEnd: offset + maxPcmBytes) - offset
+            let aligned = len - (len % 2)
+            if aligned <= 0 { break }
             let url = tempDir.appendingPathComponent("chunk_\(Int(Date().timeIntervalSince1970))_\(idx).wav")
-            var out = buildHeader(pcmDataSize: len)
-            out.append(raw.subdata(in: offset..<(offset + len)))
+            var out = buildHeader(pcmDataSize: aligned)
+            out.append(raw.subdata(in: offset..<(offset + aligned)))
             try? out.write(to: url)
             chunks.append(url)
-            offset += len
+            offset += aligned
             idx += 1
         }
         return chunks.isEmpty ? [sourceURL] : chunks
+    }
+
+    /// 在 [idealEnd - quietSearchBytes, idealEnd) 内返回能量最低的 20ms 帧的起始偏移（偶数对齐）。
+    /// 该帧将作为下一段录音的开头，当前段在它之前结束。
+    static func findQuietCutOffset(_ raw: Data, chunkStart: Int, idealEnd: Int) -> Int {
+        let hardEnd = min(idealEnd, raw.count)
+        let searchStart = max(chunkStart, hardEnd - quietSearchBytes)
+        if hardEnd - searchStart < frameBytes {
+            return hardEnd - (hardEnd % 2)
+        }
+        var minEnergy = Double.greatestFiniteMagnitude
+        var minOffset = -1
+        var offset = searchStart - (searchStart % 2)
+        while offset + frameBytes <= hardEnd {
+            let energy = frameEnergy(raw, offset: offset)
+            if energy < minEnergy {
+                minEnergy = energy
+                minOffset = offset
+            }
+            offset += frameBytes
+        }
+        return minOffset >= 0 ? minOffset : hardEnd - (hardEnd % 2)
+    }
+
+    private static func frameEnergy(_ raw: Data, offset: Int) -> Double {
+        var sum: Int64 = 0
+        var i = offset
+        let end = offset + frameBytes
+        while i < end {
+            let sample = Int16(bitPattern: UInt16(raw[i]) | (UInt16(raw[i + 1]) << 8))
+            sum += Int64(sample) * Int64(sample)
+            i += 2
+        }
+        return Double(sum)
     }
 }
 

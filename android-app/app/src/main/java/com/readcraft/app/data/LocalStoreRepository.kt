@@ -134,13 +134,47 @@ class LocalStoreRepository(private val context: Context) {
         update { snap ->
             snap.copy(articles = snap.articles.filterNot { it.id == id })
         }
-        target?.sessions?.forEach { sess ->
-            if (sess.audioPath.isNotBlank()) {
-                runCatching {
-                    val f = File(sess.audioPath)
-                    if (f.exists() && f.parentFile == audioDir) f.delete()
+        target?.let { art ->
+            // 朗读录音、错句验证录音与录文原图一并清理，避免内部存储只增不减
+            art.sessions.forEach { deleteFileIfOwned(it.audioPath, audioDir) }
+            art.pendingErrors.forEach { deleteFileIfOwned(it.lastAudioPath, audioDir) }
+            deleteFileIfOwned(art.sourceImagePath, imagesDir)
+        }
+    }
+
+    /**
+     * 清理不再被任何数据引用的录音与图片（如识别完成后的裁剪图/原图、转写失败后遗弃的录音、
+     * 被新一轮朗读替换掉的错句验证录音）。仅在 App 启动时调用一次，
+     * 且只清理启动前就已存在的文件，不会误删刚进入的录文/录音流程正在使用的文件。
+     */
+    fun cleanupOrphanFiles() {
+        val snap = _state.value
+        val referenced = HashSet<String>()
+        fun add(path: String) {
+            if (path.isNotBlank()) referenced.add(File(path).absolutePath)
+        }
+        snap.articles.forEach { a ->
+            add(a.sourceImagePath)
+            a.sessions.forEach { add(it.audioPath) }
+            a.pendingErrors.forEach { add(it.lastAudioPath) }
+        }
+        snap.homeworks.forEach { add(it.imagePath) }
+        val cutoff = System.currentTimeMillis() - 60_000L
+        for (dir in listOf(audioDir, imagesDir)) {
+            dir.listFiles()?.forEach { f ->
+                val isStale = f.lastModified() < cutoff
+                if (f.isFile && isStale && f.absolutePath !in referenced) {
+                    runCatching { f.delete() }
                 }
             }
+        }
+    }
+
+    private fun deleteFileIfOwned(path: String, dir: File) {
+        if (path.isBlank()) return
+        runCatching {
+            val f = File(path)
+            if (f.exists() && f.parentFile == dir) f.delete()
         }
     }
 

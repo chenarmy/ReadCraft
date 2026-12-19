@@ -71,6 +71,22 @@ object ReadingDiffEngine {
 
     fun countTokens(text: String): Int = tokenize(text).size
 
+    /** @return (汉字数, 英文/数字词数)，用于估算朗读负荷 */
+    fun readingCounts(text: String): Pair<Int, Int> {
+        val toks = tokenize(text)
+        var cjk = 0
+        var en = 0
+        for (t in toks) if (t.isEn) en++ else cjk++
+        return Pair(cjk, en)
+    }
+
+    /** 归一化 token -> 出现次数，用于把一段转写文本归位到最匹配的朗读段 */
+    fun tokenNormCounts(text: String): Map<String, Int> {
+        val counts = HashMap<String, Int>()
+        for (t in tokenize(text)) counts[t.norm] = (counts[t.norm] ?: 0) + 1
+        return counts
+    }
+
     private fun tokenize(text: String): List<Token> {
         val tokens = mutableListOf<Token>()
         var i = 0
