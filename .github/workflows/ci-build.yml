@@ -72,7 +72,9 @@ jobs:
       - name: Package Android Artifact
         run: |
           mkdir -p release-artifacts
+          # 手动在分支上触发时分支名可能含“/”，统一替换为“-”，避免产物落到不存在的子目录
           VERSION_TAG="${GITHUB_REF_NAME:-latest}"
+          VERSION_TAG="${VERSION_TAG//\//-}"
           if [ -f android-app/app/build/outputs/apk/release/app-release.apk ]; then
             cp android-app/app/build/outputs/apk/release/app-release.apk "release-artifacts/ReadCraft-${VERSION_TAG}-android.apk"
           else
@@ -129,7 +131,9 @@ jobs:
 
       - name: Package Unsigned IPA
         run: |
+          # 手动在分支上触发时分支名可能含“/”，统一替换为“-”，避免产物落到不存在的子目录
           VERSION_TAG="${GITHUB_REF_NAME:-latest}"
+          VERSION_TAG="${VERSION_TAG//\//-}"
           IPA="release-artifacts/ReadCraft-${VERSION_TAG}-ios-unsigned.ipa"
           rm -rf release-artifacts
           mkdir -p release-artifacts/Payload
