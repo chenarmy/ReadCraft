@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -64,6 +67,7 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +79,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +105,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.readcraft.app.audio.AudioFileDecoder
 import com.readcraft.app.audio.TtsPronunciationPlayer
 import com.readcraft.app.audio.WavAudioPlayer
 import com.readcraft.app.audio.WavAudioRecorder
@@ -107,6 +113,7 @@ import com.readcraft.app.data.LocalStoreRepository
 import com.readcraft.app.domain.PaginationEngine
 import com.readcraft.app.domain.ReadingDiffEngine
 import com.readcraft.app.domain.ReadingLoad
+import com.readcraft.app.domain.RecitationLibrary
 import com.readcraft.app.media.ImageFileHelper
 import com.readcraft.app.model.AppSettings
 import com.readcraft.app.model.ArticleItem
@@ -114,6 +121,7 @@ import com.readcraft.app.model.DiffOpType
 import com.readcraft.app.model.LocalDatabaseSnapshot
 import com.readcraft.app.model.ReadingDiffResult
 import com.readcraft.app.model.ReadingSession
+import com.readcraft.app.model.RecitationItem
 import com.readcraft.app.network.AiClient
 import com.readcraft.app.ui.components.ArcoCard
 import com.readcraft.app.ui.components.ArcoSegmentedBar
@@ -122,8 +130,10 @@ import com.readcraft.app.ui.components.ImageCropperDialog
 import com.readcraft.app.ui.components.LoadMoreFooter
 import com.readcraft.app.ui.components.PageSwitcherBar
 import com.readcraft.app.ui.theme.ArcoColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -477,6 +487,15 @@ fun ArticleCaptureScreen(
     var editingPage by remember { mutableIntStateOf(1) }
     var content by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
+    // 背诵库 / 音频转写 / 我的文库
+    var showLibrary by remember { mutableStateOf(false) }
+    var saveToLibrary by remember { mutableStateOf(false) }
+    var audioBusy by remember { mutableStateOf(false) }
+    var audioStatus by remember { mutableStateOf("") }
+    // 本次正文来源（音频转写时记录，保存文章时写进 sourceType）
+    var lastSourceType by remember { mutableStateOf("") }
+    val repoState = repo.state.collectAsState()
+    val libraryItems = repoState.value.libraryItems
 
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var lastRawPhotoFile by remember { mutableStateOf<File?>(null) }
@@ -491,6 +510,7 @@ fun ArticleCaptureScreen(
 
     fun recognizeFile(file: File, isDoc: Boolean = false) {
         isLoading = true
+        lastSourceType = ""
         scope.launch {
             runCatching {
                 if (!isDoc && engineMode == "vision") {
@@ -532,6 +552,148 @@ fun ArticleCaptureScreen(
         }
     }
 
+    fun ocrSourceType(): String = when (engineMode) {
+        "ds_ocr_layout" -> "DeepSeek OCR · rich_layout"
+        "vision" -> "视觉直读"
+        else -> "DeepSeek OCR · text_recognition"
+    }
+
+    /** 续录模式：把新段落追加到原文章末尾，原有朗读历史与错句记录完整保留 */
+    fun appendSegments(cleanSegs: List<String>) {
+        val target = appendToArticle ?: return
+        if (cleanSegs.isEmpty()) return
+        val now = System.currentTimeMillis()
+        // 追加时保留原有分段原文（长页再切分只用于朗读，不改写已保存的段落）
+        val baseSegs = target.pages.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(target.content) }
+        val combined = baseSegs + cleanSegs
+        val baseBlocks = PaginationEngine.buildArticlePages(target.content, target.pages, settings.sentencesPerPage)
+        val firstNewPage = baseBlocks.size + 1
+        val mergedContent = PaginationEngine.mergeSegments(combined)
+        val updated = target.copy(
+            pages = combined,
+            content = mergedContent,
+            lang = ReadingDiffEngine.detectLanguage(mergedContent),
+            status = "PRACTICING",
+            // 文章有新增内容，复习周期从下一次通关重新开始
+            lastPassedAt = 0L,
+            reviewStage = 0,
+            updatedAt = now
+        )
+        repo.upsertArticle(updated)
+        onSaved(updated.id, firstNewPage)
+    }
+
+    fun saveArticleToLibrary(art: ArticleItem) {
+        repo.upsertLibraryItem(
+            RecitationLibrary.toLibraryItem(
+                title = art.title,
+                lang = art.lang,
+                tag = art.tag,
+                text = art.content,
+                sourceType = art.sourceType,
+                now = System.currentTimeMillis()
+            )
+        )
+    }
+
+    /** 新文章：写入本地文章库，按需同时存入我的文库，然后进入朗读 */
+    fun createArticle(finalContent: String, cleanSegs: List<String>, sourceType: String) {
+        val now = System.currentTimeMillis()
+        val newArt = ArticleItem(
+            id = "art_$now",
+            title = title.trim().ifBlank { finalContent.take(18) },
+            lang = lang,
+            tag = tag.trim().ifBlank { "日常精读" },
+            sourceType = sourceType,
+            sourceImagePath = lastRawPhotoFile?.absolutePath.orEmpty(),
+            content = finalContent,
+            pages = if (cleanSegs.size > 1) cleanSegs else emptyList(),
+            status = "NEW",
+            createdAt = now,
+            updatedAt = now
+        )
+        repo.upsertArticle(newArt)
+        if (saveToLibrary) saveArticleToLibrary(newArt)
+        onSaved(newArt.id, 1)
+    }
+
+    /** 从背诵库或我的文库导入：新文章直接进入朗读；续录模式下追加到原文章 */
+    fun importFromLibrary(item: RecitationItem, keyLinesOnly: Boolean) {
+        showLibrary = false
+        val fromPersonal = item.stage == RecitationLibrary.STAGE_PERSONAL
+        val article = RecitationLibrary.toArticle(
+            item = item,
+            now = System.currentTimeMillis(),
+            keyLinesOnly = keyLinesOnly,
+            sourceType = if (fromPersonal) RecitationLibrary.SOURCE_PERSONAL else RecitationLibrary.SOURCE_BUILT_IN,
+            maxLines = settings.sentencesPerPage.coerceIn(2, 8)
+        )
+        val segs = article.pages.ifEmpty { PaginationEngine.splitByBlankLine(article.content) }
+        if (appendToArticle != null) {
+            appendSegments(segs)
+        } else {
+            repo.upsertArticle(article)
+            onSaved(article.id, 1)
+        }
+    }
+
+    /** 把用户选的音频文件解码成 16kHz WAV，交给 DeepSeek ASR 转写成可校对的正文 */
+    fun importAudioFile(uri: Uri) {
+        if (audioBusy) return
+        if (settings.deepseek.apiKey.isBlank()) {
+            Toast.makeText(context, "请先在「模型设置」中配置 DeepSeek API Key", Toast.LENGTH_LONG).show()
+            return
+        }
+        audioBusy = true
+        audioStatus = "正在解码音频…"
+        scope.launch {
+            val fileName = withContext(Dispatchers.IO) { queryDisplayName(context, uri) }
+            val wav = File(context.cacheDir, "import_${System.currentTimeMillis()}.wav")
+            val decoded = runCatching {
+                withContext(Dispatchers.IO) { AudioFileDecoder.decodeToWav(context, uri, wav) }
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrElse { err ->
+                    audioBusy = false
+                    audioStatus = ""
+                    wav.delete()
+                    Toast.makeText(context, "音频解码失败：${err.message}", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+            if (decoded.truncated) {
+                Toast.makeText(context, "音频超过 ${AudioFileDecoder.MAX_SECONDS / 60} 分钟，只转写了前面部分", Toast.LENGTH_LONG).show()
+            }
+            audioStatus = "正在上传并转写…"
+            val transcript = try {
+                runCatching {
+                    aiClient.transcribeAudio(settings.deepseek, wav) { done, total ->
+                        scope.launch { audioStatus = "正在转写 $done/$total 段…" }
+                    }
+                }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrElse { err ->
+                        Toast.makeText(context, "转写失败：${err.message}", Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+            } finally {
+                wav.delete()
+                audioBusy = false
+                audioStatus = ""
+            }
+            val cleaned = RecitationLibrary.cleanTranscript(transcript)
+            if (cleaned.isBlank()) {
+                Toast.makeText(context, "没有识别到语音，请换一段更清晰的音频", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val newSegs = PaginationEngine.splitByBlankLine(cleaned)
+            val base = if (segments.isEmpty() && content.isNotBlank()) listOf(content.trim()) else segments
+            val updated = base + newSegs
+            editingPage = updated.size
+            lastSourceType = RecitationLibrary.SOURCE_AUDIO
+            if (appendToArticle == null && title.isBlank()) title = fileName
+            syncMerged(updated)
+            Toast.makeText(context, "转写完成（${RecitationLibrary.countChars(cleaned)} 字），请逐段校对后保存", Toast.LENGTH_LONG).show()
+        }
+    }
+
     val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             val file = repo.newImageFile("cam")
@@ -560,6 +722,10 @@ fun ArticleCaptureScreen(
                 recognizeFile(copied, isDoc = true)
             }
         }
+    }
+
+    val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) importAudioFile(uri)
     }
 
     fun launchCamera() {
@@ -617,6 +783,40 @@ fun ArticleCaptureScreen(
                     Text("续录合并模式：《${appendToArticle.title}》", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ArcoColors.Primary)
                     Text("新录入的段落将自动追加到原文章末尾，原有朗读历史与错句记录完整保留。", fontSize = 11.sp, color = ArcoColors.TextSecondary)
                 }
+            }
+
+            ArcoCard {
+                Text("背诵库 / 音频导入", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextPrimary)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CaptureActionTile(
+                        icon = Icons.Rounded.MenuBook,
+                        label = if (appendToArticle != null) "背诵库追加" else "背诵库导入",
+                        modifier = Modifier.weight(1f),
+                        onClick = { showLibrary = true }
+                    )
+                    CaptureActionTile(
+                        icon = Icons.Rounded.Audiotrack,
+                        label = "音频转文字",
+                        modifier = Modifier.weight(1f),
+                        onClick = { audioLauncher.launch(AUDIO_PICK_MIME_TYPES) }
+                    )
+                }
+                if (audioBusy) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = ArcoColors.Primary)
+                        Spacer(Modifier.width(6.dp))
+                        Text(audioStatus, fontSize = 12.sp, color = ArcoColors.Primary)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "内置小学、初中、高中课标古诗文与课外名篇、英语名篇，选一篇即可导入为可编辑文章。教材音频可转写成文字，校对后保存，并勾选下方「存入我的文库」反复使用；转写内容只保存在本机。",
+                    fontSize = 11.sp,
+                    color = ArcoColors.TextMuted,
+                    lineHeight = 16.sp
+                )
             }
 
             ArcoCard {
@@ -837,6 +1037,21 @@ fun ArticleCaptureScreen(
                         singleLine = true,
                         label = { Text("分类标签（如古诗文、英语精读）") }
                     )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { saveToLibrary = !saveToLibrary }
+                            .padding(end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = saveToLibrary, onCheckedChange = { saveToLibrary = it })
+                        Column {
+                            Text("同时存入「我的文库」", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextPrimary)
+                            Text("之后可在录文页的「我的文库」里反复导入，只保存在本机", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -857,47 +1072,8 @@ fun ArticleCaptureScreen(
                             Toast.makeText(context, "请先识别或输入文章正文", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
-                        val now = System.currentTimeMillis()
-                        if (appendToArticle != null) {
-                            // 追加时保留原有分段原文（长页再切分只用于朗读，不改写已保存的段落）
-                            val baseSegs = if (appendToArticle.pages.size > 1) appendToArticle.pages else listOf(appendToArticle.content)
-                            val combined = baseSegs.map { it.trim() }.filter { it.isNotEmpty() } + cleanSegs
-                            val baseBlocks = PaginationEngine.buildArticlePages(appendToArticle.content, appendToArticle.pages, settings.sentencesPerPage)
-                            val firstNewPage = baseBlocks.size + 1
-                            val mergedContent = PaginationEngine.mergeSegments(combined)
-                            val updated = appendToArticle.copy(
-                                pages = combined,
-                                content = mergedContent,
-                                lang = ReadingDiffEngine.detectLanguage(mergedContent),
-                                status = "PRACTICING",
-                                // 文章有新增内容，复习周期从下一次通关重新开始
-                                lastPassedAt = 0L,
-                                reviewStage = 0,
-                                updatedAt = now
-                            )
-                            repo.upsertArticle(updated)
-                            onSaved(updated.id, firstNewPage)
-                        } else {
-                            val newArt = ArticleItem(
-                                id = "art_$now",
-                                title = title.trim().ifBlank { finalContent.take(18) },
-                                lang = lang,
-                                tag = tag.trim().ifBlank { "日常精读" },
-                                sourceType = when (engineMode) {
-                                    "ds_ocr_layout" -> "DeepSeek OCR · rich_layout"
-                                    "vision" -> "视觉直读"
-                                    else -> "DeepSeek OCR · text_recognition"
-                                },
-                                sourceImagePath = lastRawPhotoFile?.absolutePath.orEmpty(),
-                                content = finalContent,
-                                pages = if (cleanSegs.size > 1) cleanSegs else emptyList(),
-                                status = "NEW",
-                                createdAt = now,
-                                updatedAt = now
-                            )
-                            repo.upsertArticle(newArt)
-                            onSaved(newArt.id, 1)
-                        }
+                        val sourceType = if (lastSourceType.isNotBlank()) lastSourceType else ocrSourceType()
+                        if (appendToArticle != null) appendSegments(cleanSegs) else createArticle(finalContent, cleanSegs, sourceType)
                     },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
@@ -927,7 +1103,32 @@ fun ArticleCaptureScreen(
             }
         )
     }
+
+    if (showLibrary) {
+        RecitationLibraryDialog(
+            repo = repo,
+            libraryItems = libraryItems,
+            appendMode = appendToArticle != null,
+            sentencesPerPage = settings.sentencesPerPage,
+            onDismiss = { showLibrary = false },
+            onImport = { item, keyLinesOnly -> importFromLibrary(item, keyLinesOnly) }
+        )
+    }
 }
+
+/** 音频导入可选的文件类型：通配 + 常见具体类型，兼容不支持通配符的文件选择器 */
+private val AUDIO_PICK_MIME_TYPES = arrayOf(
+    "audio/*", "audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/wav", "audio/x-wav",
+    "audio/ogg", "audio/flac", "audio/amr", "audio/3gpp"
+)
+
+/** 取用户所选文件的显示名（去掉扩展名），作为音频转写文章的默认标题 */
+private fun queryDisplayName(context: Context, uri: Uri): String =
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()?.substringBeforeLast('.')?.trim().orEmpty()
 
 @Composable
 private fun CaptureActionTile(

@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   verify-uniappx:
-    name: Verify UTS & Prototype Integrity
+    name: Verify UTS & Recitation Pack Integrity
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -27,6 +27,9 @@ jobs:
       - name: Run UTS Unit & Asset Tests
         working-directory: uniapp-app
         run: npm test
+
+      - name: Validate Recitation Pack (schema, public-domain guard, platform copies identical)
+        run: node tools/recitation/validate-pack.mjs
 
   build-android-apk:
     name: Build Android APK
@@ -119,6 +122,14 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build
+
+      - name: Verify Recitation Pack is bundled in iOS app
+        # 背诵库数据包必须随 App 打包，且与仓库里的源文件逐字节一致
+        run: |
+          APP="ios-app/build/Build/Products/Release-iphoneos/ReadCraft.app"
+          test -f "$APP/recitation_pack.json"
+          cmp "$APP/recitation_pack.json" content/recitation/recitation_pack.json
+          echo "recitation_pack.json bundled OK ($(stat -f%z "$APP/recitation_pack.json") bytes)"
 
       - name: Strip debug symbols from executable
         # xcodebuild build（非 archive 导出）不会自动裁剪符号表，可执行文件里约 2/3 是运行时用不到的
@@ -302,10 +313,9 @@ jobs:
               - 方式二：下载 `ReadCraft-${{ github.ref_name }}-ios-unsigned.ipa` 使用 **Sideloadly / 爱思助手** 自签或 **TrollStore** 安装。
               - 方式三：把同一个 IPA 分享/导入 **全能签、轻松签** 等手机端签名工具自签。下载后请先核对文件大小与下方附件一致——未下载完整的文件导入时会提示“未得到可用的浅层主包(Payload/*.app/Info.plist)”，重新下载即可。
 
-            ### 本次更新亮点（v1.3.6）
-            - **长文章分段修复**：多页拍照 / 文档录入的文章，原页内会继续按「每页句数」和朗读时长上限切分，单段控制在约 70 秒；录音前显示本段预计朗读时长，超长录音在停顿处自动分段上传，不再把字切进两段。
-            - **文章可编辑**：保存后可修改标题、逐段改字、调序、删除或新增段落，用于订正 OCR 识别错的字；朗读进度与错句按新内容自动重新归位。
-            - **转写失败可重试**：网络异常或未识别到语音时保留录音，可直接「重试转写」，不必重新朗读。
-            - **复习周期修正**：首次通关 1 天后复习，到期复习通过后按 3 / 7 / 15 / 30 天推进，同日重复通关不再重复累加周期，完成 30 天阶段后结束复习计划。
-            - **存储清理**：删除文章时一并清理验证录音与原图；启动时自动清理不再使用的录音和图片。
+            ### 本次更新亮点（v1.3.7）
+            - **内置背诵库**：录文页新增「背诵库导入」，内置小学 / 初中 / 高中课标古诗文、课外拓展名篇共 1200 篇，以及取自 Project Gutenberg 的英语名篇 34 篇（基础 / 进阶）。按学段、年级、册次浏览，支持按标题、作者、开头搜索，预览后一键导入为可编辑文章并直接开始朗读背诵；课标只要求背名句的 89 篇文言文可选「仅导入名句」。
+            - **音频转文字**：录文页可导入 m4a / mp3 / wav / aac 等音频文件（如教材配套音频），自动解码为 16kHz 单声道并按停顿分段转写成文字，逐段校对后保存为文章。
+            - **我的文库**：保存文章时可勾选「同时存入我的文库」，之后在录文页的「我的文库」里反复导入，按教材、单元打标签；内容只保存在本机。
+            - **朗读页保留诗行**：从背诵库导入的诗歌在朗读页按原诗行显示，不再并成一行。
           files: release-files/*

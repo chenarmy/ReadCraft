@@ -1,6 +1,9 @@
 import Foundation
 import UIKit
 
+/// 内置背诵库解析缓存（只解析一次；全局变量而非 LocalStore 的静态属性，便于在后台队列读写）
+private var recitationPackCache: RecitationPack? = nil
+
 @MainActor
 final class LocalStore: ObservableObject {
     @Published private(set) var snapshot: LocalDatabaseSnapshot
@@ -195,6 +198,45 @@ final class LocalStore: ObservableObject {
         next.settings = settings
         snapshot = next
         persist(next)
+    }
+
+    // MARK: - 背诵库 / 我的文库
+
+    /// 新增或更新我的文库条目（新条目排在最前）
+    func upsertLibraryItem(_ item: LibraryItem) {
+        var next = snapshot
+        if let idx = next.libraryItems.firstIndex(where: { $0.id == item.id }) {
+            next.libraryItems[idx] = item
+        } else {
+            next.libraryItems.insert(item, at: 0)
+        }
+        snapshot = next
+        persist(next)
+    }
+
+    func deleteLibraryItem(_ id: String) {
+        var next = snapshot
+        next.libraryItems.removeAll { $0.id == id }
+        snapshot = next
+        persist(next)
+    }
+
+    /// 读取内置背诵库（随 App 打包的 Resources/recitation_pack.json，约 0.7MB）。
+    /// 解析在后台线程进行，完成后回到主线程回调；只解析一次并缓存。
+    nonisolated static func loadRecitationPack(completion: @escaping (RecitationPack?) -> Void) {
+        if let cached = recitationPackCache {
+            DispatchQueue.main.async { completion(cached) }
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var pack: RecitationPack? = nil
+            if let url = Bundle.main.url(forResource: "recitation_pack", withExtension: "json"),
+               let data = try? Data(contentsOf: url) {
+                pack = try? JSONDecoder().decode(RecitationPack.self, from: data)
+            }
+            recitationPackCache = pack
+            DispatchQueue.main.async { completion(pack) }
+        }
     }
 
     func newAudioURL() -> URL {

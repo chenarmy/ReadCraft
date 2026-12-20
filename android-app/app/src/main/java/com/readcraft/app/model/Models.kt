@@ -129,6 +129,7 @@ data class LocalDatabaseSnapshot(
     val version: String = "1.0.0",
     val articles: List<ArticleItem> = emptyList(),
     val homeworks: List<HomeworkRecord> = emptyList(),
+    val libraryItems: List<LibraryItem> = emptyList(),
     val settings: AppSettings = AppSettings()
 )
 

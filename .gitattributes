@@ -1,0 +1,4 @@
+# 背诵库数据包：源文件与 Android / iOS 两端副本必须逐字节一致，禁止任何换行符转换
+content/recitation/recitation_pack.json -text
+android-app/app/src/main/assets/recitation_pack.json -text
+ios-app/Resources/recitation_pack.json -text

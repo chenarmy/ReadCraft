@@ -166,7 +166,12 @@ final class AiClient {
         }
     }
 
-    func transcribeAudio(profile: LlmProfile, wavURL: URL) async throws -> String {
+    /// - Parameter onProgress: 上传每一段之前在主线程回调（当前段序号从 1 开始，总段数），用于显示转写进度
+    func transcribeAudio(
+        profile: LlmProfile,
+        wavURL: URL,
+        onProgress: ((Int, Int) -> Void)? = nil
+    ) async throws -> String {
         let key = profile.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw AiError.message("请先在「模型设置」中配置 DeepSeek API Key") }
 
@@ -181,7 +186,10 @@ final class AiClient {
             }
         }
 
-        for chunk in chunks {
+        for (idx, chunk) in chunks.enumerated() {
+            if let onProgress = onProgress {
+                await MainActor.run { onProgress(idx + 1, chunks.count) }
+            }
             let fileData = try Data(contentsOf: chunk)
             let boundary = "Boundary-\(UUID().uuidString)"
             var req = URLRequest(url: url)
