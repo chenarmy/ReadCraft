@@ -87,7 +87,7 @@ struct ReadingHomeView: View {
                                     .foregroundColor(Arco.textMuted)
                                 Text("该分类暂无文章")
                                     .font(.system(size: 14, weight: .semibold))
-                                Text("拍照框选书页或导入 PDF/Word 开始阅读训练")
+                                Text("拍照框选书页、导入 PDF/Word，或从背诵库选一篇开始训练")
                                     .font(.system(size: 12))
                                     .foregroundColor(Arco.textMuted)
                                 Button("立即录文") { showCaptureSheet = true }

@@ -95,6 +95,14 @@ object AudioFileDecoder {
     /** 单个文件最长转写时长，避免超长文件占用过多时间与空间 */
     const val MAX_SECONDS = 30 * 60
 
+    /** 解码循环连续多少轮（每轮最多等 20ms）既喂不进数据也没有输出就判定为卡死 */
+    private const val MAX_IDLE_ROUNDS = 600
+
+    private fun intOrDefault(format: MediaFormat, key: String, default: Int): Int {
+        if (!format.containsKey(key)) return default
+        return runCatching { format.getInteger(key) }.getOrDefault(default)
+    }
+
     class DecodeException(message: String) : Exception(message)
 
     data class Result(
@@ -134,8 +142,8 @@ object AudioFileDecoder {
             extractor.selectTrack(trackIndex)
             extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
             val mime = format.getString(MediaFormat.KEY_MIME)!!
-            val srcRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            val srcChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val srcRate = intOrDefault(format, MediaFormat.KEY_SAMPLE_RATE, WavHeaderUtils.SAMPLE_RATE)
+            val srcChannels = intOrDefault(format, MediaFormat.KEY_CHANNEL_COUNT, 1)
 
             var resampler: PcmResampler? = null
             fun resamplerFor(rate: Int, ch: Int): PcmResampler =
@@ -196,32 +204,35 @@ object AudioFileDecoder {
                     var inputDone = false
                     var outputDone = false
                     var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
+                    // 连续多轮既喂不进数据也拿不到输出（文件损坏等）时放弃，避免无限等待
+                    var idleRounds = 0
                     while (!outputDone) {
+                        var progressed = false
                         if (!inputDone) {
                             val inIdx = codec.dequeueInputBuffer(10_000)
                             if (inIdx >= 0) {
-                                val inBuf = codec.getInputBuffer(inIdx) ?: continue
-                                val size = extractor.readSampleData(inBuf, 0)
-                                if (size < 0) {
-                                    codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                    inputDone = true
-                                } else {
-                                    codec.queueInputBuffer(inIdx, 0, size, extractor.sampleTime, 0)
-                                    extractor.advance()
+                                progressed = true
+                                val inBuf = codec.getInputBuffer(inIdx)
+                                if (inBuf != null) {
+                                    val size = extractor.readSampleData(inBuf, 0)
+                                    if (size < 0) {
+                                        codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                        inputDone = true
+                                    } else {
+                                        codec.queueInputBuffer(inIdx, 0, size, extractor.sampleTime, 0)
+                                        extractor.advance()
+                                    }
                                 }
                             }
                         }
                         val outIdx = codec.dequeueOutputBuffer(info, 10_000)
+                        if (outIdx != MediaCodec.INFO_TRY_AGAIN_LATER) progressed = true
                         when {
                             outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                                 val of = codec.outputFormat
-                                lastRate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                                lastChannels = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                                pcmEncoding = if (of.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
-                                    of.getInteger(MediaFormat.KEY_PCM_ENCODING)
-                                } else {
-                                    AudioFormat.ENCODING_PCM_16BIT
-                                }
+                                lastRate = intOrDefault(of, MediaFormat.KEY_SAMPLE_RATE, lastRate)
+                                lastChannels = intOrDefault(of, MediaFormat.KEY_CHANNEL_COUNT, lastChannels)
+                                pcmEncoding = intOrDefault(of, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                             }
                             outIdx >= 0 -> {
                                 val outBuf = codec.getOutputBuffer(outIdx)
@@ -253,6 +264,10 @@ object AudioFileDecoder {
                                     outputDone = true
                                 }
                             }
+                        }
+                        idleRounds = if (progressed) 0 else idleRounds + 1
+                        if (!outputDone && idleRounds > MAX_IDLE_ROUNDS) {
+                            throw DecodeException("解码超时，文件可能已损坏，请换一个文件")
                         }
                     }
                 }

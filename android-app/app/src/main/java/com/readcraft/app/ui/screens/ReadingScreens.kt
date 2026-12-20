@@ -282,7 +282,7 @@ fun ReadingHomeScreen(
                         ) {
                             Text("该分类暂无文章", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextPrimary)
                             Spacer(Modifier.height(4.dp))
-                            Text("拍照框选书页或导入 PDF/Word 文档开始训练", fontSize = 12.sp, color = ArcoColors.TextMuted)
+                            Text("拍照框选书页、导入 PDF/Word，或从背诵库选一篇开始训练", fontSize = 12.sp, color = ArcoColors.TextMuted)
                             Spacer(Modifier.height(12.dp))
                             Button(
                                 onClick = onOpenCapture,
