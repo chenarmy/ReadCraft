@@ -82,29 +82,58 @@ object RecitationLibrary {
         return items.filter { matches(searchKey(it), q) }
     }
 
+    /** 高中册次、课外专题、英语难度的显示顺序（小学 / 初中的册次由 [volumeRank] 按年级与上下册推出） */
+    private val VOLUME_ORDER = listOf(
+        "必修上册", "必修下册", "选择性必修上册", "选择性必修中册", "选择性必修下册", "选修（2026起默写）",
+        "诗经楚辞", "汉魏六朝", "唐诗", "宋词", "元曲", "明清诗文",
+        "基础", "进阶"
+    )
+
+    /** 册次的显示顺序：必修在选择性必修之前，上册在下册之前，课外诵读排在同学期教材之后 */
+    fun volumeRank(volume: String): Int {
+        val idx = VOLUME_ORDER.indexOf(volume)
+        if (idx >= 0) return idx
+        val semester = when {
+            volume.contains("上册") -> 0
+            volume.contains("全册") -> 1
+            volume.contains("下册") -> 2
+            else -> 3
+        }
+        val extra = if (volume.contains("课外")) 1 else 0
+        return VOLUME_ORDER.size + semester + extra
+    }
+
     /**
      * 学段内的二级筛选项：小学/初中按年级，高中/课外/英语按册次（或专题、难度），我的文库按标签。
-     * 返回顺序与数据包顺序一致。
+     * 只看属于该学段的条目，册次按教学顺序排列。
      */
     fun subFilters(items: List<RecitationItem>, stage: String): List<String> {
         if (stage in listOf("小学", "初中")) return gradeOptions(stage).map { gradeLabel(it) }
         val seen = LinkedHashSet<String>()
         for (item in items) {
+            if (item.stage != stage) continue
             val key = if (stage == STAGE_PERSONAL) item.category.ifBlank { SOURCE_PERSONAL } else item.volume
             if (key.isNotBlank()) seen.add(key)
         }
-        return seen.toList()
+        return seen.sortedBy { volumeRank(it) }
     }
 
-    /** stage 为空串表示全部学段；sub 为空串表示不限制 */
-    fun filter(items: List<RecitationItem>, stage: String, sub: String = ""): List<RecitationItem> = items.filter { item ->
-        val stageOk = stage.isBlank() || item.stage == stage
-        val subOk = sub.isBlank() || when (item.stage) {
-            "小学", "初中" -> gradeLabel(item.level) == sub
-            STAGE_PERSONAL -> item.category.ifBlank { SOURCE_PERSONAL } == sub
-            else -> item.volume == sub
+    /**
+     * stage 为空串表示全部学段（保持数据包顺序）；sub 为空串表示不限制。
+     * 指定学段时结果按年级、册次排序（稳定排序，同册内保持数据包顺序）。
+     */
+    fun filter(items: List<RecitationItem>, stage: String, sub: String = ""): List<RecitationItem> {
+        val matched = items.filter { item ->
+            val stageOk = stage.isBlank() || item.stage == stage
+            val subOk = sub.isBlank() || when (item.stage) {
+                "小学", "初中" -> gradeLabel(item.level) == sub
+                STAGE_PERSONAL -> item.category.ifBlank { SOURCE_PERSONAL } == sub
+                else -> item.volume == sub
+            }
+            stageOk && subOk
         }
-        stageOk && subOk
+        if (stage.isBlank()) return matched
+        return matched.sortedWith(compareBy<RecitationItem> { it.level }.thenBy { volumeRank(it.volume) })
     }
 
     /**

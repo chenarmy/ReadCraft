@@ -98,22 +98,42 @@ enum RecitationLibrary {
         return items.filter { matches(entryKey: searchKey($0), normalizedQuery: q) }
     }
 
+    private static let volumeOrder = [
+        "必修上册", "必修下册", "选择性必修上册", "选择性必修中册", "选择性必修下册", "选修（2026起默写）",
+        "诗经楚辞", "汉魏六朝", "唐诗", "宋词", "元曲", "明清诗文",
+        "基础", "进阶"
+    ]
+
+    /// 册次的显示顺序：必修在选择性必修之前，上册在下册之前，课外诵读排在同学期教材之后
+    static func volumeRank(_ volume: String) -> Int {
+        if let idx = volumeOrder.firstIndex(of: volume) { return idx }
+        let semester: Int
+        if volume.contains("上册") { semester = 0 }
+        else if volume.contains("全册") { semester = 1 }
+        else if volume.contains("下册") { semester = 2 }
+        else { semester = 3 }
+        let extra = volume.contains("课外") ? 1 : 0
+        return volumeOrder.count + semester + extra
+    }
+
     /// 学段内的二级筛选项：小学/初中按年级，高中/课外/英语按册次（或专题、难度），我的文库按标签。
+    /// 只看属于该学段的条目，册次按教学顺序排列。
     static func subFilters(_ items: [RecitationItem], stage: String) -> [String] {
         if stage == "小学" || stage == "初中" {
             return gradeOptions(stage).map { gradeLabel($0) }
         }
         var seen: [String] = []
-        for item in items {
+        for item in items where item.stage == stage {
             let key = stage == stagePersonal ? (item.category.isEmpty ? sourcePersonal : item.category) : item.volume
             if !key.isEmpty && !seen.contains(key) { seen.append(key) }
         }
-        return seen
+        return seen.sorted { volumeRank($0) < volumeRank($1) }
     }
 
-    /// stage 为空串表示全部学段；sub 为空串表示不限制
+    /// stage 为空串表示全部学段（保持数据包顺序）；sub 为空串表示不限制。
+    /// 指定学段时结果按年级、册次排序（稳定排序，同册内保持数据包顺序）。
     static func filter(_ items: [RecitationItem], stage: String, sub: String = "") -> [RecitationItem] {
-        items.filter { item in
+        let matched = items.filter { item in
             let stageOk = stage.isEmpty || item.stage == stage
             var subOk = sub.isEmpty
             if !subOk {
@@ -125,6 +145,16 @@ enum RecitationLibrary {
             }
             return stageOk && subOk
         }
+        if stage.isEmpty { return matched }
+        return matched.enumerated()
+            .sorted { a, b in
+                let la = a.element.level, lb = b.element.level
+                if la != lb { return la < lb }
+                let va = volumeRank(a.element.volume), vb = volumeRank(b.element.volume)
+                if va != vb { return va < vb }
+                return a.offset < b.offset
+            }
+            .map { $0.element }
     }
 
     /// 把正文按空行切成朗读段：一个诗节或一个自然段为一段；单节超过 maxLines 行的均分成几段，

@@ -152,8 +152,27 @@ class RecitationLibraryTest {
         val items = pack.items
         assertEquals(listOf("一年级", "二年级", "三年级", "四年级", "五年级", "六年级"), RecitationLibrary.subFilters(items, "小学"))
         assertEquals(listOf("基础", "进阶"), RecitationLibrary.subFilters(items, "英语"))
-        val outside = RecitationLibrary.subFilters(items, "课外")
-        assertTrue(outside.containsAll(listOf("唐诗", "宋词", "元曲")))
+        assertEquals(
+            listOf("必修上册", "必修下册", "选择性必修上册", "选择性必修中册", "选择性必修下册", "选修（2026起默写）"),
+            RecitationLibrary.subFilters(items, "高中")
+        )
+        assertEquals(listOf("诗经楚辞", "汉魏六朝", "唐诗", "宋词", "元曲", "明清诗文"), RecitationLibrary.subFilters(items, "课外"))
+
+        // 指定学段时按年级、册次归拢（上游排名会把不同册次交错排在一起），同一册内保持数据包顺序
+        val senior = RecitationLibrary.filter(items, "高中")
+        val seniorRanks = senior.map { RecitationLibrary.volumeRank(it.volume) }
+        assertEquals(seniorRanks.sorted(), seniorRanks)
+        val primary = RecitationLibrary.filter(items, "小学")
+        assertTrue(primary.zipWithNext().all { (a, b) ->
+            a.level < b.level || (a.level == b.level && RecitationLibrary.volumeRank(a.volume) <= RecitationLibrary.volumeRank(b.volume))
+        })
+        // 初中册次：上册在前、下册在后，课外诵读排在同学期教材之后
+        assertEquals(
+            listOf("七年级上册", "七年级上册课外诵读", "七年级下册", "七年级下册课外诵读"),
+            listOf("七年级下册", "七年级上册课外诵读", "七年级下册课外诵读", "七年级上册").sortedBy { RecitationLibrary.volumeRank(it) }
+        )
+        // 全部学段时保持数据包顺序
+        assertEquals(items, RecitationLibrary.filter(items, ""))
 
         val grade3 = RecitationLibrary.filter(items, "小学", "三年级")
         assertTrue(grade3.isNotEmpty())
