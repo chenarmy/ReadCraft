@@ -4,8 +4,10 @@ import android.content.Context
 import com.readcraft.app.model.AppSettings
 import com.readcraft.app.model.ArticleItem
 import com.readcraft.app.model.HomeworkRecord
+import com.readcraft.app.model.LibraryItem
 import com.readcraft.app.model.LocalDatabaseSnapshot
 import com.readcraft.app.model.PendingReadingError
+import com.readcraft.app.model.RecitationPack
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -205,6 +207,24 @@ class LocalStoreRepository(private val context: Context) {
 
     fun saveSettings(settings: AppSettings) {
         update { snap -> snap.copy(settings = settings) }
+    }
+
+    /** 读取内置背诵库（assets/recitation_pack.json，约 0.7MB，调用方应放在后台线程） */
+    fun loadRecitationPack(): RecitationPack {
+        val text = context.assets.open("recitation_pack.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        return json.decodeFromString<RecitationPack>(text)
+    }
+
+    fun upsertLibraryItem(item: LibraryItem) {
+        update { snap ->
+            val exists = snap.libraryItems.any { it.id == item.id }
+            val next = if (exists) snap.libraryItems.map { if (it.id == item.id) item else it } else listOf(item) + snap.libraryItems
+            snap.copy(libraryItems = next)
+        }
+    }
+
+    fun deleteLibraryItem(id: String) {
+        update { snap -> snap.copy(libraryItems = snap.libraryItems.filterNot { it.id == id }) }
     }
 
     fun exportBackupJson(): String = json.encodeToString(_state.value)

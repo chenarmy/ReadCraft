@@ -294,11 +294,202 @@ struct AppSettings: Codable, Equatable {
     }
 }
 
+// MARK: - 背诵库
+
+/// 背诵库数据来源署名（内置包自带，界面上展示）
+struct RecitationAttribution: Codable, Equatable {
+    var zh: String = ""
+    var en: String = ""
+
+    enum CodingKeys: String, CodingKey { case zh, en }
+
+    init() {}
+    init(zh: String, en: String) {
+        self.zh = zh
+        self.en = en
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        zh = try c.decodeIfPresent(String.self, forKey: .zh) ?? ""
+        en = try c.decodeIfPresent(String.self, forKey: .en) ?? ""
+    }
+}
+
+/// 背诵库中的一篇素材（内置库条目；自建文库条目也会转换成同样结构用于浏览）。
+/// text 约定：段落/诗节之间空一行，诗节内的诗行用单个换行分隔；导入时按空行切成朗读段。
+struct RecitationItem: Codable, Identifiable, Equatable {
+    var id: String
+    var lang: String = "ZH" // ZH | EN
+    var stage: String = "" // 小学 | 初中 | 高中 | 课外 | 英语 | 我的文库
+    var level: Int = 0 // 小学/初中：年级 1-9；英语：1 基础 / 2 进阶
+    var category: String = ""
+    var title: String
+    var author: String = ""
+    var dynasty: String = ""
+    var volume: String = "" // 教材册次或难度档
+    var recite: String = "full" // full 全文 | section 课标只要求背名句
+    var text: String
+    var keyLines: [String] = []
+
+    enum CodingKeys: String, CodingKey {
+        case id, lang, stage, level, category, title, author, dynasty, volume, recite, text, keyLines
+    }
+
+    init(
+        id: String,
+        lang: String = "ZH",
+        stage: String = "",
+        level: Int = 0,
+        category: String = "",
+        title: String,
+        author: String = "",
+        dynasty: String = "",
+        volume: String = "",
+        recite: String = "full",
+        text: String,
+        keyLines: [String] = []
+    ) {
+        self.id = id
+        self.lang = lang
+        self.stage = stage
+        self.level = level
+        self.category = category
+        self.title = title
+        self.author = author
+        self.dynasty = dynasty
+        self.volume = volume
+        self.recite = recite
+        self.text = text
+        self.keyLines = keyLines
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        lang = try c.decodeIfPresent(String.self, forKey: .lang) ?? "ZH"
+        stage = try c.decodeIfPresent(String.self, forKey: .stage) ?? ""
+        level = try c.decodeIfPresent(Int.self, forKey: .level) ?? 0
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
+        title = try c.decode(String.self, forKey: .title)
+        author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        dynasty = try c.decodeIfPresent(String.self, forKey: .dynasty) ?? ""
+        volume = try c.decodeIfPresent(String.self, forKey: .volume) ?? ""
+        recite = try c.decodeIfPresent(String.self, forKey: .recite) ?? "full"
+        text = try c.decode(String.self, forKey: .text)
+        keyLines = try c.decodeIfPresent([String].self, forKey: .keyLines) ?? []
+    }
+}
+
+struct RecitationPack: Codable {
+    var schemaVersion: Int = 1
+    var packVersion: String = ""
+    var attribution: RecitationAttribution = RecitationAttribution()
+    var counts: [String: Int] = [:]
+    var items: [RecitationItem] = []
+
+    enum CodingKeys: String, CodingKey { case schemaVersion, packVersion, attribution, counts, items }
+
+    init() {}
+
+    init(schemaVersion: Int, packVersion: String, attribution: RecitationAttribution, counts: [String: Int], items: [RecitationItem]) {
+        self.schemaVersion = schemaVersion
+        self.packVersion = packVersion
+        self.attribution = attribution
+        self.counts = counts
+        self.items = items
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        packVersion = try c.decodeIfPresent(String.self, forKey: .packVersion) ?? ""
+        attribution = try c.decodeIfPresent(RecitationAttribution.self, forKey: .attribution) ?? RecitationAttribution()
+        counts = try c.decodeIfPresent([String: Int].self, forKey: .counts) ?? [:]
+        items = try c.decodeIfPresent([RecitationItem].self, forKey: .items) ?? []
+    }
+}
+
+/// 自建文库条目：用户自己录入、拍照识别或音频转写得到的背诵素材，只保存在本机
+struct LibraryItem: Codable, Identifiable, Equatable {
+    var id: String
+    var title: String
+    var lang: String = "ZH" // ZH | EN | MIXED
+    var tag: String = ""
+    var text: String
+    var sourceType: String = ""
+    var createdAt: Int64
+    var updatedAt: Int64
+
+    enum CodingKeys: String, CodingKey { case id, title, lang, tag, text, sourceType, createdAt, updatedAt }
+
+    init(
+        id: String,
+        title: String,
+        lang: String = "ZH",
+        tag: String = "",
+        text: String,
+        sourceType: String = "",
+        createdAt: Int64,
+        updatedAt: Int64
+    ) {
+        self.id = id
+        self.title = title
+        self.lang = lang
+        self.tag = tag
+        self.text = text
+        self.sourceType = sourceType
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        lang = try c.decodeIfPresent(String.self, forKey: .lang) ?? "ZH"
+        tag = try c.decodeIfPresent(String.self, forKey: .tag) ?? ""
+        text = try c.decode(String.self, forKey: .text)
+        sourceType = try c.decodeIfPresent(String.self, forKey: .sourceType) ?? ""
+        createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
+        updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
+    }
+}
+
 struct LocalDatabaseSnapshot: Codable, Equatable {
-    var version: String = "1.1.0"
+    var version: String = "1.2.0"
     var articles: [ArticleItem] = []
     var homeworks: [HomeworkRecord] = []
+    var libraryItems: [LibraryItem] = []
     var settings: AppSettings = AppSettings()
+
+    enum CodingKeys: String, CodingKey { case version, articles, homeworks, libraryItems, settings }
+
+    init() {}
+
+    init(
+        version: String = "1.2.0",
+        articles: [ArticleItem],
+        homeworks: [HomeworkRecord],
+        libraryItems: [LibraryItem] = [],
+        settings: AppSettings
+    ) {
+        self.version = version
+        self.articles = articles
+        self.homeworks = homeworks
+        self.libraryItems = libraryItems
+        self.settings = settings
+    }
+
+    // 旧版本的本地数据与备份没有 libraryItems 字段：缺失时取默认值，不能让解码失败而丢失数据
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(String.self, forKey: .version) ?? "1.2.0"
+        articles = try c.decodeIfPresent([ArticleItem].self, forKey: .articles) ?? []
+        homeworks = try c.decodeIfPresent([HomeworkRecord].self, forKey: .homeworks) ?? []
+        libraryItems = try c.decodeIfPresent([LibraryItem].self, forKey: .libraryItems) ?? []
+        settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
+    }
 }
 
 enum DiffOpType {

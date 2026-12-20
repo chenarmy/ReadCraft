@@ -544,16 +544,22 @@ class AiClient(private val cacheDir: File) {
     }
 
     /**
-     * DeepSeek 专用 ASR：POST /v1/tools/asr（超长录音自动分段上传并拼接）
+     * DeepSeek 专用 ASR：POST /v1/tools/asr（超长录音自动分段上传并拼接）。
+     * [onProgress] 在上传每一段之前回调（当前段序号从 1 开始，总段数），用于显示转写进度。
      */
-    suspend fun transcribeAudio(profile: LlmProfile, wavFile: File): String = withContext(Dispatchers.IO) {
+    suspend fun transcribeAudio(
+        profile: LlmProfile,
+        wavFile: File,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): String = withContext(Dispatchers.IO) {
         require(profile.apiKey.isNotBlank()) { "请先在「模型设置」中配置 DeepSeek API Key" }
         val chunks = WavHeaderUtils.splitWavIfNeeded(wavFile, cacheDir)
         val url = ApiUrlUtils.deepSeekToolUrl(profile.baseUrl, "/tools/asr")
         val sb = StringBuilder()
 
         try {
-            for (chunk in chunks) {
+            for ((idx, chunk) in chunks.withIndex()) {
+                onProgress?.invoke(idx + 1, chunks.size)
                 val body = MultipartBody.Builder()
                     .setType(MultipartBody.FORM)
                     .addFormDataPart(

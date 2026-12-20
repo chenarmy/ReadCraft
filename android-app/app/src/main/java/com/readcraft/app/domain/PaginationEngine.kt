@@ -68,7 +68,8 @@ object PaginationEngine {
     ): List<ArticlePageBlock> {
         val perPage = sentencesPerPage.coerceAtLeast(1)
 
-        if (explicitPages.size > 1) {
+        // 显式分段的文章（多页录入、背诵库导入）以原段为边界；只存了一个分段的也按原文保留诗行换行
+        if (explicitPages.isNotEmpty()) {
             val groups = explicitPages.map { it.trim() }.filter { it.isNotEmpty() }
             val blocks = packSentenceGroups(groups, perPage, keepRawTextWhenSingle = true)
             if (blocks.isNotEmpty()) return blocks
@@ -82,6 +83,10 @@ object PaginationEngine {
         return packSentenceGroups(listOf(content), perPage, keepRawTextWhenSingle = false)
     }
 
+    /**
+     * 每个分组内部再按「每页句数」和朗读负荷切分。
+     * [keepRawTextWhenSingle] 为 true 时，只需一个朗读段的分组保留原文（包括诗行换行）。
+     */
     private fun packSentenceGroups(
         groups: List<String>,
         perPage: Int,
@@ -94,7 +99,7 @@ object PaginationEngine {
             if (sents.isEmpty()) continue
             val chunks = chunkSentencesByLoad(sents, perPage)
             for (chunk in chunks) {
-                val text = if (keepRawTextWhenSingle && chunks.size == 1) raw else chunk.joinToString(" ")
+                val text = if (keepRawTextWhenSingle && chunks.size == 1) raw.trim() else chunk.joinToString(" ")
                 blocks.add(
                     ArticlePageBlock(
                         pageIndex = blocks.size,
@@ -314,7 +319,8 @@ object PaginationEngine {
         val cleanSegs = segments.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleanSegs.isEmpty()) return null
         val content = mergeSegments(cleanSegs)
-        val explicit = if (cleanSegs.size > 1) cleanSegs else emptyList()
+        // 始终保存分段：与 buildArticlePages 的规则一致，单段文章也按原文保留诗行换行
+        val explicit = cleanSegs
         val pages = buildArticlePages(content, explicit, sentencesPerPage)
         val allSentences = pages.flatMap { it.sentences }
 

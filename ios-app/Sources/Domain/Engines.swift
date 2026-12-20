@@ -377,7 +377,8 @@ enum PaginationEngine {
     static func buildArticlePages(content: String, explicitPages: [String], sentencesPerPage: Int) -> [ArticlePageBlock] {
         let perPage = max(1, sentencesPerPage)
 
-        if explicitPages.count > 1 {
+        // 显式分段的文章（多页录入、背诵库导入）以原段为边界；只存了一个分段的也按原文保留诗行换行
+        if !explicitPages.isEmpty {
             let groups = explicitPages.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             let blocks = packSentenceGroups(groups, perPage: perPage, keepRawTextWhenSingle: true)
             if !blocks.isEmpty { return blocks }
@@ -398,7 +399,7 @@ enum PaginationEngine {
             if sents.isEmpty { continue }
             let chunks = chunkSentencesByLoad(sents, perPage: perPage)
             for chunk in chunks {
-                let text = (keepRawTextWhenSingle && chunks.count == 1) ? raw : chunk.joined(separator: " ")
+                let text = (keepRawTextWhenSingle && chunks.count == 1) ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : chunk.joined(separator: " ")
                 blocks.append(ArticlePageBlock(pageIndex: blocks.count, pageNumber: blocks.count + 1, text: text, sentences: chunk, sentenceStartIndex: cursor))
                 cursor += chunk.count
             }
@@ -591,7 +592,8 @@ enum PaginationEngine {
         let cleanSegs = segments.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard !cleanSegs.isEmpty else { return nil }
         let content = mergeSegments(cleanSegs)
-        let explicit = cleanSegs.count > 1 ? cleanSegs : []
+        // 始终保存分段：与 buildArticlePages 的规则一致，单段文章也按原文保留诗行换行
+        let explicit = cleanSegs
         let pages = buildArticlePages(content: content, explicitPages: explicit, sentencesPerPage: sentencesPerPage)
         let allSentences = pages.flatMap { $0.sentences }
 

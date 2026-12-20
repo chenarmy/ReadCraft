@@ -10,6 +10,9 @@ struct ReadingHomeView: View {
     @State private var currentPage: Int = 1
     @State private var showCaptureSheet: Bool = false
     @State private var deleteTarget: ArticleItem? = nil
+    /// 从背诵库导入后待打开的文章：录文页面先收起，再进入朗读页
+    @State private var pendingImportedId: String? = nil
+    @State private var importedArticleId: String? = nil
 
     var body: some View {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
@@ -84,7 +87,7 @@ struct ReadingHomeView: View {
                                     .foregroundColor(Arco.textMuted)
                                 Text("该分类暂无文章")
                                     .font(.system(size: 14, weight: .semibold))
-                                Text("拍照框选书页或导入 PDF/Word 开始阅读训练")
+                                Text("拍照框选书页、导入 PDF/Word，或从背诵库选一篇开始训练")
                                     .font(.system(size: 12))
                                     .foregroundColor(Arco.textMuted)
                                 Button("立即录文") { showCaptureSheet = true }
@@ -202,7 +205,21 @@ struct ReadingHomeView: View {
                 }
             }
             .sheet(isPresented: $showCaptureSheet) {
-                ArticleCaptureView(aiClient: aiClient, appendToArticle: nil)
+                ArticleCaptureView(aiClient: aiClient, appendToArticle: nil, onImported: { id in pendingImportedId = id })
+            }
+            .onChange(of: showCaptureSheet) { shown in
+                // 从背诵库导入后，等录文页面收起再进入朗读页，避免推送被忽略
+                guard !shown, let id = pendingImportedId else { return }
+                pendingImportedId = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { importedArticleId = id }
+            }
+            .navigationDestination(isPresented: Binding(
+                get: { importedArticleId != nil },
+                set: { if !$0 { importedArticleId = nil } }
+            )) {
+                if let id = importedArticleId {
+                    ArticlePracticeView(articleId: id, aiClient: aiClient)
+                }
             }
             .alert("删除文章", isPresented: Binding(
                 get: { deleteTarget != nil },
@@ -252,6 +269,8 @@ struct ArticleCaptureView: View {
     @Environment(\.dismiss) private var dismiss
     let aiClient: AiClient
     let appendToArticle: ArticleItem?
+    /// 从背诵库导入新文章后回调文章 id（由外层决定是否直接进入朗读页）
+    var onImported: ((String) -> Void)? = nil
 
     @State private var engineMode: String = "ds_ocr_text"
     @State private var title: String = ""
@@ -271,6 +290,15 @@ struct ArticleCaptureView: View {
     @State private var cropImage: UIImage? = nil
     @State private var showCropper: Bool = false
 
+    // 背诵库 / 音频转写 / 我的文库
+    @State private var showLibrarySheet: Bool = false
+    @State private var saveToLibrary: Bool = false
+    @State private var audioBusy: Bool = false
+    @State private var audioStatus: String = ""
+    @State private var showAudioPicker: Bool = false
+    /// 本次正文来源（音频转写时记录，保存文章时写进 sourceType）
+    @State private var lastSourceType: String = ""
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -284,6 +312,25 @@ struct ArticleCaptureView: View {
                                 .font(.system(size: 11))
                                 .foregroundColor(Arco.textSecondary)
                         }
+                    }
+
+                    ArcoCard {
+                        Text("背诵库 / 音频导入").font(.system(size: 14, weight: .semibold))
+                        HStack(spacing: 8) {
+                            captureTile("books.vertical", appendToArticle != nil ? "背诵库追加" : "背诵库导入") { showLibrarySheet = true }
+                            captureTile("waveform", "音频转文字") { showAudioPicker = true }
+                        }
+                        if audioBusy {
+                            HStack(spacing: 8) {
+                                ProgressView().scaleEffect(0.8)
+                                Text(audioStatus).font(.system(size: 12)).foregroundColor(Arco.primary)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        Text("内置小学、初中、高中课标古诗文与课外名篇、英语名篇，选一篇即可导入为可编辑文章。教材音频可转写成文字，校对后保存，并打开下方「同时存入我的文库」反复使用；转写内容只保存在本机。")
+                            .font(.system(size: 11))
+                            .foregroundColor(Arco.textMuted)
+                            .lineSpacing(3)
                     }
 
                     ArcoCard {
@@ -412,6 +459,13 @@ struct ArticleCaptureView: View {
                                     .textFieldStyle(.roundedBorder)
                                     .frame(width: 100)
                             }
+                            Toggle(isOn: $saveToLibrary) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("同时存入「我的文库」").font(.system(size: 12, weight: .semibold)).foregroundColor(Arco.textPrimary)
+                                    Text("之后可在录文页的「我的文库」里反复导入，只保存在本机").font(.system(size: 11)).foregroundColor(Arco.textMuted)
+                                }
+                            }
+                            .tint(Arco.primary)
                         }
                         TextEditor(text: $content)
                             .frame(height: 130)
@@ -484,6 +538,16 @@ struct ArticleCaptureView: View {
             .alert("提示", isPresented: $showAlert) {
                 Button("好的", role: .cancel) {}
             } message: { Text(alertMsg) }
+            .fileImporter(isPresented: $showAudioPicker, allowedContentTypes: [.audio], allowsMultipleSelection: false) { result in
+                if case .success(let urls) = result, let url = urls.first {
+                    importAudio(from: url)
+                }
+            }
+            .sheet(isPresented: $showLibrarySheet) {
+                RecitationLibraryView(appendMode: appendToArticle != nil) { item, keyLinesOnly in
+                    importFromLibrary(item, keyLinesOnly: keyLinesOnly)
+                }
+            }
         }
     }
 
@@ -510,6 +574,7 @@ struct ArticleCaptureView: View {
 
     private func recognizeFile(url: URL, isDoc: Bool) {
         isLoading = true
+        lastSourceType = ""
         let settings = store.snapshot.settings
         Task {
             do {
@@ -582,7 +647,7 @@ struct ArticleCaptureView: View {
             title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(finalContent.prefix(18)) : title.trimmingCharacters(in: .whitespacesAndNewlines),
             lang: lang,
             tag: tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "日常精读" : tag,
-            sourceType: engineMode == "vision" ? "多模态视觉直读" : "DeepSeek OCR",
+            sourceType: lastSourceType.isEmpty ? (engineMode == "vision" ? "多模态视觉直读" : "DeepSeek OCR") : lastSourceType,
             content: finalContent,
             pages: cleanSegs.count > 1 ? cleanSegs : [],
             status: "NEW",
@@ -590,7 +655,102 @@ struct ArticleCaptureView: View {
             updatedAt: now
         )
         store.upsertArticle(item)
+        if saveToLibrary {
+            store.upsertLibraryItem(RecitationLibrary.toLibraryItem(
+                title: item.title, lang: item.lang, tag: item.tag, text: item.content, sourceType: item.sourceType, now: now
+            ))
+        }
         dismiss()
+    }
+
+    /// 从背诵库或我的文库导入：新文章直接进入朗读；续录模式下追加到原文章
+    private func importFromLibrary(_ item: RecitationItem, keyLinesOnly: Bool) {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let fromPersonal = item.stage == RecitationLibrary.stagePersonal
+        let perPage = store.snapshot.settings.sentencesPerPage
+        let article = RecitationLibrary.toArticle(
+            item: item,
+            now: now,
+            keyLinesOnly: keyLinesOnly,
+            sourceType: fromPersonal ? RecitationLibrary.sourcePersonal : RecitationLibrary.sourceBuiltIn,
+            maxLines: min(8, max(2, perPage))
+        )
+        if var existing = appendToArticle {
+            // 追加时保留原有分段原文（长页再切分只用于朗读，不改写已保存的段落）
+            let baseSegs = existing.pages.isEmpty ? [existing.content] : existing.pages
+            let combined = baseSegs + article.pages
+            existing.pages = combined
+            existing.content = PaginationEngine.mergeSegments(combined)
+            existing.lang = ReadingDiffEngine.detectLanguage(existing.content)
+            existing.status = "PRACTICING"
+            // 文章有新增内容，复习周期从下一次通关重新开始
+            existing.lastPassedAt = 0
+            existing.reviewStage = 0
+            existing.updatedAt = now
+            store.upsertArticle(existing)
+            dismiss()
+            return
+        }
+        store.upsertArticle(article)
+        onImported?(article.id)
+        dismiss()
+    }
+
+    /// 把用户选的音频文件解码成 16kHz WAV，交给 DeepSeek ASR 转写成可校对的正文
+    private func importAudio(from url: URL) {
+        guard !audioBusy else { return }
+        if store.snapshot.settings.deepseek.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            alertMsg = "请先在「模型设置」中配置 DeepSeek API Key"
+            showAlert = true
+            return
+        }
+        audioBusy = true
+        audioStatus = "正在解码音频…"
+        let settings = store.snapshot.settings
+        let fileName = url.deletingPathExtension().lastPathComponent
+        let wavURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("import_\(Int64(Date().timeIntervalSince1970 * 1000)).wav")
+        Task { @MainActor in
+            do {
+                let decoded = try await Task.detached(priority: .userInitiated) {
+                    () -> (durationMs: Int, truncated: Bool) in
+                    try AudioFileDecoder.decodeToWav(sourceURL: url, outputURL: wavURL)
+                }.value
+                if decoded.truncated {
+                    alertMsg = "音频超过 \(AudioFileDecoder.maxSeconds / 60) 分钟，只转写了前面部分"
+                    showAlert = true
+                }
+                audioStatus = "正在上传并转写…"
+                let transcript = try await aiClient.transcribeAudio(profile: settings.deepseek, wavURL: wavURL) { done, total in
+                    audioStatus = "正在转写 \(done)/\(total) 段…"
+                }
+                try? FileManager.default.removeItem(at: wavURL)
+                let cleaned = RecitationLibrary.cleanTranscript(transcript)
+                audioBusy = false
+                audioStatus = ""
+                if cleaned.isEmpty {
+                    alertMsg = "没有识别到语音，请换一段更清晰的音频"
+                    showAlert = true
+                    return
+                }
+                let newSegs = PaginationEngine.splitByBlankLine(cleaned)
+                let base = (segments.isEmpty && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    ? [content.trimmingCharacters(in: .whitespacesAndNewlines)]
+                    : segments
+                lastSourceType = RecitationLibrary.sourceAudio
+                if appendToArticle == nil && title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { title = fileName }
+                syncMerged(base + newSegs)
+                editingPage = segments.count
+                alertMsg = "转写完成（\(RecitationLibrary.countChars(cleaned)) 字），请逐段校对后保存"
+                showAlert = true
+            } catch {
+                try? FileManager.default.removeItem(at: wavURL)
+                audioBusy = false
+                audioStatus = ""
+                alertMsg = "音频转写失败：\(error.localizedDescription)"
+                showAlert = true
+            }
+        }
     }
 }
 

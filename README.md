@@ -16,12 +16,15 @@
 | **查错 / 分页 / 裁剪核心算法** | `domain/ReadingDiffEngine.kt`、`domain/PaginationEngine.kt`、`media/ImageCropHelper.kt` | `Sources/Domain/Engines.swift` | `utils/readingDiff.uts`、`utils/pagination.uts`、`utils/cropMath.uts`、`utils/jsonHelper.uts` |
 | **AI 接口与模型路由** | `network/AiClient.kt` | `Sources/Services/AiClient.swift` | `services/aiClient.uts` |
 | **本地存储与导入导出** | `data/LocalStoreRepository.kt` | `Sources/Services/LocalStore.swift` | `services/storage.uts` |
-| **录音与音频处理** | `audio/WavRecorder.kt` | `Sources/Services/AudioTools.swift` | `pages/reading/practice.uvue`（原生录音 API） |
+| **录音与音频处理** | `audio/WavRecorder.kt`、`audio/AudioFileDecoder.kt` | `Sources/Services/AudioTools.swift` | `pages/reading/practice.uvue`（原生录音 API） |
 | **页面交互与主题组件** | `ui/screens/`、`ui/components/`、`ui/theme/ArcoTheme.kt` | `Sources/UI/` | `pages/`、`components/`、`uni.scss` |
+
+> **当前未同步到 uni-app x 的功能**：自 v1.3.0 起，下列功能只在 Android 与 iOS 原生端提供，`uniapp-app/` 工程尚未跟进——长文分段与复习周期修正、文章编辑、转写重试、**内置背诵库、音频文件导入、我的文库**（v1.3.7）。背诵库的数据包与构建脚本在 `content/recitation/`、`tools/recitation/`，与客户端无关，后续同步 uni-app x 时可直接复用。
 
 ### 提交前同步检查清单
 - [ ] **Android**：确认 `android-app/` 已同步修改，并可运行 `gradle testDebugUnitTest` / `gradle assembleDebug`（CI 会自动执行）。
 - [ ] **iOS**：确认 `ios-app/` 已同步修改，必要时同步 `project.yml` / `Info.plist`。
+- [ ] **背诵库数据**：改动 `content/recitation/` 下的数据后，运行 `node tools/recitation/build-pack.mjs --upstream <data/poems.json>` 重新生成，再运行 `node tools/recitation/validate-pack.mjs`（CI 会自动执行，校验结构、篇目数量与两端副本逐字节一致）。
 - [ ] **uni-app x**：确认 `uniapp-app/` 已同步修改，并运行 `cd uniapp-app && npm test` 通过所有算法与资源校验。
 - [ ] **仅限单端改动**：若某次修改明确只针对某一端（如平台权限、原生录音适配），请在提交说明（Commit Message）中注明作用范围（如 `fix(android): ...`、`fix(ios): ...`、`fix(uniapp): ...`）。
 
@@ -38,14 +41,39 @@
    - **文章保存后可编辑**：可修改标题，逐段改字、调序、删除或新增段落，用于订正 OCR 识别错的字；原句被改写或删除的错句自动移除，进度按新内容重算。
    - 录制 16kHz 单声道 WAV 后直传 **DeepSeek 专用 ASR**（`POST https://api.deepseek.com/v1/tools/asr`），本地毫秒级中英文 LCS 逐字词比对，高亮标出 **读对 / 漏读 / 错读 / 多读**，支持录音回放与 AI 深度点评；转写失败或未识别到语音时保留录音，可直接重试转写。
    - **错句靶向复读验证**：自动提取错句队列，逐句重录验证，达标（默认 ≥95%）自动销项，全部清零即标记「已通关」并按本地艾宾浩斯周期提醒复习（首次通关 1 天后复习，到期复习通过后依次按 3 / 7 / 15 / 30 天推进，同日重复通关不改动计划，完成 30 天阶段后结束复习计划）。
-3. **拍照检查作业 & 复习本**
+3. **内置背诵库（Android / iOS，v1.3.7）**
+   - 录文页「背诵库导入」：内置 **小学 / 初中 / 高中课标古诗文 313 篇、课外拓展名篇 887 篇**（合计 1200 篇）与 **英语名篇 34 篇**（基础 22 篇 / 进阶 12 篇，取自 Project Gutenberg）。
+   - 按学段浏览，二级筛选：小学 / 初中按年级，高中、课外按册次或专题，英语按难度；支持按标题、作者、开头搜索（忽略标点与大小写）；预览全文后一键导入为普通可编辑文章，标签自动取「学段·册次」。
+   - 课标只要求背诵名句的 **89 篇文言文**可选「仅导入名句」或「导入全文」。
+   - 诗歌导入后在朗读页按原诗行显示；超过「每段句数」的长诗节会均分成几段朗读。
+4. **音频文件导入与我的文库（Android / iOS，v1.3.7）**
+   - 录文页「音频转文字」：导入 m4a / mp3 / wav / aac / amr / ogg 等音频（如教材配套音频），本地解码为 16kHz 单声道 WAV，按停顿自动分段上传 DeepSeek ASR，转写结果可逐段校对后保存为文章（单文件最长转写 30 分钟）。
+   - **我的文库**：保存文章时勾选「同时存入我的文库」，内容留在本机，可按教材、单元打标签，之后在录文页的「我的文库」里反复导入或删除；随本地 JSON 备份一起导出。
+   - 数据来源与版权边界见下文「背诵库数据来源与版权说明」。
+5. **拍照检查作业 & 复习本**
    - 支持 **多模态视觉直批**（`deepseek-flash` / 智谱 `glm-4.6v`）与 **DeepSeek OCR + 推理模型批改**双通道。
    - 结构化分题解析 + 一键收藏至本地复习本（按学科筛选、标记已掌握）。
-4. **全列表分页优化**
+6. **全列表分页优化**
    - 文章库、长文章阅读页、错句验证列表、朗读历史轨迹、作业批改历史、单份作业题目解析、复习本均内置统一 `PaginationBar` 分页组件与触底加载更多。
-5. **双大模型配置中心（DeepSeek & 智谱 GLM Coding Plan）**
+7. **双大模型配置中心（DeepSeek & 智谱 GLM Coding Plan）**
    - 内置 **DeepSeek**（`https://api.deepseek.com`）与 **智谱 GLM Coding Plan**（`https://open.bigmodel.cn/api/coding/paas/v4`，可一键切换标准端点 `https://open.bigmodel.cn/api/paas/v4`）。
    - 支持分场景路由、一键测速、本地 JSON 备份与剪贴板恢复。
+
+---
+
+## 背诵库数据来源与版权说明
+
+内置背诵库**只收录公有领域内容**，不包含任何受版权保护的教材课文（如外研社课本、Our World 等）。
+
+| 内容 | 来源 | 许可 | 署名要求 |
+| --- | --- | --- | --- |
+| 中文古诗文 1200 篇 | [`diuci/chinese-language-k12`](https://github.com/diuci/chinese-language-k12)（`data/poems.json`，上游版本 2026.10.03，固定提交 `bbee98d`） | 诗文原文属公有领域；篇目编排与文本整理为 CC BY 4.0 | App 内标注「来源：chinese-language-k12 / 丢词大作战」 |
+| 英语名篇 34 篇 | [Project Gutenberg](https://www.gutenberg.org/) 电子书（莎士比亚、拜伦、雪莱、济慈、华兹华斯、朗费罗、惠特曼、狄金森、弗罗斯特、吉卜林、丁尼生、布莱克、彭斯、爱伦·坡、格雷、叶芝、米莱、林肯、培根、狄更斯、奥斯汀、勃朗特、梭罗、爱默生、多恩等 28 位作家与演讲者；逐篇来源编号见 `content/recitation/english/english.json`） | 公有领域（美国） | App 内标注「Source: Project Gutenberg」 |
+
+- **数据包**：`content/recitation/recitation_pack.json`（单文件，约 0.7 MB，每篇一行），构建时逐字节复制到 `android-app/app/src/main/assets/recitation_pack.json` 与 `ios-app/Resources/recitation_pack.json`，由 `tools/recitation/validate-pack.mjs` 在 CI 中校验两端副本一致。
+- **文本约定**：段落 / 诗节之间空一行，诗节内的诗行用单个换行分隔；App 导入时按空行切成朗读段。
+- **重建数据包**：`node tools/recitation/build-pack.mjs --upstream <path/to/data/poems.json>`（脚本会校验上游文件 sha256 与 `content/recitation/upstream.lock.json` 一致，拒绝混入非公有领域篇目）。英语篇目清单在 `content/recitation/english/english.json`，每条都记录来源电子书编号。
+- **教材内容怎么办**：受版权保护的课文不会、也不应随 App 分发（本仓库为公开仓库）。个人学习使用时，可在 App 内用「拍照识别」或「音频转文字」把自己手里的教材转成文字，存入只保存在本机的「我的文库」反复练习——App 只提供工具，不提供、不传播教材内容。
 
 ---
 
@@ -55,6 +83,14 @@
 .
 ├── android-app/                      # Android 原生端（Kotlin + Jetpack Compose）
 ├── ios-app/                          # iOS 原生端（SwiftUI + XcodeGen）
+│   └── Resources/recitation_pack.json # 内置背诵库数据包（由构建脚本从 content/ 复制）
+├── content/recitation/               # 背诵库数据源与数据包（与客户端无关）
+│   ├── upstream.lock.json            # 上游数据集固定提交与 sha256
+│   ├── english/english.json          # 英语名篇清单与 Project Gutenberg 来源编号
+│   └── recitation_pack.json          # 打包后的数据包（唯一源文件，两端副本须与之一致）
+├── tools/recitation/                 # 数据包构建与校验脚本
+│   ├── build-pack.mjs                # 读取上游数据集 + 英语清单，生成并复制数据包
+│   └── validate-pack.mjs             # 校验结构、篇目数量、公有领域守卫与两端副本一致性
 ├── uniapp-app/                       # uni-app x 跨端工程（可直接拖入 HBuilderX）
 │   ├── manifest.json                 # uni-app x 配置与 Android 相机/录音权限
 │   ├── pages.json                    # 4 TabBar 与页面路由

@@ -1,0 +1,11 @@
+{
+  "chinese-language-k12": {
+    "repository": "https://github.com/diuci/chinese-language-k12",
+    "commit": "bbee98d129fcbcf22ed6932ba926c7a1ab863989",
+    "file": "data/poems.json",
+    "contentVersion": "2026.10.03",
+    "url": "https://raw.githubusercontent.com/diuci/chinese-language-k12/bbee98d129fcbcf22ed6932ba926c7a1ab863989/data/poems.json",
+    "sha256": "539a5e86328357cc31e42d1f679f61b4f9501defc358dfc8a75065fc37ceaa67",
+    "license": "诗文原文属公有领域（逐篇核验作者卒年）；注释、译文、赏析与选篇编排采用 CC BY 4.0。本应用只使用诗文原文和篇目归属，不包含注释、译文与赏析。"
+  }
+}

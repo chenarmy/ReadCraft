@@ -99,6 +99,116 @@ enum WavChunker {
     }
 }
 
+/// 把用户选择的音频文件（m4a / mp3 / wav / aac / caf / aiff 等）解码为
+/// DeepSeek ASR 需要的 16kHz / 16bit / 单声道 WAV。解码较耗时，应在后台线程调用。
+enum AudioFileDecoder {
+    /// 单个文件最长转写时长，避免超长文件占用过多时间与空间
+    static let maxSeconds = 30 * 60
+
+    enum DecodeError: LocalizedError {
+        case cannotRead(String)
+        case cannotConvert(String)
+        case noData
+
+        var errorDescription: String? {
+            switch self {
+            case .cannotRead(let m): return "无法读取音频文件：\(m)"
+            case .cannotConvert(let m): return m
+            case .noData: return "没有解码出音频数据，请换一个文件"
+            }
+        }
+    }
+
+    static func decodeToWav(sourceURL: URL, outputURL: URL, maxSeconds: Int = AudioFileDecoder.maxSeconds) throws -> (durationMs: Int, truncated: Bool) {
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
+
+        let file: AVAudioFile
+        do {
+            file = try AVAudioFile(forReading: sourceURL)
+        } catch {
+            throw DecodeError.cannotRead(error.localizedDescription)
+        }
+        let srcFormat = file.processingFormat
+        // 先用 AVAudioConverter 转成 16kHz 单声道浮点（这一步一定支持），再自己量化成 16 位整数
+        guard let dstFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(WavChunker.sampleRate), channels: 1, interleaved: false),
+              let converter = AVAudioConverter(from: srcFormat, to: dstFormat) else {
+            throw DecodeError.cannotConvert("设备不支持该音频格式")
+        }
+        let inCapacity: AVAudioFrameCount = 16384
+        let outCapacity = AVAudioFrameCount((Double(inCapacity) * dstFormat.sampleRate / srcFormat.sampleRate).rounded(.up)) + 1024
+        guard let inBuffer = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: inCapacity),
+              let outBuffer = AVAudioPCMBuffer(pcmFormat: dstFormat, frameCapacity: outCapacity),
+              outBuffer.format == dstFormat, outBuffer.floatChannelData != nil else {
+            throw DecodeError.cannotConvert("无法分配音频缓冲区")
+        }
+
+        guard FileManager.default.createFile(atPath: outputURL.path, contents: WavChunker.buildHeader(pcmDataSize: 0)) else {
+            throw DecodeError.cannotConvert("无法写入临时音频文件")
+        }
+        let handle = try FileHandle(forWritingTo: outputURL)
+        defer { try? handle.close() }
+
+        var totalBytes = 0
+        let maxBytes = maxSeconds * WavChunker.bytesPerSecond
+        var truncated = false
+        var inputEnded = false
+        var readFailure: Error? = nil
+        var convertError: NSError? = nil
+        try handle.seek(toOffset: 44)
+
+        while totalBytes < maxBytes {
+            let status = converter.convert(to: outBuffer, error: &convertError) { _, outStatus in
+                if inputEnded {
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+                do {
+                    try file.read(into: inBuffer, frameCount: inCapacity)
+                } catch {
+                    readFailure = error
+                    inputEnded = true
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+                if inBuffer.frameLength == 0 {
+                    inputEnded = true
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+                outStatus.pointee = .haveData
+                return inBuffer
+            }
+            if status == .error {
+                throw DecodeError.cannotRead(convertError?.localizedDescription ?? readFailure?.localizedDescription ?? "解码失败")
+            }
+            if outBuffer.frameLength > 0, let channel = outBuffer.floatChannelData?[0] {
+                let n = Int(outBuffer.frameLength)
+                var bytes = [UInt8]()
+                bytes.reserveCapacity(n * 2)
+                for i in 0..<n {
+                    let v = max(-1, min(1, channel[i]))
+                    let sample = UInt16(bitPattern: Int16((v * 32767).rounded()))
+                    bytes.append(UInt8(sample & 0xFF))
+                    bytes.append(UInt8(sample >> 8))
+                }
+                try handle.write(Data(bytes))
+                totalBytes += bytes.count
+            }
+            if status == .endOfStream || (inputEnded && status == .inputRanDry && outBuffer.frameLength == 0) { break }
+        }
+        guard totalBytes > 0 else {
+            try? FileManager.default.removeItem(at: outputURL)
+            if let e = readFailure { throw DecodeError.cannotRead(e.localizedDescription) }
+            throw DecodeError.noData
+        }
+        truncated = totalBytes >= maxBytes
+        try handle.seek(toOffset: 0)
+        handle.write(WavChunker.buildHeader(pcmDataSize: totalBytes))
+        return (durationMs: totalBytes / (WavChunker.bytesPerSecond / 1000), truncated: truncated)
+    }
+}
+
 final class WavAudioRecorder: NSObject {
     private var recorder: AVAudioRecorder?
     private var startDate: Date?
