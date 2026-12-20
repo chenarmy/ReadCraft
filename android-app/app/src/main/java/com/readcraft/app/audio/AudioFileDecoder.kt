@@ -59,7 +59,7 @@ class PcmResampler(
                 // 输出位置落在 (g-1, g) 内的采样，由上一帧与当前帧插值得到
                 while (nextOutPos < g) {
                     val frac = nextOutPos - (g - 1)
-                    out[n++] = (prevMono + (mono - prevMono) * frac).roundToIntClamped()
+                    out[n++] = (prevMono + (mono - prevMono) * frac).roundToIntClamped().toShort()
                     nextOutPos += step
                 }
                 prevMono = mono

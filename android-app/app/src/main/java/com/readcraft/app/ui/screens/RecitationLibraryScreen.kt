@@ -500,7 +500,7 @@ private fun LibraryPreviewPane(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text("$verb全文（${RecitationLibrary.countChars(item.text)} 字）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${verb}全文（${RecitationLibrary.countChars(item.text)} 字）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 } else {
                     Button(

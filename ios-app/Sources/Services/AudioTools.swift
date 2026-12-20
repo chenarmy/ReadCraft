@@ -192,7 +192,7 @@ enum AudioFileDecoder {
                     bytes.append(UInt8(sample & 0xFF))
                     bytes.append(UInt8(sample >> 8))
                 }
-                try handle.write(contents: Data(bytes))
+                try handle.write(Data(bytes))
                 totalBytes += bytes.count
             }
             if status == .endOfStream || (inputEnded && status == .inputRanDry && outBuffer.frameLength == 0) { break }
@@ -204,7 +204,7 @@ enum AudioFileDecoder {
         }
         truncated = totalBytes >= maxBytes
         try handle.seek(toOffset: 0)
-        try handle.write(contents: WavChunker.buildHeader(pcmDataSize: totalBytes))
+        handle.write(WavChunker.buildHeader(pcmDataSize: totalBytes))
         return (durationMs: totalBytes / (WavChunker.bytesPerSecond / 1000), truncated: truncated)
     }
 }
