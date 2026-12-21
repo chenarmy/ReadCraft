@@ -90,3 +90,26 @@ enum RcText {
         return result
     }
 }
+/// 遮盖用的填空线排成浅色：原文是墨色，「▁」连成的横线是浅色，像课本上的填空，而不是一排黑色色块。
+enum MaskedText {
+    static func tinted(_ text: String) -> AttributedString {
+        var result = AttributedString()
+        var run = ""
+        var runIsBlank = false
+        func flush() {
+            guard !run.isEmpty else { return }
+            var part = AttributedString(run)
+            if runIsBlank { part.foregroundColor = Arco.borderStrong }
+            result.append(part)
+            run = ""
+        }
+        for ch in text {
+            let isBlank = ch == HomeAgenda.blankChar
+            if isBlank != runIsBlank { flush() }
+            runIsBlank = isBlank
+            run.append(ch)
+        }
+        flush()
+        return result
+    }
+}

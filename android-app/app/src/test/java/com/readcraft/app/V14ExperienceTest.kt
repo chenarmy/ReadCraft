@@ -150,10 +150,15 @@ class V14ExperienceTest {
         assertEquals("遮住原文", HomeAgenda.maskActionLabel(3))
 
         // 按钮文案和显示状态严格对应：按下「遮住原文」后是全遮，按下「看首字」后是首字提示，按下「看原文」回到原文
-        assertEquals("举头望明月，低头思故乡。", HomeAgenda.maskedSentence("举头望明月，低头思故乡。", 0))
-        assertEquals("████████████", HomeAgenda.maskedSentence("举头望明月，低头思故乡。", 1))
-        assertEquals("举头 ████████…", HomeAgenda.maskedSentence("举头望明月，低头思故乡。", 2))
-        assertEquals("████████████", HomeAgenda.maskedSentence("举头望明月，低头思故乡。", 4))
+        val line = "举头望明月，低头思故乡。"
+        assertEquals(line, HomeAgenda.maskedSentence(line, 0))
+        // 全遮：和原句等长的填空线；过短的句子也至少留 6 格，过长的最多 24 格
+        assertEquals(HomeAgenda.BLANK_CHAR.repeat(line.length), HomeAgenda.maskedSentence(line, 1))
+        assertEquals(HomeAgenda.BLANK_CHAR.repeat(6), HomeAgenda.maskedSentence("鹅。", 1))
+        assertEquals(HomeAgenda.BLANK_CHAR.repeat(24), HomeAgenda.maskedSentence("长".repeat(60), 1))
+        // 首字提示：前两个字 + 填空线
+        assertEquals("举头 " + HomeAgenda.BLANK_CHAR.repeat(line.length - 2), HomeAgenda.maskedSentence(line, 2))
+        assertEquals(HomeAgenda.maskedSentence(line, 1), HomeAgenda.maskedSentence(line, 4))
     }
 
     @Test

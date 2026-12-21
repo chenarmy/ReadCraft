@@ -852,8 +852,10 @@ private fun ReadBody(
             } else {
                 curBlock.sentences.joinToString("\n") { s -> HomeAgenda.maskedSentence(s, maskMode) }
             }
+            // 填空线排成浅色，看起来像课本上的横线，而不是一排黑色色块
+            val annotated = remember(displayText, maskMode, isPeeking) { buildMaskedAnnotated(displayText) }
             Text(
-                displayText,
+                annotated,
                 fontFamily = ReadingFontFamily,
                 fontSize = fontSizeSp.sp,
                 lineHeight = (fontSizeSp * 1.8f).sp,
@@ -1256,6 +1258,19 @@ private fun VerdictCard(verdict: HomeAgenda.Verdict, latestDiff: ReadingDiffResu
             }
         }
     }
+}
+
+private val blankRun = Regex(HomeAgenda.BLANK_CHAR + "+")
+
+/** 原文用墨色，遮盖用的填空线用浅色 */
+private fun buildMaskedAnnotated(text: String) = buildAnnotatedString {
+    var i = 0
+    for (m in blankRun.findAll(text)) {
+        if (m.range.first > i) append(text.substring(i, m.range.first))
+        withStyle(SpanStyle(color = ArcoColors.BorderStrong)) { append(m.value) }
+        i = m.range.last + 1
+    }
+    if (i < text.length) append(text.substring(i))
 }
 
 /** 把摘要里提到的期望字词用荧光笔标出来 */

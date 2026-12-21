@@ -178,6 +178,21 @@ enum HomeAgenda {
         }
     }
 
+    /// 填空线用的字符（下八分之一块，连起来是一条横线）
+    static let blankChar = "▁"
+
+    /// 遮盖状态下每个句子的显示：0 看原文；1 全遮（与原句大致等长的填空线，6–24 格）；2 首字提示（前两个字 + 填空线）。
+    /// 与 Android 端 HomeAgenda.maskedSentence 逐字一致。
+    static func maskedSentence(_ sentence: String, maskMode: Int) -> String {
+        func pad(_ n: Int) -> String { String(repeating: blankChar, count: n) }
+        let count = sentence.count
+        switch ((maskMode % 3) + 3) % 3 {
+        case 1: return pad(min(max(count, 6), 24))
+        case 2: return sentence.prefix(2) + " " + pad(max(count - 2, 4))
+        default: return sentence
+        }
+    }
+
     /// 篇目副标题里的语种名
     static func langLabel(lang: String) -> String {
         switch lang {

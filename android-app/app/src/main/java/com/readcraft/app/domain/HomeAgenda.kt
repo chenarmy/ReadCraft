@@ -163,14 +163,18 @@ object HomeAgenda {
     }
 
     /**
-     * 遮盖状态下每个句子的显示。maskMode：0 看原文；1 全遮（一串实心块）；2 首字提示。
+     * 遮盖状态下每个句子的显示。maskMode：0 看原文；1 全遮；2 首字提示。
+     * 遮住的部分用横线「▁」表示，界面把它们排成浅色，像课本上的填空线；全遮时横线长度和原句大致相当。
      * 和 [maskActionLabel] 的循环严格对应：按下「遮住原文」进入 1，按下「看首字」进入 2，按下「看原文」回到 0。
      */
     fun maskedSentence(sentence: String, maskMode: Int): String = when (maskMode % 3) {
-        1 -> "████████████"
-        2 -> sentence.take(2) + " ████████…"
+        1 -> BLANK_CHAR.repeat(sentence.length.coerceIn(6, 24))
+        2 -> sentence.take(2) + " " + BLANK_CHAR.repeat((sentence.length - 2).coerceAtLeast(4))
         else -> sentence
     }
+
+    /** 填空线用的字符（下八分之一块，连起来是一条横线） */
+    const val BLANK_CHAR = "▁"
 
     /**
      * 是不是诗：不止一行，且每一行都不长（不超过 40 个字）。诗按行居中排，像课本；长句散文靠左。

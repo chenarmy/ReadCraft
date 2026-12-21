@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
@@ -230,75 +232,95 @@ fun SettingsScreen(
                             label = { Text("点评用的模型") }
                         )
                     }
-                }            }
-
-            // Zhipu GLM Coding Plan Profile
-            ArcoCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("备用服务（智谱）", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text("DeepSeek 不方便时可以用它", fontSize = 13.sp, color = ArcoColors.TextMuted)
-                    }
-                    TestChipButton(isTesting = testingKey == "zhipu") { testProvider("zhipu") }
-                }
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = settings.zhipu.baseUrl,
-                    onValueChange = { settings = settings.copy(zhipu = settings.zhipu.copy(baseUrl = it)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("服务地址（一般不用改）") }
-                )
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(ArcoColors.PageBg)
-                            .clickable { settings = settings.copy(zhipu = settings.zhipu.copy(baseUrl = "https://open.bigmodel.cn/api/coding/paas/v4")) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) { Text("默认通道", fontSize = 13.sp, color = ArcoColors.TextSecondary) }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(ArcoColors.PageBg)
-                            .clickable { settings = settings.copy(zhipu = settings.zhipu.copy(baseUrl = "https://open.bigmodel.cn/api/paas/v4")) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) { Text("标准通道", fontSize = 13.sp, color = ArcoColors.TextSecondary) }
-                }
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = settings.zhipu.apiKey,
-                    onValueChange = { settings = settings.copy(zhipu = settings.zhipu.copy(apiKey = it)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    label = { Text("智谱 API Key") }
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = settings.zhipu.textModel,
-                        onValueChange = { settings = settings.copy(zhipu = settings.zhipu.copy(textModel = it)) },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text("点评用的模型") }
-                    )
-                    OutlinedTextField(
-                        value = settings.zhipu.visionModel,
-                        onValueChange = { settings = settings.copy(zhipu = settings.zhipu.copy(visionModel = it)) },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text("看图用的模型") }
-                    )
                 }
             }
 
+            // 备用服务（智谱）：一般用不到，默认折叠，只留一个标题行
+            var showZhipu by remember { mutableStateOf(false) }
+            ArcoCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showZhipu = !showZhipu }
+                        .padding(bottom = if (showZhipu) 8.dp else 0.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("备用服务（智谱）", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("DeepSeek 不方便时可以用它", fontSize = 13.sp, color = ArcoColors.TextMuted)
+                    }
+                    Icon(
+                        if (showZhipu) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (showZhipu) "收起" else "展开",
+                        tint = ArcoColors.TextSecondary,
+                        modifier = Modifier.size(44.dp).padding(10.dp)
+                    )
+                }
+                if (showZhipu) {
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = settings.zhipu.apiKey,
+                        onValueChange = { settings = settings.copy(zhipu = settings.zhipu.copy(apiKey = it)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text("智谱 API Key") }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("通道", fontSize = 13.sp, color = ArcoColors.TextSecondary)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (settings.zhipu.baseUrl.contains("/coding/")) ArcoColors.PrimaryLight else ArcoColors.PageBg)
+                                .clickable { settings = settings.copy(zhipu = settings.zhipu.copy(baseUrl = "https://open.bigmodel.cn/api/coding/paas/v4")) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) { Text("默认通道", fontSize = 13.sp, color = if (settings.zhipu.baseUrl.contains("/coding/")) ArcoColors.Primary else ArcoColors.TextSecondary) }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (!settings.zhipu.baseUrl.contains("/coding/")) ArcoColors.PrimaryLight else ArcoColors.PageBg)
+                                .clickable { settings = settings.copy(zhipu = settings.zhipu.copy(baseUrl = "https://open.bigmodel.cn/api/paas/v4")) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) { Text("标准通道", fontSize = 13.sp, color = if (!settings.zhipu.baseUrl.contains("/coding/")) ArcoColors.Primary else ArcoColors.TextSecondary) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = settings.zhipu.baseUrl,
+                        onValueChange = { settings = settings.copy(zhipu = settings.zhipu.copy(baseUrl = it)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("服务地址（一般不用改）") }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = settings.zhipu.textModel,
+                            onValueChange = { settings = settings.copy(zhipu = settings.zhipu.copy(textModel = it)) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("点评用的模型") }
+                        )
+                        OutlinedTextField(
+                            value = settings.zhipu.visionModel,
+                            onValueChange = { settings = settings.copy(zhipu = settings.zhipu.copy(visionModel = it)) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("看图用的模型") }
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    TestChipButton(isTesting = testingKey == "zhipu") { testProvider("zhipu") }
+                }
+            }
             // Role routing
             ArcoCard {
                 Text("哪些功能用哪个服务", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                Text("视觉理解（拍照批改 / 视觉录文）", fontSize = 13.sp, color = ArcoColors.TextSecondary)
+                Text("拍照批改、看图认字时用哪个", fontSize = 13.sp, color = ArcoColors.TextSecondary)
                 Spacer(Modifier.height(4.dp))
                 ArcoSegmentedBar(
                     options = listOf("DeepSeek (${settings.deepseek.visionModel})", "智谱 (${settings.zhipu.visionModel})"),
@@ -306,7 +328,7 @@ fun SettingsScreen(
                     onSelect = { settings = settings.copy(routeVision = if (it == 1) "zhipu" else "deepseek") }
                 )
                 Spacer(Modifier.height(10.dp))
-                Text("文本点评与作业推理", fontSize = 13.sp, color = ArcoColors.TextSecondary)
+                Text("朗读点评、作业批改时用哪个", fontSize = 13.sp, color = ArcoColors.TextSecondary)
                 Spacer(Modifier.height(4.dp))
                 ArcoSegmentedBar(
                     options = listOf("DeepSeek (${settings.deepseek.textModel})", "智谱 (${settings.zhipu.textModel})"),

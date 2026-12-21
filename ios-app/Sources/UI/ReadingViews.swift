@@ -1420,16 +1420,15 @@ struct ArticlePracticeView: View {
     private func maskedText(_ block: ArticlePageBlock) -> String {
         if maskMode == 0 || isPeeking { return block.text }
         let lines = block.sentences.isEmpty ? [block.text] : block.sentences
-        return lines.map { s in
-            maskMode == 1 ? "████████████" : "\(s.prefix(2)) ████████…"
-        }.joined(separator: "\n")
+        return lines.map { HomeAgenda.maskedSentence($0, maskMode: maskMode) }.joined(separator: "\n")
     }
 
     /// 一张「课本纸」：正文是这一屏最大的字，行距约为字号的 1.8 倍。诗按行居中，像课本；长句散文靠左。
     private func paperCard(block: ArticlePageBlock, fontSize: Int) -> some View {
         let centered = HomeAgenda.isVerse(block.text)
         return VStack(alignment: centered ? .center : .leading, spacing: 22) {
-            Text(maskedText(block))
+            // 原文是墨色，遮盖用的填空线排成浅色，像课本上的横线，而不是一排黑色色块
+            Text(MaskedText.tinted(maskedText(block)))
                 .font(Arco.paperFont(CGFloat(fontSize)))
                 .lineSpacing(CGFloat(fontSize) * 0.6)
                 .foregroundColor(Arco.textPrimary)
