@@ -46,7 +46,7 @@ jobs:
           ls -l /dev/kvm
 
       - name: Walk through the app and capture screenshots
-        uses: reactivecircus/android-emulator-runner@v3
+        uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: 30
           target: google_apis
