@@ -60,6 +60,7 @@ struct AddArticleRequest: Identifiable, Equatable {
 /// 首次安装先走引导；引导结束或跳过后不再出现。
 struct MainTabView: View {
     @EnvironmentObject var store: LocalStore
+    @Environment(\.scenePhase) private var scenePhase
     let aiClient: AiClient
     let appUpdater: AppUpdater
 
@@ -112,11 +113,11 @@ struct MainTabView: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.shared.publisher(for: UIApplication.willTerminateNotification)) { _ in
-            store.flushToDiskNow()
-        }
-        .onReceive(NotificationCenter.shared.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            store.flushToDiskNow()
+        // 退到后台时同步落盘一次：平时的写入排在后台队列里，系统可能随时结束后台中的 App
+        .onChange(of: scenePhase) { newPhase in
+            if newPhase == .background {
+                store.flushToDiskNow()
+            }
         }
         .alert("发现新版本 \(startupUpdate?.tag ?? "")", isPresented: Binding(
             get: { startupUpdate != nil },
