@@ -88,6 +88,9 @@ object ReadingDiffEngine {
     }
 
     private fun tokenize(text: String): List<Token> {
+        // 课本文本常用弯引号（it’s、‘hello’）和不换行连字符：先统一成直引号和普通连字符，否则会被判成读错
+        val text = text.replace('\u2019', '\'').replace('\u2018', '\'').replace('\u201B', '\'')
+            .replace('\u2011', '-').replace('\u2010', '-')
         val tokens = mutableListOf<Token>()
         var i = 0
         while (i < text.length) {

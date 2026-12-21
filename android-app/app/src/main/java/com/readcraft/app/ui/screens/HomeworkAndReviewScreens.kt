@@ -182,7 +182,7 @@ fun HomeworkHomeScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Text("作业检查", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
-            Text("拍照框选批改 · 结构化解析 · 本地错题沉淀", fontSize = 11.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("拍照框选批改 · 结构化解析 · 本地错题沉淀", fontSize = 13.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
 
@@ -193,10 +193,10 @@ fun HomeworkHomeScreen(
         ) {
             item {
                 ArcoCard {
-                    Text("批改引擎通道", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("批改方式", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
                     ArcoSegmentedBar(
-                        options = listOf("视觉直批 (${vp.visionModel})", "DeepSeek OCR + 推理"),
+                        options = listOf("看图批改（推荐）", "先认字再批改"),
                         selectedIndex = channelIdx,
                         onSelect = { channelIdx = it }
                     )
@@ -215,7 +215,7 @@ fun HomeworkHomeScreen(
                                     .clickable { selectedSubject = sub }
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
-                                Text(sub, fontSize = 12.sp, color = if (sel) ArcoColors.Primary else ArcoColors.TextSecondary, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                                Text(sub, fontSize = 14.sp, color = if (sel) ArcoColors.Primary else ArcoColors.TextSecondary, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
                             }
                         }
                     }
@@ -248,14 +248,14 @@ fun HomeworkHomeScreen(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ArcoColors.Primary)
                             Spacer(Modifier.width(8.dp))
-                            Text("正在智能批改作业，请稍候…", fontSize = 12.sp, color = ArcoColors.Primary)
+                            Text("正在智能批改作业，请稍候…", fontSize = 14.sp, color = ArcoColors.Primary)
                         }
                     }
                 }
             }
 
             item {
-                Text("本地批改历史 (${snapshot.homeworks.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextSecondary)
+                Text("本地批改历史 (${snapshot.homeworks.size})", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextSecondary)
             }
 
             if (paged.list.isEmpty()) {
@@ -263,7 +263,7 @@ fun HomeworkHomeScreen(
                     ArcoCard {
                         Column(modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("暂无作业批改记录", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Text("点击上方「拍照批改」，解析与错题将自动保存在本机", fontSize = 12.sp, color = ArcoColors.TextMuted)
+                            Text("点击上方「拍照批改」，解析与错题将自动保存在本机", fontSize = 14.sp, color = ArcoColors.TextMuted)
                         }
                     }
                 }
@@ -291,14 +291,14 @@ fun HomeworkHomeScreen(
                         ArcoTag(rescued.modelUsed)
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(rescued.summary, fontSize = 12.sp, color = ArcoColors.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(rescued.summary, fontSize = 14.sp, color = ArcoColors.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(hw.createdAtLabel, fontSize = 11.sp, color = ArcoColors.TextMuted)
+                        Text(hw.createdAtLabel, fontSize = 13.sp, color = ArcoColors.TextMuted)
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -313,9 +313,9 @@ fun HomeworkHomeScreen(
                             ) {
                                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = ArcoColors.Danger, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(2.dp))
-                                Text("删除", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ArcoColors.Danger)
+                                Text("删除", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ArcoColors.Danger)
                             }
-                            Text("查看解析 →", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary)
+                            Text("查看解析 →", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary)
                         }
                     }
                 }
@@ -403,7 +403,7 @@ fun HomeworkDetailScreen(
             }
             Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                 Text(displayRecord.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${displayRecord.subject} · ${displayRecord.modelUsed}", fontSize = 11.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${displayRecord.subject} · ${displayRecord.modelUsed}", fontSize = 13.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = { showDeleteConfirm = true }) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除记录", tint = ArcoColors.Danger)
@@ -431,7 +431,7 @@ fun HomeworkDetailScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                     }
-                    Text(displayRecord.summary, fontSize = 12.sp, color = ArcoColors.TextSecondary, lineHeight = 18.sp)
+                    Text(displayRecord.summary, fontSize = 14.sp, color = ArcoColors.TextSecondary, lineHeight = 18.sp)
                 }
             }
 
@@ -453,8 +453,8 @@ fun HomeworkDetailScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(item.question, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
-                    Text("你的作答：${item.userAnswer}", fontSize = 12.sp, color = if (item.status == "CORRECT") ArcoColors.Success else ArcoColors.Danger)
-                    Text("参考答案：${item.correctAnswer}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Success)
+                    Text("你的作答：${item.userAnswer}", fontSize = 14.sp, color = if (item.status == "CORRECT") ArcoColors.Success else ArcoColors.Danger)
+                    Text("参考答案：${item.correctAnswer}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Success)
                     Spacer(Modifier.height(6.dp))
                     Box(
                         modifier = Modifier
@@ -463,7 +463,7 @@ fun HomeworkDetailScreen(
                             .background(ArcoColors.FillSubtle)
                             .padding(8.dp)
                     ) {
-                        Text("解析：${HomeworkJsonParser.sanitizeExplanationForDisplay(item.explanation)}", fontSize = 12.sp, color = ArcoColors.TextPrimary, lineHeight = 18.sp)
+                        Text("解析：${HomeworkJsonParser.sanitizeExplanationForDisplay(item.explanation)}", fontSize = 14.sp, color = ArcoColors.TextPrimary, lineHeight = 18.sp)
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -494,7 +494,7 @@ fun HomeworkDetailScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     if (item.inMistakeBook) "已在复习本" else "加入复习本",
-                                    fontSize = 11.sp,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (item.inMistakeBook) Color.White else ArcoColors.Primary
                                 )
@@ -579,11 +579,11 @@ fun ReviewBookScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Text("复习本", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
-            Text("待复读验证错句 · 本地作业错题库", fontSize = 11.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("还要练的句子，和做错的题", fontSize = 13.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 14.dp, vertical = 6.dp)) {
             ArcoSegmentedBar(
-                options = listOf("待复读错句 (${readingGroups.size})", "作业错题 (${allMistakes.size})"),
+                options = listOf("还要练的句子 (${readingGroups.size})", "错题 (${allMistakes.size})"),
                 selectedIndex = activeTab,
                 onSelect = { activeTab = it }
             )
@@ -602,7 +602,7 @@ fun ReviewBookScreen(
                             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = ArcoColors.Success, modifier = Modifier.size(34.dp))
                                 Spacer(Modifier.height(6.dp))
-                                Text("所有朗读错句均已复读销项", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Success)
+                                Text("没有要练的句子了", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Success)
                             }
                         }
                     }
@@ -612,7 +612,7 @@ fun ReviewBookScreen(
                     ArcoCard {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(art.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(end = 8.dp))
-                            ArcoTag("待验 ${errs.size} 句", ArcoColors.WarningLight, ArcoColors.Warning)
+                            ArcoTag("待练 ${errs.size} 句", ArcoColors.WarningLight, ArcoColors.Warning)
                         }
                         Spacer(Modifier.height(8.dp))
                         errs.take(3).forEach { err ->
@@ -626,7 +626,7 @@ fun ReviewBookScreen(
                             ) {
                                 Column {
                                     Text(err.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("错处：${err.summary}", fontSize = 11.sp, color = ArcoColors.Danger)
+                                    Text("错处：${err.summary}", fontSize = 13.sp, color = ArcoColors.Danger)
                                 }
                             }
                         }
@@ -636,7 +636,7 @@ fun ReviewBookScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
                             shape = RoundedCornerShape(6.dp)
                         ) {
-                            Text("立即去复读验证 →", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("去练这句 →", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -661,7 +661,7 @@ fun ReviewBookScreen(
                                     .clickable { subjectFilter = sub; mistakePage = 1 }
                                     .padding(horizontal = 11.dp, vertical = 5.dp)
                             ) {
-                                Text(sub, fontSize = 12.sp, color = if (sel) ArcoColors.Primary else ArcoColors.TextSecondary)
+                                Text(sub, fontSize = 14.sp, color = if (sel) ArcoColors.Primary else ArcoColors.TextSecondary)
                             }
                         }
                     }
@@ -695,7 +695,7 @@ fun ReviewBookScreen(
                             ) {
                                 Text(
                                     if (entry.item.mastered) "已掌握" else "标记已掌握",
-                                    fontSize = 11.sp,
+                                    fontSize = 13.sp,
                                     color = if (entry.item.mastered) ArcoColors.Success else ArcoColors.TextSecondary,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -703,10 +703,10 @@ fun ReviewBookScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(entry.item.question, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("原错答：${entry.item.userAnswer}", fontSize = 12.sp, color = ArcoColors.Danger)
-                        Text("正确解：${entry.item.correctAnswer}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Success)
+                        Text("原错答：${entry.item.userAnswer}", fontSize = 14.sp, color = ArcoColors.Danger)
+                        Text("正确解：${entry.item.correctAnswer}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Success)
                         Spacer(Modifier.height(4.dp))
-                        Text(HomeworkJsonParser.sanitizeExplanationForDisplay(entry.item.explanation), fontSize = 12.sp, color = ArcoColors.TextSecondary, lineHeight = 18.sp)
+                        Text(HomeworkJsonParser.sanitizeExplanationForDisplay(entry.item.explanation), fontSize = 14.sp, color = ArcoColors.TextSecondary, lineHeight = 18.sp)
                     }
                 }
                 if (pagedMistakes.total > 0) {

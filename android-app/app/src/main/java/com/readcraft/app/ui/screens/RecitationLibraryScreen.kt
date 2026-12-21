@@ -215,7 +215,7 @@ private fun LibraryHeader(
         }
         Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, fontSize = 11.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 13.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onTrailing != null) {
             IconButton(onClick = onTrailing) {
@@ -311,7 +311,7 @@ private fun LibraryListPane(
 
         Text(
             if (searching) "在全部学段中找到 ${filtered.size} 篇" else "共 ${filtered.size} 篇",
-            fontSize = 11.sp,
+            fontSize = 13.sp,
             color = ArcoColors.TextMuted,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
         )
@@ -330,7 +330,7 @@ private fun LibraryListPane(
                         } else {
                             "换个关键词试试，可以按标题、作者或开头搜索"
                         },
-                        fontSize = 12.sp, color = ArcoColors.TextMuted, lineHeight = 18.sp
+                        fontSize = 14.sp, color = ArcoColors.TextMuted, lineHeight = 18.sp
                     )
                 }
             }
@@ -385,7 +385,7 @@ private fun LibraryRow(item: RecitationItem, showStage: Boolean, onClick: () -> 
                 Spacer(Modifier.height(3.dp))
                 Text(
                     RecitationLibrary.subtitleOf(item),
-                    fontSize = 11.sp,
+                    fontSize = 13.sp,
                     color = ArcoColors.TextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -448,7 +448,7 @@ private fun LibraryPreviewPane(
                 color = ArcoColors.TextPrimary,
                 lineHeight = 26.sp
             )
-            Text(RecitationLibrary.subtitleOf(item), fontSize = 12.sp, color = ArcoColors.TextMuted)
+            Text(RecitationLibrary.subtitleOf(item), fontSize = 14.sp, color = ArcoColors.TextMuted)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (item.category.isNotBlank()) ArcoTag(item.category)
                 if (item.recite == "section") ArcoTag("课标只要求背名句", ArcoColors.WarningLight, ArcoColors.Warning)
@@ -457,7 +457,7 @@ private fun LibraryPreviewPane(
 
             if (item.keyLines.isNotEmpty()) {
                 ArcoCard(borderColor = ArcoColors.PrimaryBorder, containerColor = ArcoColors.PrimaryLight) {
-                    Text("课标要求背诵的名句（${item.keyLines.size} 句）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary)
+                    Text("课标要求背诵的名句（${item.keyLines.size} 句）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary)
                     Spacer(Modifier.height(6.dp))
                     item.keyLines.forEachIndexed { idx, line ->
                         Text("${idx + 1}. $line", fontSize = 13.sp, lineHeight = 20.sp, color = ArcoColors.TextPrimary)
@@ -466,7 +466,7 @@ private fun LibraryPreviewPane(
             }
 
             ArcoCard {
-                Text("正文", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextMuted)
+                Text("正文", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextMuted)
                 Spacer(Modifier.height(6.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.PageBg))
                 Spacer(Modifier.height(8.dp))
@@ -474,8 +474,8 @@ private fun LibraryPreviewPane(
             }
 
             Text(
-                if (isPersonal) "这是我自己保存的文库内容，只保存在本机。" else "来源：$attribution\n数据包版本 ${pack.packVersion} · 导入后可随意修改",
-                fontSize = 11.sp,
+                if (isPersonal) "这是我自己保存的文库内容，只保存在本机。" else "来源：$attribution",
+                fontSize = 13.sp,
                 color = ArcoColors.TextMuted,
                 lineHeight = 16.sp
             )

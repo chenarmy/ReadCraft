@@ -62,6 +62,10 @@ import com.readcraft.app.ui.theme.ArcoColors
 import java.io.File
 import kotlin.math.hypot
 
+/**
+ * 卡片：默认不描边，靠留白和柔和阴影分层（v1.4）。
+ * 只有显式传入非默认的 [borderColor]（如错句卡的红边、通过卡的绿边）时才画边框。
+ */
 @Composable
 fun ArcoCard(
     modifier: Modifier = Modifier,
@@ -70,15 +74,18 @@ fun ArcoCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val hasBorder = borderColor != ArcoColors.Border
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(20.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
+        border = if (hasBorder) BorderStroke(1.5.dp, borderColor) else null,
+        shadowElevation = 3.dp,
+        tonalElevation = 0.dp
     ) {
-        Column(modifier = Modifier.padding(14.dp), content = content)
+        Column(modifier = Modifier.padding(16.dp), content = content)
     }
 }
 
@@ -90,13 +97,13 @@ fun ArcoTag(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(bgColor)
-            .padding(horizontal = 7.dp, vertical = 2.dp)
+            .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
         Text(
             text = text,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             color = textColor,
             maxLines = 1,

@@ -104,6 +104,9 @@ data class AppSettings(
     val ttsVoice: String = "stella", // stella (海星女声) | tide (暗潮男声)
     val homophoneTolerance: Boolean = true, // 中文同音字 ASR 容错（如“雹→暴”）
     val updateProxyUrl: String = "",
+    // v1.4：首次引导是否已完成或跳过；朗读正文字号（sp）
+    val onboardingDone: Boolean = false,
+    val readingFontSize: Int = 20,
     val deepseek: LlmProfile = LlmProfile(
         id = "deepseek",
         name = "DeepSeek（主力）",

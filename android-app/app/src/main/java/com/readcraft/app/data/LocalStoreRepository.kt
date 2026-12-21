@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.Executors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -30,6 +31,15 @@ class LocalStoreRepository(private val context: Context) {
     val imagesDir = File(context.filesDir, "images").apply { mkdirs() }
     val audioDir = File(context.filesDir, "audio").apply { mkdirs() }
 
+    /**
+     * 数据文件在后台线程按顺序写入（单线程队列，后写的覆盖先写的），不再在界面线程里整份重写。
+     * 序列化也在后台做；快照是不可变数据，写入期间的界面改动会排在后面。
+     * 必须声明在 _state 之前：初始化 _state 时就会用到它。
+     */
+    private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ReadCraftDbWriter").apply { isDaemon = true }
+    }
+
     private val _state = MutableStateFlow(loadInitial())
     val state: StateFlow<LocalDatabaseSnapshot> = _state.asStateFlow()
 
@@ -38,68 +48,31 @@ class LocalStoreRepository(private val context: Context) {
             runCatching {
                 return json.decodeFromString<LocalDatabaseSnapshot>(dbFile.readText())
             }
+            // 文件在但解析失败：不拿空数据覆盖它，保留原文件以便手动抢救
+            return createSeedSnapshot()
         }
         val seeded = createSeedSnapshot()
         persist(seeded)
         return seeded
     }
 
-    private fun createSeedSnapshot(): LocalDatabaseSnapshot {
-        val now = System.currentTimeMillis()
-        val demoEn = ArticleItem(
-            id = "art_demo_en",
-            title = "The Power of Deliberate Reading",
-            lang = "EN",
-            tag = "英语精读",
-            sourceType = "DeepSeek OCR · text_recognition",
-            content = "Deliberate reading is not merely moving your eyes across lines of text. When you read aloud and listen carefully for mistakes, your brain builds stronger memory pathways. Repeating difficult sentences turns hesitation into lasting fluency.\n\nShort daily sessions beat occasional marathons. Keep your voice steady and verify every correction until it feels natural.",
-            pages = listOf(
-                "Deliberate reading is not merely moving your eyes across lines of text. When you read aloud and listen carefully for mistakes, your brain builds stronger memory pathways. Repeating difficult sentences turns hesitation into lasting fluency.",
-                "Short daily sessions beat occasional marathons. Keep your voice steady and verify every correction until it feels natural."
-            ),
-            status = "PRACTICING",
-            createdAt = now - 3600_000L,
-            updatedAt = now - 1800_000L,
-            pendingErrors = listOf(
-                PendingReadingError(
-                    sentenceIndex = 0,
-                    pageIndex = 0,
-                    text = "Deliberate reading is not merely moving your eyes across lines of text.",
-                    summary = "漏读「merely」"
-                )
-            )
-        )
-        val demoZh = ArticleItem(
-            id = "art_demo_zh",
-            title = "《岳阳楼记》名段背诵",
-            lang = "ZH",
-            tag = "古诗文",
-            sourceType = "拍照 · deepseek-flash",
-            content = "予观夫巴陵胜状，在洞庭一湖。衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。",
-            status = "PRACTICING",
-            createdAt = now - 7200_000L,
-            updatedAt = now - 3600_000L,
-            pendingErrors = listOf(
-                PendingReadingError(
-                    sentenceIndex = 1,
-                    pageIndex = 0,
-                    text = "衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。",
-                    summary = "误读「汤 → 荡」 · 误读「阴 → 阳」"
-                )
-            )
-        )
-        return LocalDatabaseSnapshot(
-            articles = listOf(demoEn, demoZh),
-            homeworks = emptyList(),
-            settings = AppSettings()
-        )
-    }
+    /** 全新安装从空列表开始：不再内置示例文章（v1.4 起由首次引导带用户去背诵库选第一篇） */
+    private fun createSeedSnapshot(): LocalDatabaseSnapshot =
+        LocalDatabaseSnapshot(articles = emptyList(), homeworks = emptyList(), settings = AppSettings())
 
-    @Synchronized
     private fun persist(snapshot: LocalDatabaseSnapshot) {
-        val tmp = File(context.filesDir, "readcraft_db.json.tmp")
-        tmp.writeText(json.encodeToString(snapshot))
-        tmp.renameTo(dbFile)
+        ioExecutor.execute {
+            runCatching {
+                val text = json.encodeToString(snapshot)
+                val tmp = File(context.filesDir, "readcraft_db.json.tmp")
+                tmp.writeText(text)
+                if (!tmp.renameTo(dbFile)) {
+                    // 个别文件系统上 rename 可能失败（目标被占用），退回直接写
+                    dbFile.writeText(text)
+                    tmp.delete()
+                }
+            }
+        }
     }
 
     private fun update(block: (LocalDatabaseSnapshot) -> LocalDatabaseSnapshot) {

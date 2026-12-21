@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
@@ -36,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -78,7 +80,8 @@ fun SettingsScreen(
     snapshot: LocalDatabaseSnapshot,
     repo: LocalStoreRepository,
     aiClient: AiClient,
-    appUpdater: AppUpdater
+    appUpdater: AppUpdater,
+    onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -103,7 +106,7 @@ fun SettingsScreen(
                     out.write(repo.exportBackupJson().toByteArray(Charsets.UTF_8))
                 }
             }.onSuccess {
-                Toast.makeText(context, "本地 JSON 备份已导出", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "备份已复制", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(context, "导出失败：${it.message}", Toast.LENGTH_SHORT).show()
             }
@@ -143,17 +146,25 @@ fun SettingsScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(ArcoColors.PageBg)) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White)
+                .background(ArcoColors.CardBg)
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("模型与本地设置", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
-            Text("DeepSeek + 智谱 GLM Coding Plan · 100% 本地隐私存储", fontSize = 11.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
+            if (onBack != null) {
+                IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = ArcoColors.TextPrimary)
+                }
+            }
+            // 标题占满剩余宽度，长说明只在自己的一行里省略
+            Column(modifier = Modifier.weight(1f).padding(start = if (onBack != null) 4.dp else 12.dp)) {
+                Text("家长中心", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
+                Text("识别服务、朗读语音、阅读设置和备份", fontSize = 13.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }        Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
 
         Column(
             modifier = Modifier
@@ -167,8 +178,8 @@ fun SettingsScreen(
             ArcoCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("DeepSeek（主力全能配置）", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ArcoColors.Primary)
-                        Text("支持 /v1/tools/asr、ocr、tts 真人语音与推理", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                        Text("识别服务（DeepSeek）", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ArcoColors.Primary)
+                        Text("用来听录音、认照片里的字、读示范音", fontSize = 13.sp, color = ArcoColors.TextMuted)
                     }
                     TestChipButton(isTesting = testingKey == "deepseek") { testProvider("deepseek") }
                 }
@@ -178,7 +189,7 @@ fun SettingsScreen(
                     onValueChange = { settings = settings.copy(deepseek = settings.deepseek.copy(baseUrl = it)) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Base URL") }
+                    label = { Text("服务地址（一般不用改）") }
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -187,7 +198,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    label = { Text("DeepSeek API Key（仅存本机）") }
+                    label = { Text("API Key（只存在这台设备上）") }
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -203,7 +214,7 @@ fun SettingsScreen(
                         onValueChange = { settings = settings.copy(deepseek = settings.deepseek.copy(textModel = it)) },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        label = { Text("文本/推理模型") }
+                        label = { Text("点评用的模型") }
                     )
                 }
             }
@@ -212,8 +223,8 @@ fun SettingsScreen(
             ArcoCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("智谱 GLM Coding Plan", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text("默认 Coding Plan 通道，可一键切换标准端点", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                        Text("备用服务（智谱）", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("DeepSeek 不方便时可以用它", fontSize = 13.sp, color = ArcoColors.TextMuted)
                     }
                     TestChipButton(isTesting = testingKey == "zhipu") { testProvider("zhipu") }
                 }
@@ -223,7 +234,7 @@ fun SettingsScreen(
                     onValueChange = { settings = settings.copy(zhipu = settings.zhipu.copy(baseUrl = it)) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Base URL") }
+                    label = { Text("服务地址（一般不用改）") }
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -233,14 +244,14 @@ fun SettingsScreen(
                             .background(ArcoColors.PageBg)
                             .clickable { settings = settings.copy(zhipu = settings.zhipu.copy(baseUrl = "https://open.bigmodel.cn/api/coding/paas/v4")) }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) { Text("Coding Plan 端点", fontSize = 11.sp, color = ArcoColors.TextSecondary) }
+                    ) { Text("默认通道", fontSize = 13.sp, color = ArcoColors.TextSecondary) }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
                             .background(ArcoColors.PageBg)
                             .clickable { settings = settings.copy(zhipu = settings.zhipu.copy(baseUrl = "https://open.bigmodel.cn/api/paas/v4")) }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) { Text("标准开放平台端点", fontSize = 11.sp, color = ArcoColors.TextSecondary) }
+                    ) { Text("标准通道", fontSize = 13.sp, color = ArcoColors.TextSecondary) }
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -249,7 +260,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    label = { Text("智谱 Coding Plan API Key") }
+                    label = { Text("智谱 API Key") }
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -272,9 +283,9 @@ fun SettingsScreen(
 
             // Role routing
             ArcoCard {
-                Text("分场景模型路由", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("哪些功能用哪个服务", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                Text("视觉理解（拍照批改 / 视觉录文）", fontSize = 11.sp, color = ArcoColors.TextSecondary)
+                Text("视觉理解（拍照批改 / 视觉录文）", fontSize = 13.sp, color = ArcoColors.TextSecondary)
                 Spacer(Modifier.height(4.dp))
                 ArcoSegmentedBar(
                     options = listOf("DeepSeek (${settings.deepseek.visionModel})", "智谱 (${settings.zhipu.visionModel})"),
@@ -282,7 +293,7 @@ fun SettingsScreen(
                     onSelect = { settings = settings.copy(routeVision = if (it == 1) "zhipu" else "deepseek") }
                 )
                 Spacer(Modifier.height(10.dp))
-                Text("文本点评与作业推理", fontSize = 11.sp, color = ArcoColors.TextSecondary)
+                Text("文本点评与作业推理", fontSize = 13.sp, color = ArcoColors.TextSecondary)
                 Spacer(Modifier.height(4.dp))
                 ArcoSegmentedBar(
                     options = listOf("DeepSeek (${settings.deepseek.textModel})", "智谱 (${settings.zhipu.textModel})"),
@@ -293,11 +304,11 @@ fun SettingsScreen(
 
             // TTS Pronunciation Settings
             ArcoCard {
-                Text("朗读语音设置（TTS）", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("示范读音", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "推荐开启 DeepSeek AI 真人语音（带本地音频缓存、慢速不变调）；离线或未填 Key 时自动回退系统高质量音色，并修正《岳阳楼记》“浩浩汤汤(shāng shāng)”等古文多音字。",
-                    fontSize = 11.sp,
+                    fontSize = 13.sp,
                     color = ArcoColors.TextMuted,
                     lineHeight = 16.sp
                 )
@@ -309,7 +320,7 @@ fun SettingsScreen(
                 )
                 if (settings.ttsMode != "system") {
                     Spacer(Modifier.height(8.dp))
-                    Text("AI 播报音色", fontSize = 11.sp, color = ArcoColors.TextSecondary)
+                    Text("声音", fontSize = 13.sp, color = ArcoColors.TextSecondary)
                     Spacer(Modifier.height(4.dp))
                     ArcoSegmentedBar(
                         options = listOf("海星女声 (stella)", "暗潮男声 (tide)"),
@@ -366,7 +377,7 @@ fun SettingsScreen(
                             ttsPreviewActive -> "停止试听"
                             else -> "试听《岳阳楼记》· 校验「浩浩汤汤」读音"
                         },
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -376,32 +387,32 @@ fun SettingsScreen(
 
             // Reading & Pagination Settings
             ArcoCard {
-                Text("阅读训练与分页参数", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("阅读设置", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 StepperRow(
-                    label = "复读验证合格准确度阈值",
+                    label = "每句读到多少算过关",
                     valueText = "${settings.passThreshold}%",
                     onMinus = { settings = settings.copy(passThreshold = (settings.passThreshold - 5).coerceAtLeast(80)) },
                     onPlus = { settings = settings.copy(passThreshold = (settings.passThreshold + 5).coerceAtMost(100)) }
                 )
                 StepperRow(
-                    label = "长文章自动分页（每段句数）",
+                    label = "每段句数",
                     valueText = "${settings.sentencesPerPage} 句",
                     onMinus = { settings = settings.copy(sentencesPerPage = (settings.sentencesPerPage - 1).coerceAtLeast(2)) },
                     onPlus = { settings = settings.copy(sentencesPerPage = (settings.sentencesPerPage + 1).coerceAtMost(15)) }
                 )
                 StepperRow(
-                    label = "列表每页加载条数",
+                    label = "列表每页显示条数",
                     valueText = "${settings.listPageSize} 条",
                     onMinus = { settings = settings.copy(listPageSize = (settings.listPageSize - 5).coerceAtLeast(5)) },
                     onPlus = { settings = settings.copy(listPageSize = (settings.listPageSize + 5).coerceAtMost(30)) }
                 )
                 Spacer(Modifier.height(8.dp))
-                Text("中文同音字 ASR 容错（生僻词/古文防误判）", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ArcoColors.TextPrimary)
+                Text("读音相近的字算读对", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ArcoColors.TextPrimary)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "开启后，当 ASR 将「雹→暴」「汤→商」等同音字转偏时自动放行，不再死卡验证",
-                    fontSize = 11.sp,
+                    "比如把「汤」听成「商」，算读对。古文里读音特殊的字很适合打开。",
+                    fontSize = 13.sp,
                     color = ArcoColors.TextMuted,
                     lineHeight = 16.sp
                 )
@@ -423,16 +434,16 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("保存全部模型与分页配置", fontWeight = FontWeight.SemiBold)
+                    Text("保存设置", fontWeight = FontWeight.SemiBold)
                 }
             }
 
             // Local Backup
             ArcoCard {
-                Text("本地数据备份与恢复", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("备份与恢复", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "当前本机保存：${snapshot.articles.size} 篇文章 · ${snapshot.homeworks.size} 份作业",
-                    fontSize = 11.sp,
+                    "这台设备上保存了：${snapshot.articles.size} 篇文章 · ${snapshot.homeworks.size} 份作业",
+                    fontSize = 13.sp,
                     color = ArcoColors.TextMuted
                 )
                 Spacer(Modifier.height(10.dp))
@@ -445,7 +456,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("导出 JSON", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("导出备份", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedButton(
                         onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
@@ -454,7 +465,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("导入恢复", fontSize = 12.sp)
+                        Text("导入恢复", fontSize = 14.sp)
                     }
                 }
             }
@@ -467,8 +478,8 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("应用版本与无服务器更新", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text("更新源：GitHub Releases 静态清单（免自建服务器）", fontSize = 11.sp, color = ArcoColors.TextMuted)
+                        Text("版本与更新", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("更新源：GitHub Releases 静态清单（免自建服务器）", fontSize = 13.sp, color = ArcoColors.TextMuted)
                     }
                     ArcoTag("v$currentVer", ArcoColors.PrimaryLight, ArcoColors.Primary)
                 }
@@ -478,7 +489,7 @@ fun SettingsScreen(
                     onValueChange = { settings = settings.copy(updateProxyUrl = it) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("GitHub 加速代理前缀（选填，留空直连）") },
+                    label = { Text("下载加速地址（一般不用填）") },
                     placeholder = { Text("如 https://ghfast.top/") }
                 )
                 Spacer(Modifier.height(10.dp))
@@ -514,14 +525,14 @@ fun SettingsScreen(
                             Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(15.dp))
                         }
                         Spacer(Modifier.width(5.dp))
-                        Text(if (isCheckingUpdate) "检查中…" else "检查新版本", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (isCheckingUpdate) "检查中…" else "检查新版本", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedButton(
                         onClick = { appUpdater.openUrlInBrowser(VersionUtils.RELEASES_PAGE_URL) },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text("打开发布页", fontSize = 12.sp)
+                        Text("打开发布页", fontSize = 14.sp)
                     }
                 }
             }
@@ -561,7 +572,7 @@ fun AppUpdateDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     "当前版本 v${appUpdater.currentVersionName()} → 最新版本 v${info.version}",
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     color = ArcoColors.Primary,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -574,7 +585,7 @@ fun AppUpdateDialog(
                 ) {
                     Text(
                         info.releaseNotes.take(450),
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         color = ArcoColors.TextSecondary,
                         lineHeight = 18.sp
                     )
@@ -586,11 +597,11 @@ fun AppUpdateDialog(
                             modifier = Modifier.fillMaxWidth(),
                             color = ArcoColors.Primary
                         )
-                        Text("正在下载安装包… $progressPct%", fontSize = 11.sp, color = ArcoColors.Primary)
+                        Text("正在下载安装包… $progressPct%", fontSize = 13.sp, color = ArcoColors.Primary)
                     }
                 }
                 if (errorMsg.isNotEmpty()) {
-                    Text(errorMsg, fontSize = 11.sp, color = ArcoColors.Danger)
+                    Text(errorMsg, fontSize = 13.sp, color = ArcoColors.Danger)
                 }
             }
         },
@@ -637,7 +648,7 @@ fun AppUpdateDialog(
                         downloadedApk != null -> "立即安装"
                         else -> "下载并安装"
                     },
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -649,9 +660,9 @@ fun AppUpdateDialog(
                     onClick = {
                         appUpdater.openUrlInBrowser(VersionUtils.applyProxyPrefix(info.downloadUrl, proxyUrl))
                     }
-                ) { Text("浏览器下载", fontSize = 12.sp) }
+                ) { Text("浏览器下载", fontSize = 14.sp) }
                 TextButton(enabled = !isDownloading, onClick = onDismiss) {
-                    Text("稍后", fontSize = 12.sp)
+                    Text("稍后", fontSize = 14.sp)
                 }
             }
         }
@@ -670,7 +681,7 @@ private fun TestChipButton(isTesting: Boolean, onClick: () -> Unit) {
     ) {
         Icon(Icons.Rounded.Bolt, contentDescription = null, tint = ArcoColors.Primary, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(2.dp))
-        Text(if (isTesting) "测试中" else "测速", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary)
+        Text(if (isTesting) "测试中" else "测试", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.Primary)
     }
 }
 
@@ -688,7 +699,7 @@ private fun StepperRow(
     ) {
         Text(
             label,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             color = ArcoColors.TextPrimary,
             modifier = Modifier.weight(1f).padding(end = 8.dp)
         )
