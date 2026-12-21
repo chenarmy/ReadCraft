@@ -1644,7 +1644,7 @@ struct ArticlePracticeView: View {
             }
 
             if let latest = latest, let diff = latestDiff {
-                detailsCard(latest: latest, diff: diff)
+                detailsCard(latest: latest, diff: diff, source: block.text)
             }
         }
         .padding(.horizontal, 16)
@@ -1766,7 +1766,7 @@ struct ArticlePracticeView: View {
     }
 
     /// 可折叠的「逐字对照」：图例、逐字高亮、可改的识别文字、重新比对、AI 点评
-    private func detailsCard(latest: ReadingSession, diff: ReadingDiffResult) -> some View {
+    private func detailsCard(latest: ReadingSession, diff: ReadingDiffResult, source: String) -> some View {
         ArcoCard {
             VStack(alignment: .leading, spacing: 12) {
                 Button(action: {
@@ -1794,7 +1794,7 @@ struct ArticlePracticeView: View {
                 if detailsExpanded {
                     diffLegend
 
-                    Text(RcText.diffAttributed(diff))
+                    Text(RcText.diffAttributed(diff, source: source))
                         .font(.system(size: 16))
                         .lineSpacing(10)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2589,7 +2589,7 @@ private struct SessionResultView: View {
                     .foregroundColor(Arco.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text(RcText.diffAttributed(diff))
+                Text(RcText.diffAttributed(diff, source: block.text))
                     .font(.system(size: 15))
                     .lineSpacing(9)
                     .fixedSize(horizontal: false, vertical: true)

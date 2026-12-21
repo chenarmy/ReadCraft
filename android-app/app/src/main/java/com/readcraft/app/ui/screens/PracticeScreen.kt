@@ -1168,6 +1168,7 @@ private fun ResultBody(
 
             if (hasSession && latestDiff != null) {
                 DetailsCard(
+                    sourceText = curBlock.text,
                     expanded = detailsExpanded,
                     onToggle = onToggleDetails,
                     latestDiff = latestDiff,
@@ -1427,6 +1428,7 @@ private fun ErrorCard(
 
 @Composable
 private fun DetailsCard(
+    sourceText: String,
     expanded: Boolean,
     onToggle: () -> Unit,
     latestDiff: ReadingDiffResult,
@@ -1466,7 +1468,7 @@ private fun DetailsCard(
                         .background(ArcoColors.FillSubtle)
                         .padding(14.dp)
                 ) {
-                    val annotated = remember(latestDiff) { buildDiffAnnotatedString(latestDiff) }
+                    val annotated = remember(latestDiff) { buildDiffAnnotatedString(latestDiff, sourceText) }
                     Text(annotated, fontSize = 16.sp, lineHeight = 27.sp, color = ArcoColors.TextPrimary)
                 }
                 OutlinedTextField(
@@ -1625,7 +1627,7 @@ private fun SessionResultDialog(session: ReadingSession, block: ArticlePageBlock
     val diff = remember(session.id, session.recognizedText, block.text) {
         ReadingDiffEngine.computeDiff(block.text, session.recognizedText, homophoneTolerance = true)
     }
-    val annotated = remember(diff) { buildDiffAnnotatedString(diff) }
+    val annotated = remember(diff) { buildDiffAnnotatedString(diff, block.text) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {

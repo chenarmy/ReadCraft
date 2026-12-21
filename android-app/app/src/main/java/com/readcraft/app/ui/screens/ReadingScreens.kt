@@ -994,9 +994,22 @@ internal fun ArticleEditorDialog(
     }
 }
 
-internal fun buildDiffAnnotatedString(diff: ReadingDiffResult) = buildAnnotatedString {
+/**
+ * 逐字对照的富文本。分词时标点和换行被丢掉了，直接把词拼起来会变成「床前明月光疑是地上霜」，
+ * 所以传入 [sourceText]（原文）时，按顺序把每个词前面的标点、空格、换行原样抄回来，读起来和原文一样。
+ */
+internal fun buildDiffAnnotatedString(diff: ReadingDiffResult, sourceText: String? = null) = buildAnnotatedString {
+    val src = sourceText.orEmpty()
+    var cursor = 0
     for (op in diff.ops) {
-        val sp = if (op.isEn) " " else ""
+        if (src.isNotEmpty() && op.expected.isNotEmpty()) {
+            val idx = src.indexOf(op.expected, cursor)
+            if (idx >= 0) {
+                if (idx > cursor) append(src.substring(cursor, idx))
+                cursor = idx + op.expected.length
+            }
+        }
+        val sp = if (op.isEn && src.isEmpty()) " " else ""
         when (op.type) {
             DiffOpType.OK -> withStyle(SpanStyle(color = Color(0xFF007A1C))) {
                 append(op.expected); append(sp)
@@ -1046,6 +1059,8 @@ internal fun buildDiffAnnotatedString(diff: ReadingDiffResult) = buildAnnotatedS
             }
         }
     }
+    // 最后一个词后面的标点、换行也原样保留
+    if (cursor < src.length) append(src.substring(cursor))
 }
 
 internal fun formatSec(sec: Int): String = "%02d:%02d".format(sec / 60, sec % 60)

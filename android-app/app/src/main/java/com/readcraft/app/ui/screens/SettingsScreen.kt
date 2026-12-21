@@ -342,14 +342,14 @@ fun SettingsScreen(
                 Text("示范读音", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "推荐开启 DeepSeek AI 真人语音（带本地音频缓存、慢速不变调）；离线或未填 Key 时自动回退系统高质量音色，并修正《岳阳楼记》“浩浩汤汤(shāng shāng)”等古文多音字。",
+                    "读示范时用真人一样的声音，还可以放慢速度。没有联网或没填 Key 时，自动改用系统自带的声音。",
                     fontSize = 13.sp,
                     color = ArcoColors.TextMuted,
                     lineHeight = 16.sp
                 )
                 Spacer(Modifier.height(8.dp))
                 ArcoSegmentedBar(
-                    options = listOf("DeepSeek 真人语音", "仅系统离线语音"),
+                    options = listOf("真人一样的声音", "系统自带的声音"),
                     selectedIndex = if (settings.ttsMode == "system") 1 else 0,
                     onSelect = { settings = settings.copy(ttsMode = if (it == 1) "system" else "deepseek") }
                 )

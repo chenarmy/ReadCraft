@@ -13,13 +13,25 @@ enum RcText {
         return t.hasPrefix("《") ? t : "《\(t)》"
     }
 
-    /// 逐字对照全文。图例与 buildDiffAttributed 的配色一一对应：
+    /// 逐字对照全文。图例与配色一一对应：
     /// 绿=读对　黄底=要注意（读音相近）　红删除线=漏读　橙=读错　蓝=多读
-    static func diffAttributed(_ diff: ReadingDiffResult) -> AttributedString {
+    ///
+    /// 分词时标点和换行被丢掉了，直接把词拼起来会变成「床前明月光疑是地上霜」，
+    /// 所以传入 source（原文）时，按顺序把每个词前面的标点、空格、换行原样抄回来，读起来和原文一样。
+    static func diffAttributed(_ diff: ReadingDiffResult, source: String? = nil) -> AttributedString {
         var result = AttributedString()
+        let src = source ?? ""
+        var cursor = src.startIndex
         for op in diff.ops {
-            // 英文词之间补一个空格，汉字之间不加
-            let sp = op.isEn ? " " : ""
+            if !src.isEmpty && !op.expected.isEmpty,
+               let r = src.range(of: op.expected, range: cursor..<src.endIndex) {
+                if r.lowerBound > cursor {
+                    result.append(AttributedString(String(src[cursor..<r.lowerBound])))
+                }
+                cursor = r.upperBound
+            }
+            // 没有原文可抄时，英文词之间补一个空格，汉字之间不加
+            let sp = (op.isEn && src.isEmpty) ? " " : ""
             var seg: AttributedString
             switch op.type {
             case .ok:
@@ -44,6 +56,10 @@ enum RcText {
                 seg.backgroundColor = Arco.reviewLight
             }
             result.append(seg)
+        }
+        // 最后一个词后面的标点、换行也原样保留
+        if cursor < src.endIndex {
+            result.append(AttributedString(String(src[cursor...])))
         }
         return result
     }
@@ -104,7 +120,7 @@ enum MaskedText {
             run = ""
         }
         for ch in text {
-            let isBlank = ch == HomeAgenda.blankChar
+            let isBlank = ch == "▁"
             if isBlank != runIsBlank { flush() }
             runIsBlank = isBlank
             run.append(ch)
