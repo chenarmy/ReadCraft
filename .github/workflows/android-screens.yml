@@ -6,6 +6,13 @@ name: Android UI Screenshots
 
 on:
   workflow_dispatch:
+  # 手动触发的流程必须先存在于默认分支才能用；合并前靠 push 触发：
+  # 改了截图脚本、测试数据或触发文件时自动运行
+  push:
+    branches: ['feat/**', 'v1.4*']
+    paths:
+      - 'tools/ui-check/**'
+      - '.github/workflows/android-screens.yml'
 
 jobs:
   screenshots:
