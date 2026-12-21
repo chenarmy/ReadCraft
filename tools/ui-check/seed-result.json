@@ -1,0 +1,143 @@
+{
+  "version": "1.4.0",
+  "articles": [
+    {
+      "id": "art_seed_jingyesi",
+      "title": "《静夜思》·李白",
+      "lang": "ZH",
+      "tag": "小学·一年级下册",
+      "sourceType": "背诵库",
+      "content": "床前明月光，疑是地上霜。\n举头望明月，低头思故乡。",
+      "pages": [
+        "床前明月光，疑是地上霜。\n举头望明月，低头思故乡。"
+      ],
+      "status": "PRACTICING",
+      "archived": false,
+      "createdAt": "__NOW_MINUS_3H_MS__",
+      "updatedAt": "__NOW_MINUS_2H_MS__",
+      "lastPassedAt": 0,
+      "reviewStage": 0,
+      "sessions": [
+        {
+          "id": "sess_seed_0",
+          "articleId": "art_seed_jingyesi",
+          "createdAt": "__NOW_MINUS_3H_MS__",
+          "createdAtLabel": "12-20 18:02",
+          "mode": "看原文朗读",
+          "pageIndex": 0,
+          "audioPath": "",
+          "durationSec": 15,
+          "wpm": 58,
+          "recognizedText": "床前明月光，疑是地上霜。举头望明月，低头是故乡。",
+          "accuracy": 78,
+          "errorCount": 2,
+          "aiFeedback": "",
+          "sentenceStartIndex": 0,
+          "sentenceCount": 2
+        },
+        {
+          "id": "sess_seed_1",
+          "articleId": "art_seed_jingyesi",
+          "createdAt": "__NOW_MINUS_2H_MS__",
+          "createdAtLabel": "12-20 19:16",
+          "mode": "看原文朗读",
+          "pageIndex": 0,
+          "audioPath": "",
+          "durationSec": 15,
+          "wpm": 58,
+          "recognizedText": "床前明月光，疑是地上霜。举头望明月，低头是故乡。",
+          "accuracy": 90,
+          "errorCount": 1,
+          "aiFeedback": "这一遍比上次流畅多了。「思」读成了「是」，把「低头思故乡」单独再读两遍就记住了。",
+          "sentenceStartIndex": 0,
+          "sentenceCount": 2
+        }
+      ],
+      "pendingErrors": [
+        {
+          "sentenceIndex": 0,
+          "pageIndex": 0,
+          "text": "床前明月光，疑是地上霜。",
+          "summary": "漏读「明月」",
+          "resolved": false,
+          "lastVerifyAccuracy": 0,
+          "lastRecognizedText": "",
+          "lastAudioPath": ""
+        },
+        {
+          "sentenceIndex": 1,
+          "pageIndex": 0,
+          "text": "举头望明月，低头思故乡。",
+          "summary": "误读「思 → 是」",
+          "resolved": false,
+          "lastVerifyAccuracy": 50,
+          "lastRecognizedText": "举头望明月，低头是故乡。",
+          "lastAudioPath": ""
+        },
+        {
+          "sentenceIndex": 0,
+          "pageIndex": 0,
+          "text": "床前明月光，疑是地上霜。",
+          "summary": "家长确认读对了",
+          "resolved": true,
+          "lastVerifyAccuracy": 95,
+          "lastRecognizedText": "",
+          "lastAudioPath": ""
+        }
+      ]
+    },
+    {
+      "id": "art_seed_chunxiao",
+      "title": "《春晓》·孟浩然",
+      "lang": "ZH",
+      "tag": "小学·一年级下册",
+      "sourceType": "背诵库",
+      "content": "春眠不觉晓，处处闻啼鸟。\n夜来风雨声，花落知多少。",
+      "pages": [],
+      "status": "PASSED",
+      "archived": false,
+      "createdAt": "__NOW_MINUS_1D_MS__",
+      "updatedAt": "__NOW_MINUS_2H_MS__",
+      "lastPassedAt": "__NOW_MINUS_2H_MS__",
+      "reviewStage": 0,
+      "sessions": [],
+      "pendingErrors": []
+    },
+    {
+      "id": "art_seed_yonge",
+      "title": "《咏鹅》·骆宾王",
+      "lang": "ZH",
+      "tag": "小学·一年级上册",
+      "sourceType": "背诵库",
+      "content": "鹅，鹅，鹅，曲项向天歌。白毛浮绿水，红掌拨清波。",
+      "pages": [],
+      "status": "PASSED",
+      "archived": false,
+      "createdAt": "__NOW_MINUS_10D_MS__",
+      "updatedAt": "__NOW_MINUS_2D_MS__",
+      "lastPassedAt": "__NOW_MINUS_2D_MS__",
+      "reviewStage": 0,
+      "sessions": [],
+      "pendingErrors": []
+    },
+    {
+      "id": "art_seed_sonnet",
+      "title": "Sonnet 18: Shall I compare thee to a summer's day? · William Shakespeare",
+      "lang": "EN",
+      "tag": "英语·基础",
+      "sourceType": "背诵库",
+      "content": "Shall I compare thee to a summer's day?\nThou art more lovely and more temperate:\nRough winds do shake the darling buds of May,\nAnd summer's lease hath all too short a date:",
+      "pages": [],
+      "status": "PRACTICING",
+      "archived": false,
+      "createdAt": "__NOW_MINUS_5D_MS__",
+      "updatedAt": "__NOW_MINUS_5D_MS__",
+      "lastPassedAt": 0,
+      "reviewStage": 0,
+      "sessions": [],
+      "pendingErrors": []
+    }
+  ],
+  "homeworks": [],
+  "libraryItems": []
+}

@@ -1,0 +1,112 @@
+// 生成 Android 截图检查用的测试数据（seed-result.json、seed-stress.json）。
+// 时间用占位符，运行时由 android-screens.sh 替换成真实时间戳。
+// 用法：node tools/ui-check/make-seeds.mjs
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const jingyeText = '床前明月光，疑是地上霜。\n举头望明月，低头思故乡。';
+
+const session = (id, at, label, recognized, accuracy, errorCount, feedback = '') => ({
+  id, articleId: 'art_seed_jingyesi', createdAt: at, createdAtLabel: label,
+  mode: '看原文朗读', pageIndex: 0, audioPath: '', durationSec: 15, wpm: 58,
+  recognizedText: recognized, accuracy, errorCount, aiFeedback: feedback,
+  sentenceStartIndex: 0, sentenceCount: 2
+});
+
+const result = {
+  version: '1.4.0',
+  articles: [
+    {
+      id: 'art_seed_jingyesi', title: '《静夜思》·李白', lang: 'ZH', tag: '小学·一年级下册', sourceType: '背诵库',
+      content: jingyeText, pages: [jingyeText], status: 'PRACTICING', archived: false,
+      createdAt: '__NOW_MINUS_3H_MS__', updatedAt: '__NOW_MINUS_2H_MS__', lastPassedAt: 0, reviewStage: 0,
+      sessions: [
+        session('sess_seed_0', '__NOW_MINUS_3H_MS__', '12-20 18:02', '床前明月光，疑是地上霜。举头望明月，低头是故乡。', 78, 2),
+        session('sess_seed_1', '__NOW_MINUS_2H_MS__', '12-20 19:16', '床前明月光，疑是地上霜。举头望明月，低头是故乡。', 90, 1,
+          '这一遍比上次流畅多了。「思」读成了「是」，把「低头思故乡」单独再读两遍就记住了。')
+      ],
+      pendingErrors: [
+        { sentenceIndex: 0, pageIndex: 0, text: '床前明月光，疑是地上霜。', summary: '漏读「明月」', resolved: false, lastVerifyAccuracy: 0, lastRecognizedText: '', lastAudioPath: '' },
+        { sentenceIndex: 1, pageIndex: 0, text: '举头望明月，低头思故乡。', summary: '误读「思 → 是」', resolved: false, lastVerifyAccuracy: 50, lastRecognizedText: '举头望明月，低头是故乡。', lastAudioPath: '' },
+        { sentenceIndex: 0, pageIndex: 0, text: '床前明月光，疑是地上霜。', summary: '家长确认读对了', resolved: true, lastVerifyAccuracy: 95, lastRecognizedText: '', lastAudioPath: '' }
+      ]
+    },
+    {
+      // 今天刚过关：任务卡里算作已完成
+      id: 'art_seed_chunxiao', title: '《春晓》·孟浩然', lang: 'ZH', tag: '小学·一年级下册', sourceType: '背诵库',
+      content: '春眠不觉晓，处处闻啼鸟。\n夜来风雨声，花落知多少。', pages: [], status: 'PASSED', archived: false,
+      createdAt: '__NOW_MINUS_1D_MS__', updatedAt: '__NOW_MINUS_2H_MS__', lastPassedAt: '__NOW_MINUS_2H_MS__', reviewStage: 0,
+      sessions: [], pendingErrors: []
+    },
+    {
+      // 到期复习：任务卡排第一
+      id: 'art_seed_yonge', title: '《咏鹅》·骆宾王', lang: 'ZH', tag: '小学·一年级上册', sourceType: '背诵库',
+      content: '鹅，鹅，鹅，曲项向天歌。白毛浮绿水，红掌拨清波。', pages: [], status: 'PASSED', archived: false,
+      createdAt: '__NOW_MINUS_10D_MS__', updatedAt: '__NOW_MINUS_2D_MS__', lastPassedAt: '__NOW_MINUS_2D_MS__', reviewStage: 0,
+      sessions: [], pendingErrors: []
+    },
+    {
+      id: 'art_seed_sonnet',
+      title: "Sonnet 18: Shall I compare thee to a summer's day? · William Shakespeare",
+      lang: 'EN', tag: '英语·基础', sourceType: '背诵库',
+      content: "Shall I compare thee to a summer's day?\nThou art more lovely and more temperate:\nRough winds do shake the darling buds of May,\nAnd summer's lease hath all too short a date:",
+      pages: [], status: 'PRACTICING', archived: false,
+      createdAt: '__NOW_MINUS_5D_MS__', updatedAt: '__NOW_MINUS_5D_MS__', lastPassedAt: 0, reviewStage: 0,
+      sessions: [], pendingErrors: []
+    }
+  ],
+  homeworks: [],
+  libraryItems: []
+};
+
+// 压力数据：超长标题、30 段、超长错句、英文长标题——最容易挤在一起的情况
+const longPages = [];
+for (let i = 1; i <= 30; i++) {
+  longPages.push(`第${i}句：故人西辞黄鹤楼，烟花三月下扬州。孤帆远影碧空尽，唯见长江天际流。`);
+}
+const essayLine = '庆历四年春，滕子京谪守巴陵郡。越明年，政通人和，百废具兴，乃重修岳阳楼，增其旧制，刻唐贤今人诗赋于其上，属予作文以记之。';
+
+const stress = {
+  version: '1.4.0',
+  articles: [
+    {
+      id: 'art_stress_long',
+      title: '《黄鹤楼送孟浩然之广陵·一个非常非常长的标题用来测试换行和省略是否正常》·李白',
+      lang: 'ZH', tag: '小学·五年级上册·课外拓展·很长很长的分类标签', sourceType: '背诵库',
+      content: longPages.join('\n\n'), pages: longPages, status: 'PRACTICING', archived: false,
+      createdAt: '__NOW_MINUS_1D_MS__', updatedAt: '__NOW_MINUS_1H_MS__', lastPassedAt: 0, reviewStage: 0,
+      sessions: [], pendingErrors: []
+    },
+    {
+      id: 'art_stress_essay', title: '《岳阳楼记》·范仲淹', lang: 'ZH', tag: '初中·九年级上册', sourceType: '背诵库',
+      content: essayLine, pages: [essayLine], status: 'PRACTICING', archived: false,
+      createdAt: '__NOW_MINUS_2D_MS__', updatedAt: '__NOW_MINUS_2D_MS__', lastPassedAt: 0, reviewStage: 0,
+      sessions: [],
+      pendingErrors: [{
+        sentenceIndex: 0, pageIndex: 0, text: essayLine,
+        summary: '误读「滕子京 → 腾子经」 · 漏读「谪」 · 误读「属 → 嘱」 等5处',
+        resolved: false, lastVerifyAccuracy: 60,
+        lastRecognizedText: '庆历四年春，腾子经谪守巴陵郡。越明年，政通人和，百废具兴，乃重修岳阳楼，增其旧制，刻唐贤今人诗赋于其上，嘱予作文以记之。',
+        lastAudioPath: ''
+      }]
+    },
+    {
+      id: 'art_stress_en',
+      title: "A Red, Red Rose · Robert Burns · O my Luve is like a red, red rose, That's newly sprung in June",
+      lang: 'EN', tag: '英语·基础', sourceType: '背诵库',
+      content: "O my Luve is like a red, red rose\nThat's newly sprung in June;\nO my Luve is like the melody\nThat's sweetly played in tune.",
+      pages: [], status: 'PRACTICING', archived: false,
+      createdAt: '__NOW_MINUS_7D_MS__', updatedAt: '__NOW_MINUS_3D_MS__', lastPassedAt: 0, reviewStage: 0,
+      sessions: [], pendingErrors: []
+    }
+  ],
+  homeworks: [],
+  libraryItems: []
+};
+
+for (const [name, data] of [['seed-result.json', result], ['seed-stress.json', stress]]) {
+  fs.writeFileSync(path.join(here, name), JSON.stringify(data, null, 2) + '\n', 'utf8');
+  console.log(`${name}: ${data.articles.length} articles`);
+}
