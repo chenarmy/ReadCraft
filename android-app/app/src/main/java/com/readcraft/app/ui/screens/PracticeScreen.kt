@@ -434,7 +434,8 @@ fun ArticlePracticeScreen(
                 aiClient.analyzeReadingErrors(tp, block.text, session.recognizedText, session.accuracy)
             }.onSuccess { reply ->
                 isAiLoading = false
-                val updated = article.sessions.map { s -> if (s.id == session.id) s.copy(aiFeedback = "[${tp.name} · ${tp.textModel}]\n$reply") else s }
+                // 只保存点评正文，不带模型名（三端一致，备份互通）
+                val updated = article.sessions.map { s -> if (s.id == session.id) s.copy(aiFeedback = reply) else s }
                 repo.upsertArticle(article.copy(sessions = updated))
             }.onFailure { err ->
                 isAiLoading = false
@@ -849,9 +850,7 @@ private fun ReadBody(
             val displayText = if (maskMode == 0 || isPeeking) {
                 curBlock.text
             } else {
-                curBlock.sentences.joinToString("\n") { s ->
-                    if (maskMode == 2) "████████████" else s.take(2) + " ████████…"
-                }
+                curBlock.sentences.joinToString("\n") { s -> HomeAgenda.maskedSentence(s, maskMode) }
             }
             Text(
                 displayText,

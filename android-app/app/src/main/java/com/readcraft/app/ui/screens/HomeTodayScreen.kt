@@ -139,7 +139,7 @@ fun ReadingHomeScreen(
                     doneCount = doneCount,
                     focus = focusTask,
                     settings = settings,
-                    onStart = { focusTask?.let { onOpenArticle(it.article.id) } },
+                    onStart = { (focusTask ?: tasks.firstOrNull())?.let { onOpenArticle(it.article.id) } },
                     onPick = { onAddArticle(true) }
                 )
             }
@@ -301,7 +301,16 @@ private fun TodayCard(
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFFC9480F))
         ) {
-            Text(if (tasks.isEmpty()) "去挑一篇" else "开始背诵 →", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            // 任务都完成时按钮变成「再读一遍」，打开排在最前的一篇；不能出现按下去没反应的按钮
+            Text(
+                when {
+                    tasks.isEmpty() -> "去挑一篇"
+                    focus == null -> "再读一遍 →"
+                    else -> "开始背诵 →"
+                },
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }

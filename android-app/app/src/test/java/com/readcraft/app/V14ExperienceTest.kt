@@ -137,6 +137,12 @@ class V14ExperienceTest {
         assertEquals("看首字", HomeAgenda.maskActionLabel(1))
         assertEquals("看原文", HomeAgenda.maskActionLabel(2))
         assertEquals("遮住原文", HomeAgenda.maskActionLabel(3))
+
+        // 按钮文案和显示状态严格对应：按下「遮住原文」后是全遮，按下「看首字」后是首字提示，按下「看原文」回到原文
+        assertEquals("举头望明月，低头思故乡。", HomeAgenda.maskedSentence("举头望明月，低头思故乡。", 0))
+        assertEquals("████████████", HomeAgenda.maskedSentence("举头望明月，低头思故乡。", 1))
+        assertEquals("举头 ████████…", HomeAgenda.maskedSentence("举头望明月，低头思故乡。", 2))
+        assertEquals("████████████", HomeAgenda.maskedSentence("举头望明月，低头思故乡。", 4))
     }
 
     @Test

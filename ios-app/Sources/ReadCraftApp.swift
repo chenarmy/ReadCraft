@@ -8,13 +8,18 @@ struct ReadCraftApp: App {
     private let appUpdater = AppUpdater()
 
     init() {
-        // 统一配置 Arco Design 浅色导航栏与底部标签栏，彻底避免系统深色模式造成白字或黑底冲突
+        // 统一配置暖纸底的导航栏与底部标签栏，彻底避免系统深色模式造成白字或黑底冲突
         let navAppearance = UINavigationBarAppearance()
         navAppearance.configureWithOpaqueBackground()
-        navAppearance.backgroundColor = UIColor.white
-        navAppearance.shadowColor = UIColor(red: 229/255, green: 230/255, blue: 235/255, alpha: 1)
+        navAppearance.backgroundColor = UIColor(Arco.pageBg)
+        navAppearance.shadowColor = UIColor(Arco.border)
         navAppearance.titleTextAttributes = [
-            .foregroundColor: UIColor(red: 29/255, green: 33/255, blue: 41/255, alpha: 1)
+            .foregroundColor: UIColor(Arco.textPrimary),
+            .font: UIFont.systemFont(ofSize: 17, weight: .semibold)
+        ]
+        navAppearance.largeTitleTextAttributes = [
+            .foregroundColor: UIColor(Arco.textPrimary),
+            .font: UIFont.systemFont(ofSize: 28, weight: .bold)
         ]
         UINavigationBar.appearance().standardAppearance = navAppearance
         UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
@@ -22,10 +27,10 @@ struct ReadCraftApp: App {
 
         let tabAppearance = UITabBarAppearance()
         tabAppearance.configureWithOpaqueBackground()
-        tabAppearance.backgroundColor = UIColor.white
-        tabAppearance.shadowColor = UIColor(red: 229/255, green: 230/255, blue: 235/255, alpha: 1)
-        let normalColor = UIColor(red: 134/255, green: 144/255, blue: 156/255, alpha: 1)
-        let selectedColor = UIColor(red: 22/255, green: 93/255, blue: 255/255, alpha: 1)
+        tabAppearance.backgroundColor = UIColor(Arco.cardBg)
+        tabAppearance.shadowColor = UIColor(Arco.border)
+        let normalColor = UIColor(Arco.textMuted)
+        let selectedColor = UIColor(Arco.primary)
         tabAppearance.stackedLayoutAppearance.normal.iconColor = normalColor
         tabAppearance.stackedLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: normalColor]
         tabAppearance.stackedLayoutAppearance.selected.iconColor = selectedColor
@@ -45,12 +50,29 @@ struct ReadCraftApp: App {
     }
 }
 
+/// 添加篇目页的打开方式：是否直接进入背诵库
+struct AddArticleRequest: Identifiable, Equatable {
+    let openLibrary: Bool
+    let id = UUID()
+}
+
+/// 主界面：底部只留孩子用的三个 Tab（今日、作业检查、复习本），家长中心在「今日」右上角。
+/// 首次安装先走引导；引导结束或跳过后不再出现。
 struct MainTabView: View {
     @EnvironmentObject var store: LocalStore
     let aiClient: AiClient
     let appUpdater: AppUpdater
 
+    /// 启动时先判断要不要引导：undecided 时不显示主界面，避免闪一下
+    private enum LaunchPhase: Equatable {
+        case undecided
+        case onboarding(step: Int)
+        case main
+    }
+
+    @State private var phase: LaunchPhase = .undecided
     @State private var startupUpdate: AppUpdateInfo? = nil
+    @State private var addRequest: AddArticleRequest? = nil
 
     private var reviewBadgeCount: Int {
         let r = store.snapshot.articles.filter { !$0.archived }.reduce(0) { $0 + $1.pendingErrors.filter { !$0.resolved }.count }
@@ -59,35 +81,42 @@ struct MainTabView: View {
     }
 
     var body: some View {
-        TabView {
-            ReadingHomeView(aiClient: aiClient)
-                .tabItem {
-                    Label("阅读训练", systemImage: "book.closed")
-                }
-
-            HomeworkHomeView(aiClient: aiClient)
-                .tabItem {
-                    Label("作业检查", systemImage: "checkmark.square")
-                }
-
-            ReviewBookView(aiClient: aiClient)
-                .tabItem {
-                    Label("复习本", systemImage: "bookmark")
-                }
-                .badge(reviewBadgeCount)
-
-            SettingsView(aiClient: aiClient, appUpdater: appUpdater)
-                .tabItem {
-                    Label("模型设置", systemImage: "gearshape")
-                }
+        ZStack {
+            Arco.pageBg.ignoresSafeArea()
+            switch phase {
+            case .undecided:
+                ProgressView()
+            case .onboarding(let step):
+                OnboardingView(
+                    initialStep: step,
+                    aiClient: aiClient,
+                    appUpdater: appUpdater,
+                    onOpenLibrary: { finishOnboarding(openLibrary: true) },
+                    onFinished: { finishOnboarding(openLibrary: false) }
+                )
+                .transition(.opacity)
+                .zIndex(1)
+            case .main:
+                tabs
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeInOut(duration: 0.25), value: phase)
+        .onAppear(perform: decideLaunchPhase)
         .task {
+            // 启动静默检查一次新版本（不阻塞主流程，无网络或已是最新不打扰）
             let proxy = store.snapshot.settings.updateProxyUrl
             if let info = try? await appUpdater.checkForUpdate(proxyPrefix: proxy), info.hasUpdate {
                 await MainActor.run {
                     startupUpdate = info
                 }
             }
+        }
+        .onReceive(NotificationCenter.shared.publisher(for: UIApplication.willTerminateNotification)) { _ in
+            store.flushToDiskNow()
+        }
+        .onReceive(NotificationCenter.shared.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            store.flushToDiskNow()
         }
         .alert("发现新版本 \(startupUpdate?.tag ?? "")", isPresented: Binding(
             get: { startupUpdate != nil },
@@ -112,6 +141,54 @@ struct MainTabView: View {
             Button("稍后", role: .cancel) { startupUpdate = nil }
         } message: {
             Text("当前 v\(AppUpdater.currentVersion()) → 最新 v\(startupUpdate?.version ?? "")\n\(String((startupUpdate?.releaseNotes ?? "").prefix(240)))")
+        }
+    }
+
+    private var tabs: some View {
+        TabView {
+            ReadingHomeView(aiClient: aiClient, appUpdater: appUpdater, addRequest: $addRequest)
+                .tabItem {
+                    Label("今日", systemImage: "sun.max")
+                }
+
+            HomeworkHomeView(aiClient: aiClient)
+                .tabItem {
+                    Label("作业检查", systemImage: "checkmark.square")
+                }
+
+            ReviewBookView(aiClient: aiClient)
+                .tabItem {
+                    Label("复习本", systemImage: "bookmark")
+                }
+                .badge(reviewBadgeCount)
+        }
+    }
+
+    /// 只在全新安装（没做过引导、也没有任何文章和作业）时进入引导；老用户升级后不受打扰。
+    /// 只在启动时判断一次：引导途中存进来的数据不会把引导顶掉。
+    private func decideLaunchPhase() {
+        guard case .undecided = phase else { return }
+        let s = store.snapshot
+        if !s.settings.onboardingDone && s.articles.isEmpty && s.homeworks.isEmpty {
+            phase = .onboarding(step: 0)
+        } else {
+            phase = .main
+        }
+    }
+
+    /// 引导的任一出口都把 onboardingDone 置为 true；选了「去背诵库选一篇」时接着打开添加篇目页
+    private func finishOnboarding(openLibrary: Bool) {
+        var settings = store.snapshot.settings
+        if !settings.onboardingDone {
+            settings.onboardingDone = true
+            store.saveSettings(settings)
+        }
+        phase = .main
+        if openLibrary {
+            // 等主界面切换完再弹添加篇目页，避免 present 被忽略
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                addRequest = AddArticleRequest(openLibrary: true)
+            }
         }
     }
 }

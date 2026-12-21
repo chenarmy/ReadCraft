@@ -43,12 +43,18 @@ struct RecitationLibraryView: View {
                 if pack == nil && !loadFailed {
                     VStack(spacing: 10) {
                         ProgressView()
-                        Text("正在加载背诵库…").font(.system(size: 13)).foregroundColor(Arco.textSecondary)
+                        Text("正在加载背诵库…")
+                            .font(.system(size: 14))
+                            .foregroundColor(Arco.textSecondary)
                     }
                 } else if pack == nil {
                     VStack(spacing: 8) {
-                        Text("背诵库加载失败").font(.system(size: 14, weight: .semibold)).foregroundColor(Arco.textPrimary)
-                        Text("请重新打开 App 后再试").font(.system(size: 12)).foregroundColor(Arco.textMuted)
+                        Text("背诵库加载失败")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(Arco.textPrimary)
+                        Text("请重新打开 App 后再试")
+                            .font(.system(size: 14))
+                            .foregroundColor(Arco.textMuted)
                     }
                 } else if let item = previewItem, let p = pack {
                     previewView(item, pack: p)
@@ -56,6 +62,7 @@ struct RecitationLibraryView: View {
                     listView
                 }
             }
+            .background(Arco.pageBg.ignoresSafeArea())
             .navigationTitle(previewItem == nil ? "背诵库" : "预览")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -143,71 +150,97 @@ struct RecitationLibraryView: View {
 
     private var listView: some View {
         let model = buildModel()
+        let personalEmpty = stage == RecitationLibrary.stagePersonal && !model.searching && model.filtered.isEmpty
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(Arco.textMuted)
-                TextField("搜索标题 / 作者 / 开头", text: $query)
-                    .font(.system(size: 13))
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15))
+                    .foregroundColor(Arco.textMuted)
+                TextField("搜索标题、作者或开头", text: $query)
+                    .font(.system(size: 15))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 if !query.isEmpty {
                     Button(action: { query = "" }) {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundColor(Arco.textMuted)
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(Arco.textMuted)
+                            .frame(width: Arco.minTapSize, height: Arco.minTapSize)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .background(Color.white)
-            .cornerRadius(8)
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Arco.borderStrong, lineWidth: 1))
-            .padding(.horizontal, 14)
+            .padding(.leading, 12)
+            .padding(.trailing, 4)
+            .frame(minHeight: 44)
+            .background(Arco.cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 16)
             .padding(.top, 10)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(stages, id: \.self) { s in
-                        chip("\(RecitationLibrary.stageLabel(s)) \(model.counts[s] ?? 0)", selected: !model.searching && stage == s) {
+                        RcChip(text: "\(RecitationLibrary.stageLabel(s)) \(model.counts[s] ?? 0)", selected: !model.searching && stage == s) {
                             stage = s
                             sub = ""
                         }
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
 
             if !model.searching && model.subOptions.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        chip("全部", selected: sub.isEmpty, small: true) { sub = "" }
+                    HStack(spacing: 8) {
+                        RcChip(text: "全部", selected: sub.isEmpty) { sub = "" }
                         ForEach(model.subOptions, id: \.self) { opt in
-                            chip(opt, selected: sub == opt, small: true) { sub = opt }
+                            RcChip(text: opt, selected: sub == opt) { sub = opt }
                         }
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
                 }
             }
 
             Text(model.searching
                  ? "在全部学段中找到 \(model.filtered.count) 篇"
                  : "共 \(model.filtered.count) 篇 · 内置 \(builtInEntries.count) 篇，我的文库 \(personalEntries.count) 篇")
-                .font(.system(size: 11))
+                .font(.system(size: 13))
                 .foregroundColor(Arco.textMuted)
+                .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 6)
 
-            if model.filtered.isEmpty {
+            if personalEmpty {
+                // 我的文库的空状态单独说明内容从哪里来
                 Spacer()
-                VStack(spacing: 6) {
-                    Text(stage == RecitationLibrary.stagePersonal && !model.searching ? "我的文库还是空的" : "没有找到匹配的篇目")
-                        .font(.system(size: 14, weight: .semibold)).foregroundColor(Arco.textPrimary)
-                    Text(stage == RecitationLibrary.stagePersonal && !model.searching
-                         ? "拍照识别或音频转写后，保存时打开「同时存入我的文库」，教材内容就会留在这里，可以反复导入。内容只保存在本机。"
-                         : "换个关键词试试，可以按标题、作者或开头搜索")
-                        .font(.system(size: 12)).foregroundColor(Arco.textMuted)
+                VStack(spacing: 10) {
+                    Image(systemName: "books.vertical")
+                        .font(.system(size: 32))
+                        .foregroundColor(Arco.primary)
+                    Text("我的文库还是空的")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(Arco.textPrimary)
+                    Text("在添加篇目页保存时打开「同时存入我的文库」，内容就会留在这里。只存在这台设备上。")
+                        .font(.system(size: 14))
+                        .lineSpacing(5)
+                        .foregroundColor(Arco.textMuted)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(24)
+                Spacer()
+            } else if model.filtered.isEmpty {
+                Spacer()
+                VStack(spacing: 10) {
+                    Text("没有找到匹配的篇目")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(Arco.textPrimary)
+                    Text("换个关键词试试，可以按标题、作者或开头搜索")
+                        .font(.system(size: 14))
+                        .lineSpacing(5)
+                        .foregroundColor(Arco.textMuted)
                         .multilineTextAlignment(.center)
                 }
                 .padding(24)
@@ -219,49 +252,40 @@ struct RecitationLibraryView: View {
                             row(item, showStage: model.searching)
                         }
                         .buttonStyle(.plain)
-                        .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                         .listRowSeparator(.hidden)
-                        .listRowBackground(Arco.pageBg)
+                        .listRowBackground(Color.clear)
                     }
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
         .background(Arco.pageBg)
     }
 
-    private func chip(_ text: String, selected: Bool, small: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(text)
-                .font(.system(size: small ? 11 : 12, weight: selected ? .semibold : .regular))
-                .foregroundColor(selected ? .white : Arco.primary)
-                .padding(.horizontal, small ? 10 : 11)
-                .padding(.vertical, small ? 5 : 6)
-                .background(selected ? Arco.primary : Arco.primaryLight)
-                .cornerRadius(6)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? Arco.primary : Arco.primaryBorder, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-    }
-
     private func row(_ item: RecitationItem, showStage: Bool) -> some View {
         ArcoCard {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(RecitationLibrary.displayTitle(item))
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(Arco.paperFont(17).weight(.semibold))
                         .foregroundColor(Arco.textPrimary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(RecitationLibrary.subtitleOf(item))
-                        .font(.system(size: 11))
+                        .font(.system(size: 13))
                         .foregroundColor(Arco.textMuted)
                         .lineLimit(1)
                 }
-                Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 12)).foregroundColor(Arco.borderStrong)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Arco.borderStrong)
+                    .padding(.top, 4)
             }
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 if showStage {
                     ArcoTag(text: RecitationLibrary.stageLabel(item.stage), bg: Arco.primaryLight, fg: Arco.primary)
                 }
@@ -272,10 +296,11 @@ struct RecitationLibraryView: View {
                     ArcoTag(text: item.volume.isEmpty ? "名篇" : item.volume, bg: Arco.primaryLight, fg: Arco.primary)
                 }
                 if item.recite == "section" {
-                    ArcoTag(text: "课标只要求名句", bg: Arco.warningLight, fg: Arco.warning)
+                    ArcoTag(text: "课标只要求背名句", bg: Arco.warningLight, fg: Arco.warningDeep)
                 }
             }
         }
+        .padding(.vertical, 4)
     }
 
     // MARK: - 预览
@@ -294,97 +319,79 @@ struct RecitationLibraryView: View {
 
         return VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     Text(RecitationLibrary.displayTitle(item))
-                        .font(.system(size: 18, weight: .bold))
+                        .font(Arco.paperFont(22).weight(.bold))
                         .foregroundColor(Arco.textPrimary)
-                        .lineSpacing(4)
+                        .lineSpacing(6)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("\(RecitationLibrary.stageLabel(item.stage)) · \(RecitationLibrary.subtitleOf(item)) · 约 \(blockCount) 段")
-                        .font(.system(size: 12))
+                        .font(.system(size: 13))
                         .foregroundColor(Arco.textMuted)
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         if !item.category.isEmpty { ArcoTag(text: item.category) }
-                        if item.recite == "section" { ArcoTag(text: "课标只要求背名句", bg: Arco.warningLight, fg: Arco.warning) }
+                        if item.recite == "section" { ArcoTag(text: "课标只要求背名句", bg: Arco.warningLight, fg: Arco.warningDeep) }
                         ArcoTag(text: item.lang == "EN" ? "英语" : "中文", bg: Arco.primaryLight, fg: Arco.primary)
                     }
 
                     if !item.keyLines.isEmpty {
-                        ArcoCard(borderColor: Arco.primaryBorder, bgColor: Arco.primaryLight) {
+                        ArcoCard(bgColor: Arco.primaryLight) {
                             Text("课标要求背诵的名句（\(item.keyLines.count) 句）")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundColor(Arco.primary)
                             ForEach(Array(item.keyLines.enumerated()), id: \.offset) { idx, line in
                                 Text("\(idx + 1). \(line)")
-                                    .font(.system(size: 13))
-                                    .lineSpacing(4)
+                                    .font(Arco.paperFont(17))
+                                    .lineSpacing(6)
                                     .foregroundColor(Arco.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
 
                     ArcoCard {
-                        Text("正文").font(.system(size: 12, weight: .semibold)).foregroundColor(Arco.textMuted)
-                        Divider()
+                        Text("正文")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Arco.textMuted)
                         Text(item.text)
-                            .font(.system(size: 15))
-                            .lineSpacing(8)
+                            .font(Arco.paperFont(17))
+                            .lineSpacing(9)
                             .foregroundColor(Arco.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     Text(isPersonal
-                         ? "这是我自己保存的文库内容，只保存在本机。"
-                         : "来源：\(attribution)\n数据包版本 \(pack.packVersion) · 导入后可随意修改")
-                        .font(.system(size: 11))
-                        .lineSpacing(2)
+                         ? "这是我自己保存的文库内容，只存在这台设备上。"
+                         : "来源：\(attribution)")
+                        .font(.system(size: 13))
+                        .lineSpacing(4)
                         .foregroundColor(Arco.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(14)
+                .padding(16)
             }
-            .background(Arco.pageBg)
 
-            VStack(spacing: 6) {
+            VStack(spacing: 10) {
                 if !item.keyLines.isEmpty {
-                    primaryButton("\(verb)\(item.keyLines.count) 句名句\(appendMode ? "到当前文章" : "并开始朗读")") {
-                        onImport?(item, true)
+                    Button { onImport?(item, true) } label: {
+                        Text(appendMode ? "\(verb)名句（\(item.keyLines.count) 句）到这篇文章" : "\(verb)名句（\(item.keyLines.count) 句）")
                     }
-                    outlinedButton("\(verb)全文（\(RecitationLibrary.countChars(item.text)) 字）") {
-                        onImport?(item, false)
+                    .buttonStyle(RcPrimaryButtonStyle())
+                    Button { onImport?(item, false) } label: {
+                        Text("\(verb)全文（\(RecitationLibrary.countChars(item.text)) 字）")
                     }
+                    .buttonStyle(RcSecondaryButtonStyle(color: Arco.textPrimary, bg: Arco.cardBg))
                 } else {
-                    primaryButton(appendMode ? "\(verb)到当前文章" : "导入为文章并开始朗读") {
-                        onImport?(item, false)
+                    Button { onImport?(item, false) } label: {
+                        Text(appendMode ? "追加到这篇文章" : "导入并开始背诵")
                     }
+                    .buttonStyle(RcPrimaryButtonStyle())
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Color.white.ignoresSafeArea(edges: .bottom))
+            .background(Arco.pageBg.ignoresSafeArea(edges: .bottom))
         }
         .background(Arco.pageBg)
-    }
-
-    private func primaryButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(Arco.primary)
-                .cornerRadius(8)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func outlinedButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Arco.primary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Arco.primaryBorder, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
     }
 }

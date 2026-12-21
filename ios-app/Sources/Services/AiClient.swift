@@ -95,7 +95,7 @@ final class AiClient {
 
     func synthesizeSpeech(profile: LlmProfile, text: String, voiceId: String = "stella") async throws -> URL {
         let key = profile.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { throw AiError.message("请先在「模型设置」中配置 DeepSeek API Key") }
+        guard !key.isEmpty else { throw AiError.message("请先在「家长中心」里填好 API Key") }
         let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanText.isEmpty else { throw AiError.message("朗读文本为空") }
 
@@ -117,7 +117,7 @@ final class AiClient {
         }
 
         let urlStr = deepSeekToolURL(profile.baseUrl, toolPath: "/tools/tts")
-        guard let url = URL(string: urlStr) else { throw AiError.message("无效的 TTS 地址") }
+        guard let url = URL(string: urlStr) else { throw AiError.message("示范音服务的地址不对") }
 
         let payload: [String: Any] = [
             "text": String(cleanText.prefix(4000)),
@@ -136,11 +136,11 @@ final class AiClient {
         let code = httpResp?.statusCode ?? 0
         guard (200..<300).contains(code) else {
             let errText = String(data: data, encoding: .utf8)?.prefix(180) ?? ""
-            throw AiError.message("TTS 请求失败 (\(code)): \(errText)")
+            throw AiError.message("示范音获取失败 (\(code)): \(errText)")
         }
         let ct = (httpResp?.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
         guard !ct.contains("json"), data.count > 44 else {
-            throw AiError.message("TTS 未返回有效音频")
+            throw AiError.message("服务没有返回可以播放的示范音")
         }
 
         try data.write(to: cachedURL, options: .atomic)
@@ -173,11 +173,11 @@ final class AiClient {
         onProgress: ((Int, Int) -> Void)? = nil
     ) async throws -> String {
         let key = profile.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { throw AiError.message("请先在「模型设置」中配置 DeepSeek API Key") }
+        guard !key.isEmpty else { throw AiError.message("请先在「家长中心」里填好 API Key") }
 
         let chunks = WavChunker.splitIfNeeded(sourceURL: wavURL)
         let urlStr = deepSeekToolURL(profile.baseUrl, toolPath: "/tools/asr")
-        guard let url = URL(string: urlStr) else { throw AiError.message("无效的 ASR 地址") }
+        guard let url = URL(string: urlStr) else { throw AiError.message("听录音服务的地址不对") }
 
         var parts: [String] = []
         defer {
@@ -208,7 +208,7 @@ final class AiClient {
             let (data, resp) = try await session.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             let raw = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard (200..<300).contains(code) else { throw AiError.message("ASR 失败 (\(code)): \(raw)") }
+            guard (200..<300).contains(code) else { throw AiError.message("听录音失败 (\(code)): \(raw)") }
             if let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
                let txt = (obj["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                !txt.isEmpty {
@@ -220,9 +220,9 @@ final class AiClient {
 
     func recognizeFileOcr(profile: LlmProfile, fileURL: URL, purpose: String) async throws -> OcrResult {
         let key = profile.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { throw AiError.message("请先在「模型设置」中配置 DeepSeek API Key") }
+        guard !key.isEmpty else { throw AiError.message("请先在「家长中心」里填好 API Key") }
         let urlStr = deepSeekToolURL(profile.baseUrl, toolPath: "/tools/ocr")
-        guard let url = URL(string: urlStr) else { throw AiError.message("无效的 OCR 地址") }
+        guard let url = URL(string: urlStr) else { throw AiError.message("认字服务的地址不对") }
 
         let safePurpose = purpose == "rich_layout_recognition" ? "rich_layout_recognition" : "text_recognition"
         let fileData = try Data(contentsOf: fileURL)
@@ -244,7 +244,7 @@ final class AiClient {
         let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let raw = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (200..<300).contains(code) else { throw AiError.message("OCR 失败 (\(code)): \(raw)") }
+        guard (200..<300).contains(code) else { throw AiError.message("认字失败 (\(code)): \(raw)") }
 
         guard let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
               let pagesArr = obj["pages"] as? [[String: Any]] else {
@@ -256,7 +256,7 @@ final class AiClient {
 
     func callChatText(profile: LlmProfile, systemPrompt: String, userPrompt: String, maxTokens: Int = 1500) async throws -> String {
         let key = profile.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { throw AiError.message("请先在「模型设置」中配置 \(profile.name) API Key") }
+        guard !key.isEmpty else { throw AiError.message("请先在「家长中心」里填好 API Key") }
         let model = profile.textModel.trimmingCharacters(in: .whitespacesAndNewlines)
         let payload: [String: Any] = [
             "model": model.isEmpty ? "deepseek-chat" : model,
@@ -272,7 +272,7 @@ final class AiClient {
 
     func callChatVision(profile: LlmProfile, imageURL: URL, systemPrompt: String, userPrompt: String, maxTokens: Int = 2500) async throws -> String {
         let key = profile.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { throw AiError.message("请先在「模型设置」中配置 \(profile.name) API Key") }
+        guard !key.isEmpty else { throw AiError.message("请先在「家长中心」里填好 API Key") }
         let imgData = try Data(contentsOf: imageURL)
         let b64 = imgData.base64EncodedString()
         let dataUrl = "data:\(guessMime(imageURL.lastPathComponent));base64,\(b64)"
@@ -309,7 +309,7 @@ final class AiClient {
         let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let raw = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (200..<300).contains(code) else { throw AiError.message("模型调用失败 (\(code)): \(raw)") }
+        guard (200..<300).contains(code) else { throw AiError.message("服务调用失败 (\(code)): \(raw)") }
 
         if let root = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
            let choices = root["choices"] as? [[String: Any]],
@@ -317,7 +317,7 @@ final class AiClient {
            let content = msg["content"] as? String {
             return content.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        throw AiError.message("模型返回格式解析失败")
+        throw AiError.message("服务返回的内容看不懂，请再试一次")
     }
 
     func extractArticleVision(profile: LlmProfile, imageURL: URL) async throws -> VisionArticleResult {

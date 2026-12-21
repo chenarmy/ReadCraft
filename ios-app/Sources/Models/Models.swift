@@ -252,6 +252,10 @@ struct AppSettings: Codable, Equatable {
     var ttsVoice: String = "stella"
     var homophoneTolerance: Bool = true
     var updateProxyUrl: String = ""
+    /// 首次引导是否已完成或跳过（v1.4 新增；旧备份缺这个字段时取 false）
+    var onboardingDone: Bool = false
+    /// 朗读正文字号，范围 16–32（v1.4 新增；旧备份缺这个字段时取 20）
+    var readingFontSize: Int = 20
     var deepseek: LlmProfile = LlmProfile(
         id: "deepseek",
         name: "DeepSeek（主力）",
@@ -273,6 +277,7 @@ struct AppSettings: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case passThreshold, sentencesPerPage, listPageSize, routeVision, routeText, ttsMode, ttsVoice, homophoneTolerance, updateProxyUrl, deepseek, zhipu
+        case onboardingDone, readingFontSize
     }
 
     init() {}
@@ -289,6 +294,9 @@ struct AppSettings: Codable, Equatable {
         ttsVoice = try c.decodeIfPresent(String.self, forKey: .ttsVoice) ?? def.ttsVoice
         homophoneTolerance = try c.decodeIfPresent(Bool.self, forKey: .homophoneTolerance) ?? true
         updateProxyUrl = try c.decodeIfPresent(String.self, forKey: .updateProxyUrl) ?? ""
+        // v1.3.7 及更早的备份没有这两个字段：按默认值补上，其余设置原样保留
+        onboardingDone = try c.decodeIfPresent(Bool.self, forKey: .onboardingDone) ?? def.onboardingDone
+        readingFontSize = try c.decodeIfPresent(Int.self, forKey: .readingFontSize) ?? def.readingFontSize
         deepseek = try c.decodeIfPresent(LlmProfile.self, forKey: .deepseek) ?? def.deepseek
         zhipu = try c.decodeIfPresent(LlmProfile.self, forKey: .zhipu) ?? def.zhipu
     }

@@ -164,7 +164,8 @@ fun SettingsScreen(
                 Text("家长中心", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
                 Text("识别服务、朗读语音、阅读设置和备份", fontSize = 13.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        }        Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
 
         Column(
             modifier = Modifier

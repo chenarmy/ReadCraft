@@ -4,6 +4,9 @@ import UIKit
 /// 内置背诵库解析缓存（只解析一次；全局变量而非 LocalStore 的静态属性，便于在后台队列读写）
 private var recitationPackCache: RecitationPack? = nil
 
+/// 本地数据的写入队列：串行，保证后写的一定覆盖先写的；配合原子替换，磁盘上不会出现写了一半的文件
+private let dbWriteQueue = DispatchQueue(label: "com.readcraft.app.dbwrite", qos: .utility)
+
 @MainActor
 final class LocalStore: ObservableObject {
     @Published private(set) var snapshot: LocalDatabaseSnapshot
@@ -21,69 +24,57 @@ final class LocalStore: ObservableObject {
         try? fm.createDirectory(at: imagesDir, withIntermediateDirectories: true)
         try? fm.createDirectory(at: audioDir, withIntermediateDirectories: true)
 
-        if let data = try? Data(contentsOf: dbURL),
-           let decoded = try? JSONDecoder().decode(LocalDatabaseSnapshot.self, from: data) {
+        var loaded: LocalDatabaseSnapshot? = nil
+        let fileExisted = fm.fileExists(atPath: dbURL.path)
+        if fileExisted, let data = try? Data(contentsOf: dbURL) {
+            loaded = try? JSONDecoder().decode(LocalDatabaseSnapshot.self, from: data)
+        }
+        if let decoded = loaded {
             self.snapshot = decoded
         } else {
-            let seeded = LocalStore.makeSeed()
-            self.snapshot = seeded
-            self.persist(seeded)
+            if fileExisted {
+                // 文件在却读不出来（损坏，或来自更新的版本）：把它挪到一旁保留，
+                // 绝不用空数据直接覆盖，家长还有机会把内容找回来
+                let backup = docs.appendingPathComponent("readcraft_db_unreadable_\(Int64(Date().timeIntervalSince1970)).json")
+                try? fm.moveItem(at: dbURL, to: backup)
+            }
+            let empty = LocalStore.makeSeed()
+            self.snapshot = empty
+            // 挪不开原文件时先不落盘，避免覆盖；之后任何一次改动都会把当前数据写进去
+            if !fm.fileExists(atPath: dbURL.path) {
+                self.persist(empty)
+            }
         }
         cleanupOrphanFiles()
     }
 
+    /// 全新安装的初始数据：v1.4 起不再内置示例文章，文章与作业都是空的，
+    /// 第一篇由首次引导带孩子去背诵库选
     private static func makeSeed() -> LocalDatabaseSnapshot {
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let demoEn = ArticleItem(
-            id: "art_demo_en",
-            title: "The Power of Deliberate Reading",
-            lang: "EN",
-            tag: "英语精读",
-            sourceType: "DeepSeek OCR · text_recognition",
-            content: "Deliberate reading is not merely moving your eyes across lines of text. When you read aloud and listen carefully for mistakes, your brain builds stronger memory pathways. Repeating difficult sentences turns hesitation into lasting fluency.\n\nShort daily sessions beat occasional marathons. Keep your voice steady and verify every correction until it feels natural.",
-            pages: [
-                "Deliberate reading is not merely moving your eyes across lines of text. When you read aloud and listen carefully for mistakes, your brain builds stronger memory pathways. Repeating difficult sentences turns hesitation into lasting fluency.",
-                "Short daily sessions beat occasional marathons. Keep your voice steady and verify every correction until it feels natural."
-            ],
-            status: "PRACTICING",
-            createdAt: now - 3600_000,
-            updatedAt: now - 1800_000,
-            pendingErrors: [
-                PendingReadingError(
-                    sentenceIndex: 0,
-                    pageIndex: 0,
-                    text: "Deliberate reading is not merely moving your eyes across lines of text.",
-                    summary: "漏读「merely」"
-                )
-            ]
-        )
-        let demoZh = ArticleItem(
-            id: "art_demo_zh",
-            title: "《岳阳楼记》名段背诵",
-            lang: "ZH",
-            tag: "古诗文",
-            sourceType: "拍照 · deepseek-flash",
-            content: "予观夫巴陵胜状，在洞庭一湖。衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。",
-            status: "PRACTICING",
-            createdAt: now - 7200_000,
-            updatedAt: now - 3600_000,
-            pendingErrors: [
-                PendingReadingError(
-                    sentenceIndex: 1,
-                    pageIndex: 0,
-                    text: "衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。",
-                    summary: "误读「汤 → 荡」 · 误读「阴 → 阳」"
-                )
-            ]
-        )
-        return LocalDatabaseSnapshot(articles: [demoEn, demoZh], homeworks: [], settings: AppSettings())
+        LocalDatabaseSnapshot()
     }
 
+    /// 编码与写盘都放到后台串行队列，不占主线程；每次写入用原子替换，不会出现半截文件
     private func persist(_ value: LocalDatabaseSnapshot) {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted]
-        if let data = try? encoder.encode(value) {
-            try? data.write(to: dbURL, options: .atomic)
+        let url = dbURL
+        dbWriteQueue.async {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted]
+            guard let data = try? encoder.encode(value) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// App 退到后台或即将退出时同步落盘一次：排队中的写入先写完，再写最新的一份，
+    /// 避免最后一次改动还没写完进程就结束了
+    func flushToDiskNow() {
+        let url = dbURL
+        let value = snapshot
+        dbWriteQueue.sync {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted]
+            guard let data = try? encoder.encode(value) else { return }
+            try? data.write(to: url, options: .atomic)
         }
     }
 

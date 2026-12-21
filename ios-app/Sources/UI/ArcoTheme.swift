@@ -2,66 +2,187 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+/// v1.4 配色（docs/design/v1.4-spec.md 第 7 节）：暖纸底、墨色文字、橙色主色。
+/// 卡片默认不描边，靠留白和柔和阴影分层。
 enum Arco {
-    static let primary = Color(red: 22/255, green: 93/255, blue: 255/255)
-    static let primaryLight = Color(red: 232/255, green: 243/255, blue: 255/255)
-    static let primaryBorder = Color(red: 190/255, green: 218/255, blue: 255/255)
+    private static func hex(_ v: UInt32) -> Color {
+        Color(
+            red: Double((v >> 16) & 0xFF) / 255.0,
+            green: Double((v >> 8) & 0xFF) / 255.0,
+            blue: Double(v & 0xFF) / 255.0
+        )
+    }
 
-    static let success = Color(red: 0/255, green: 180/255, blue: 42/255)
-    static let successLight = Color(red: 232/255, green: 255/255, blue: 234/255)
+    static let primary = hex(0xE2551B)
+    static let primaryLight = hex(0xFCE7D8)
+    static let primaryBorder = hex(0xF5C4A8)
 
-    static let warning = Color(red: 255/255, green: 125/255, blue: 0/255)
-    static let warningLight = Color(red: 255/255, green: 247/255, blue: 232/255)
+    static let success = hex(0x2E9E4F)
+    static let successLight = hex(0xE3F3E7)
+    /// 浅绿底上的深绿字
+    static let successDeep = hex(0x1E7A39)
 
-    static let danger = Color(red: 245/255, green: 63/255, blue: 63/255)
-    static let dangerLight = Color(red: 255/255, green: 236/255, blue: 232/255)
+    static let warning = hex(0xD97706)
+    static let warningLight = hex(0xFFF1DB)
+    /// 浅黄底上的深棕字
+    static let warningDeep = hex(0x9A4D00)
 
-    static let cyan = Color(red: 20/255, green: 201/255, blue: 201/255)
-    static let cyanLight = Color(red: 232/255, green: 255/255, blue: 251/255)
+    static let danger = hex(0xD93A3A)
+    static let dangerLight = hex(0xFBE3E1)
 
-    static let pageBg = Color(red: 242/255, green: 243/255, blue: 245/255)
-    static let fillSubtle = Color(red: 247/255, green: 248/255, blue: 250/255)
-    static let border = Color(red: 229/255, green: 230/255, blue: 235/255)
-    static let borderStrong = Color(red: 201/255, green: 205/255, blue: 212/255)
+    static let cyan = hex(0x0F8B8B)
+    static let cyanLight = hex(0xDDF3F1)
 
-    static let textPrimary = Color(red: 29/255, green: 33/255, blue: 41/255)
-    static let textSecondary = Color(red: 78/255, green: 89/255, blue: 105/255)
-    static let textMuted = Color(red: 134/255, green: 144/255, blue: 156/255)
+    static let review = hex(0x3D6FD6)
+    static let reviewLight = hex(0xE5EDFC)
+
+    /// 荧光笔：标出读错的地方
+    static let highlight = hex(0xFFE066)
+
+    static let pageBg = hex(0xF4EEE3)
+    static let cardBg = hex(0xFFFDF8)
+    static let fillSubtle = hex(0xF8F2E8)
+    static let border = hex(0xEADFCF)
+    static let borderStrong = hex(0xD6C9B6)
+
+    static let textPrimary = hex(0x2B2520)
+    static let textSecondary = hex(0x6E645B)
+    static let textMuted = hex(0x7D7368)
+
+    /// 卡片投影用的墨色（低透明度）
+    static let shadow = Color(red: 43 / 255.0, green: 37 / 255.0, blue: 32 / 255.0).opacity(0.10)
+
+    /// 诗文正文：系统楷体；找不到时系统会自动回退到默认字体
+    static func paperFont(_ size: CGFloat) -> Font {
+        .custom("Kaiti SC", size: size)
+    }
+
+    /// 今天任务卡用的主色渐变
+    static let todayGradient = LinearGradient(
+        colors: [hex(0xF07A3A), primary, hex(0xD0440E)],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    /// 可点区域的最小边长（规格 7：不小于 44pt）
+    static let minTapSize: CGFloat = 44
 }
 
+/// 卡片：默认不描边，靠留白和柔和阴影分层。
+/// 只有显式传入 borderColor（如错句卡的黄边 / 红边、已读准的绿边）时才画 1.5pt 边框。
 struct ArcoCard<Content: View>: View {
-    var borderColor: Color = Arco.border
-    var bgColor: Color = .white
+    var borderColor: Color? = nil
+    var bgColor: Color = Arco.cardBg
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             content()
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(bgColor)
-        .cornerRadius(12)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(bgColor)
+                .shadow(color: Arco.shadow, radius: 8, x: 0, y: 2)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(borderColor, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(borderColor ?? Color.clear, lineWidth: 1.5)
         )
     }
 }
 
+/// 小标签：底色 + 文字色
 struct ArcoTag: View {
     let text: String
-    var bg: Color = Arco.pageBg
+    var bg: Color = Arco.fillSubtle
     var fg: Color = Arco.textSecondary
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11, weight: .medium))
+            .font(.system(size: 13, weight: .medium))
             .foregroundColor(fg)
-            .padding(.horizontal, 7)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(bg)
-            .cornerRadius(4)
+            .background(bg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// 主按钮：整行宽、至少 52pt 高、圆角 16，一屏只放一个
+struct RcPrimaryButtonStyle: ButtonStyle {
+    var color: Color = Arco.primary
+    var textColor: Color = .white
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 17, weight: .bold))
+            .foregroundColor(textColor)
+            .lineLimit(1)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(color.opacity(configuration.isPressed ? 0.82 : 1))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// 次按钮：浅色底、同色字，至少 48pt 高
+struct RcSecondaryButtonStyle: ButtonStyle {
+    var color: Color = Arco.primary
+    var bg: Color = Arco.primaryLight
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundColor(color)
+            .lineLimit(1)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(bg.opacity(configuration.isPressed ? 0.7 : 1))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// 筛选用的胶囊标签：放在横向滚动容器里，高度不小于 44pt，不会挤压两边的元素
+struct RcChip: View {
+    let text: String
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(text)
+                .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                .foregroundColor(selected ? .white : Arco.textSecondary)
+                .lineLimit(1)
+                .padding(.horizontal, 16)
+                .frame(minHeight: Arco.minTapSize)
+                .background(selected ? Arco.primary : Arco.cardBg, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 小文字按钮（如「归档」「删除」「再测」）：字号 13，但可点区域高度不小于 44pt
+struct RcTextButton: View {
+    let title: String
+    var color: Color = Arco.primary
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(color)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: Arco.minTapSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -77,17 +198,16 @@ struct LoadMoreFooter: View {
             if hasMore {
                 Button(action: onLoadMore) {
                     Text("加载更多（已显示 \(shownCount) / \(total)）")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundColor(Arco.primary)
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(Color.white)
-                        .cornerRadius(8)
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Arco.border, lineWidth: 1))
+                        .frame(minHeight: Arco.minTapSize)
+                        .background(Arco.cardBg, in: Capsule())
                 }
+                .buttonStyle(.plain)
             } else if total > 0 {
-                Text("已加载全部共 \(total) 条记录")
-                    .font(.system(size: 12))
+                Text("已显示全部 \(total) 条")
+                    .font(.system(size: 13))
                     .foregroundColor(Arco.textMuted)
             }
             Spacer()
@@ -103,49 +223,91 @@ struct PageSwitcherBar: View {
     let onChange: (Int) -> Void
 
     var body: some View {
-        HStack {
+        HStack(spacing: 12) {
             Button(action: { if page > 1 { onChange(page - 1) } }) {
-                Text("上一页")
-                    .font(.system(size: 12, weight: .semibold))
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(page > 1 ? Arco.primary : Arco.borderStrong)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(page > 1 ? Arco.primaryLight : Arco.pageBg)
-                    .cornerRadius(6)
+                    .frame(width: Arco.minTapSize, height: Arco.minTapSize)
+                    .background(page > 1 ? Arco.primaryLight : Arco.fillSubtle, in: Circle())
             }
+            .buttonStyle(.plain)
             .disabled(page <= 1)
+            .accessibilityLabel("上一段")
 
-            Spacer()
             VStack(spacing: 2) {
-                Text("第 \(page) / \(totalPages) 页")
-                    .font(.system(size: 13, weight: .semibold))
+                Text("第 \(page) / \(totalPages) 段")
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Arco.textPrimary)
+                    .lineLimit(1)
                 if !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 10))
+                        .font(.system(size: 13))
                         .foregroundColor(Arco.textMuted)
+                        .lineLimit(1)
                 }
             }
-            Spacer()
+            .frame(maxWidth: .infinity)
 
             Button(action: { if page < totalPages { onChange(page + 1) } }) {
-                Text("下一页")
-                    .font(.system(size: 12, weight: .semibold))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(page < totalPages ? Arco.primary : Arco.borderStrong)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(page < totalPages ? Arco.primaryLight : Arco.pageBg)
-                    .cornerRadius(6)
+                    .frame(width: Arco.minTapSize, height: Arco.minTapSize)
+                    .background(page < totalPages ? Arco.primaryLight : Arco.fillSubtle, in: Circle())
             }
+            .buttonStyle(.plain)
             .disabled(page >= totalPages)
+            .accessibilityLabel("下一段")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color.white)
-        .cornerRadius(10)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Arco.border, lineWidth: 1))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Arco.cardBg, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .shadow(color: Arco.shadow, radius: 8, y: 2)
     }
 }
+
+// MARK: - 轻提示
+
+/// 代替 Android 的 Toast：顶部浮出一条提示，两秒多后自动消失，不打断操作
+struct RcToastModifier: ViewModifier {
+    @Binding var message: String?
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                if let msg = message {
+                    Text(msg)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(Arco.textPrimary)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .background(Arco.cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .shadow(color: Arco.shadow, radius: 10, y: 3)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .task {
+                            // 只收起自己这一条：期间若换成了新的提示，由新提示的 task 负责收起
+                            try? await Task.sleep(nanoseconds: 2_400_000_000)
+                            if message == msg { message = nil }
+                        }
+                        .onTapGesture { message = nil }
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: message)
+    }
+}
+
+extension View {
+    func rcToast(_ message: Binding<String?>) -> some View {
+        modifier(RcToastModifier(message: message))
+    }
+}
+
+// MARK: - 系统选择器
 
 struct CameraPickerView: UIViewControllerRepresentable {
     var sourceType: UIImagePickerController.SourceType = .camera
@@ -220,12 +382,12 @@ struct ImageCropperSheet: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            VStack(spacing: 3) {
+            VStack(spacing: 4) {
                 Text("框选识别区域")
                     .font(.system(size: 16, weight: .bold))
                     .foregroundColor(.white)
-                Text("拖动四角缩放或拖动框体移动，亦可使用快捷预设")
-                    .font(.system(size: 11))
+                Text("拖动四角缩放或拖动框体移动，也可以用下方的快捷范围")
+                    .font(.system(size: 13))
                     .foregroundColor(Color(white: 0.78))
             }
             .padding(.top, 16)
@@ -310,52 +472,54 @@ struct ImageCropperSheet: View {
             }
             .padding(.horizontal, 16)
 
-            HStack(spacing: 6) {
-                ForEach([("free", "默认"), ("topHalf", "上半页"), ("bottomHalf", "下半页"), ("centerBand", "中段"), ("full", "整页")], id: \.0) { item in
-                    Button(action: { cropRect = CropRectPct.preset(item.0) }) {
-                        Text(item.1)
-                            .font(.system(size: 11))
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                            .background(Color.white.opacity(0.15))
-                            .cornerRadius(6)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([("free", "默认"), ("topHalf", "上半页"), ("bottomHalf", "下半页"), ("centerBand", "中段"), ("full", "整页")], id: \.0) { item in
+                        Button(action: { cropRect = CropRectPct.preset(item.0) }) {
+                            Text(item.1)
+                                .font(.system(size: 13))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: Arco.minTapSize)
+                                .background(Color.white.opacity(0.15), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
             .padding(.horizontal, 14)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Button(action: onCancel) {
                     Text("取消")
-                        .font(.system(size: 13))
+                        .font(.system(size: 15))
                         .foregroundColor(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                        .background(Color.white.opacity(0.15))
-                        .cornerRadius(8)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: Arco.minTapSize)
+                        .background(Color.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
+                .buttonStyle(.plain)
                 Button(action: { onConfirm(image) }) {
                     Text("整图识别")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(Arco.primaryBorder)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                        .background(Arco.primary.opacity(0.25))
-                        .cornerRadius(8)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: Arco.minTapSize)
+                        .background(Arco.primary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
+                .buttonStyle(.plain)
                 Button(action: { onConfirm(image.cropped(to: cropRect)) }) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 6) {
                         Image(systemName: "checkmark")
                         Text("裁剪并识别")
                     }
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(Arco.primary)
-                    .cornerRadius(8)
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity, minHeight: Arco.minTapSize)
+                    .background(Arco.primary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 22)

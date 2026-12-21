@@ -146,8 +146,19 @@ enum ReadingDiffEngine {
         return counts
     }
 
+    /// 课本文本常用弯引号（it’s、‘hello’）和不换行连字符：分词前统一成直引号和普通连字符，
+    /// 否则同一个词会因为引号写法不同被判成读错（与 Android 端 tokenize 的处理一致）
+    private static func normalizeQuotes(_ text: String) -> String {
+        text.replacingOccurrences(of: "\u{2019}", with: "'") // ’
+            .replacingOccurrences(of: "\u{2018}", with: "'") // ‘
+            .replacingOccurrences(of: "\u{201B}", with: "'") // ‛
+            .replacingOccurrences(of: "\u{FF40}", with: "'") // ｀
+            .replacingOccurrences(of: "\u{2011}", with: "-") // ‑
+            .replacingOccurrences(of: "\u{2010}", with: "-") // ‐
+    }
+
     private static func tokenize(_ text: String) -> [Token] {
-        let chars = Array(text)
+        let chars = Array(normalizeQuotes(text))
         var tokens: [Token] = []
         var i = 0
         while i < chars.count {

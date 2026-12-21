@@ -153,11 +153,21 @@ object HomeAgenda {
             m.groupValues[1].split("→").firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
         }.toList()
 
-    /** 遮盖按钮循环：看原文 → 遮住原文 → 看首字 → 看原文 */
+    /** 遮盖按钮循环：看原文 → 遮住原文（全遮）→ 看首字 → 看原文 */
     fun maskActionLabel(maskMode: Int): String = when (maskMode % 3) {
         0 -> "遮住原文"
         1 -> "看首字"
         else -> "看原文"
+    }
+
+    /**
+     * 遮盖状态下每个句子的显示。maskMode：0 看原文；1 全遮（一串实心块）；2 首字提示。
+     * 和 [maskActionLabel] 的循环严格对应：按下「遮住原文」进入 1，按下「看首字」进入 2，按下「看原文」回到 0。
+     */
+    fun maskedSentence(sentence: String, maskMode: Int): String = when (maskMode % 3) {
+        1 -> "████████████"
+        2 -> sentence.take(2) + " ████████…"
+        else -> sentence
     }
 
     /** 篇目副标题里的语种名 */
