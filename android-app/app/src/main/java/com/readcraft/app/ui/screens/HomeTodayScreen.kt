@@ -255,7 +255,10 @@ private fun TodayCard(
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("今日任务", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.95f))
-            Text("$doneCount / ${tasks.size}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            // 没有任务时不显示「0 / 0」
+            if (tasks.isNotEmpty()) {
+                Text("$doneCount / ${tasks.size}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            }
         }
         Spacer(Modifier.height(8.dp))
         val title = when {
@@ -276,14 +279,15 @@ private fun TodayCard(
         val subtitle = when {
             tasks.isEmpty() -> "从背诵库挑一篇，或者让爸爸妈妈加一篇"
             focus == null -> "明天再来复习一遍，会记得更牢"
-            else -> HomeAgenda.taskSubtitle(focus.article, settings, focus.minutes)
+            else -> HomeAgenda.taskSubtitle(focus.article, settings, focus.minutes, focus.reviewDue)
         }
         Text(subtitle, fontSize = 14.sp, lineHeight = 20.sp, color = Color.White.copy(alpha = 0.92f), modifier = Modifier.padding(top = 6.dp))
 
         if (tasks.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                tasks.take(HomeAgenda.MAX_TASKS_SHOWN).forEach { task ->
+                // 已完成的排在前面画，进度一眼可见（没完成的仍然排在任务列表前面）
+                tasks.sortedByDescending { it.doneToday }.take(HomeAgenda.MAX_TASKS_SHOWN).forEach { task ->
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -338,7 +342,8 @@ private fun ArticleRow(
     Box(modifier = Modifier.fillMaxWidth()) {
         ArcoCard(modifier = Modifier.padding(start = 5.dp), onClick = onClick) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                // 标题和右侧状态各占一列，中间留 14dp，长标题省略也不会贴到状态文字上
+                Column(modifier = Modifier.weight(1f).padding(end = 14.dp)) {
                     Text(
                         article.title,
                         fontFamily = ReadingFontFamily,
@@ -430,6 +435,7 @@ private fun EmptyHome(onPick: () -> Unit, onCapture: () -> Unit) {
             Spacer(Modifier.height(18.dp))
             Button(
                 onClick = onPick,
+                modifier = Modifier.width(260.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
                 contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp)
@@ -437,6 +443,7 @@ private fun EmptyHome(onPick: () -> Unit, onCapture: () -> Unit) {
             Spacer(Modifier.height(4.dp))
             OutlinedButton(
                 onClick = onCapture,
+                modifier = Modifier.width(260.dp),
                 shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp)
             ) { Text("拍照或粘贴", fontSize = 15.sp) }

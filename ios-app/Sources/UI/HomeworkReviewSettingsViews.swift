@@ -627,6 +627,7 @@ struct ParentCenterView: View {
     @State private var showAlert: Bool = false
     @State private var showImportPicker: Bool = false
     @State private var showZhipu: Bool = false
+    @State private var showServiceAdvanced: Bool = false
     @State private var ttsPreviewPlayer = TtsPronunciationPlayer()
     @State private var ttsPreviewActive: Bool = false
     @State private var ttsPreviewLoading: Bool = false
@@ -712,17 +713,20 @@ struct ParentCenterView: View {
                 .font(.system(size: 13))
                 .lineSpacing(4)
                 .foregroundColor(Arco.textSecondary)
-            SecureField("API Key", text: $settings.deepseek.apiKey)
-            TextField("服务地址（一般不用改）", text: $settings.deepseek.baseUrl)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-            TextField("多模态模型", text: $settings.deepseek.visionModel)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            TextField("点评用的模型", text: $settings.deepseek.textModel)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+            // 家长第一眼只需要填 API Key；服务地址和模型名一般不用改，收进「高级设置」
+            SecureField("API Key（只存在这台设备上）", text: $settings.deepseek.apiKey)
+            DisclosureGroup("高级设置", isExpanded: $showServiceAdvanced) {
+                TextField("服务地址（一般不用改）", text: $settings.deepseek.baseUrl)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                TextField("看图用的模型", text: $settings.deepseek.visionModel)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("点评用的模型", text: $settings.deepseek.textModel)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
             Button(action: { test("deepseek") }) {
                 Label(testingProvider == "deepseek" ? "测试中…" : "测试", systemImage: "bolt")
             }
@@ -751,10 +755,10 @@ struct ParentCenterView: View {
                 }
                 .pickerStyle(.segmented)
                 SecureField("智谱 API Key", text: $settings.zhipu.apiKey)
-                TextField("文本模型", text: $settings.zhipu.textModel)
+                TextField("点评用的模型", text: $settings.zhipu.textModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                TextField("视觉模型", text: $settings.zhipu.visionModel)
+                TextField("看图用的模型", text: $settings.zhipu.visionModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 Button(action: { test("zhipu") }) {

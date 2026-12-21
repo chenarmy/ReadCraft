@@ -857,7 +857,9 @@ private fun ReadBody(
                 fontFamily = ReadingFontFamily,
                 fontSize = fontSizeSp.sp,
                 lineHeight = (fontSizeSp * 1.8f).sp,
-                color = ArcoColors.TextPrimary
+                color = ArcoColors.TextPrimary,
+                // 诗按行居中，像课本；长句散文靠左
+                textAlign = if (HomeAgenda.isVerse(curBlock.text)) TextAlign.Center else TextAlign.Unspecified
             )
             if (maskMode != 0) {
                 Spacer(Modifier.height(22.dp))

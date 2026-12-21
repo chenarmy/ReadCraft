@@ -88,8 +88,10 @@ enum HomeAgenda {
         return "继续背「\(t)」"
     }
 
-    /// 任务卡副标题：还有几句没读准，或还差几段
-    static func taskSubtitle(article: ArticleItem, settings: AppSettings, minutes: Int) -> String {
+    /// 任务卡副标题：到期复习说「复习一遍」，其余说还差几句或几段
+    static func taskSubtitle(article: ArticleItem, settings: AppSettings, minutes: Int, reviewDue: Bool = false) -> String {
+        // 到期复习的任务：「还差几段」会让人以为没背过，换成「复习一遍」
+        if reviewDue { return "今天复习一遍，大约 \(minutes) 分钟" }
         let pending = article.pendingErrors.filter { !$0.resolved }.count
         if pending > 0 { return "还有 \(pending) 句没读准，大约 \(minutes) 分钟" }
         let pages = PaginationEngine.buildArticlePages(content: article.content, explicitPages: article.pages, sentencesPerPage: settings.sentencesPerPage)
@@ -183,6 +185,15 @@ enum HomeAgenda {
         case "MIXED": return "中英混合"
         default: return "中文"
         }
+    }
+
+    /// 是不是诗：不止一行，且每一行都不长（不超过 40 个字）。诗按行居中排，像课本；长句散文靠左。
+    static func isVerse(_ text: String) -> Bool {
+        let lines = text
+            .split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return lines.count >= 2 && lines.allSatisfy { $0.count <= 40 }
     }
 
     /// 正则第 1 个捕获组；不用 String.Index 与 NSRange 互转，避免中文被截断

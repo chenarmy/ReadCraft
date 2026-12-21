@@ -77,8 +77,19 @@ class V14ExperienceTest {
         assertEquals("还有 2 句没读准，大约 1 分钟", HomeAgenda.taskSubtitle(withErrors, settings, 1))
         val twoSegmentsLeft = article("s")
         assertEquals("还差 2 段，大约 1 分钟", HomeAgenda.taskSubtitle(twoSegmentsLeft, settings, 1))
+        // 到期复习的任务不说「还差几段」
+        assertEquals("今天复习一遍，大约 1 分钟", HomeAgenda.taskSubtitle(twoSegmentsLeft, settings, 1, reviewDue = true))
         assertEquals("继续背《静夜思》", HomeAgenda.displayTitle(article("静夜思")))
         assertEquals("继续背「Sonnet 18」", HomeAgenda.displayTitle(article("Sonnet 18").copy(title = "Sonnet 18")))
+    }
+
+    @Test
+    fun isVerse_centresShortLinesButNotProse() {
+        assertTrue(HomeAgenda.isVerse("床前明月光，疑是地上霜。\n举头望明月，低头思故乡。"))
+        assertTrue(HomeAgenda.isVerse("Shall I compare thee to a summer's day?\nThou art more lovely and more temperate:"))
+        // 只有一行的不算诗；有一行很长的散文靠左
+        assertFalse(HomeAgenda.isVerse("只有一句。"))
+        assertFalse(HomeAgenda.isVerse("短句。\n" + "很长".repeat(30) + "。"))
     }
 
     @Test

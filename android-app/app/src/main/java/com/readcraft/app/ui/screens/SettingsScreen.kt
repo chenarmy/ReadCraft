@@ -184,15 +184,7 @@ fun SettingsScreen(
                     }
                     TestChipButton(isTesting = testingKey == "deepseek") { testProvider("deepseek") }
                 }
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = settings.deepseek.baseUrl,
-                    onValueChange = { settings = settings.copy(deepseek = settings.deepseek.copy(baseUrl = it)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("服务地址（一般不用改）") }
-                )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = settings.deepseek.apiKey,
                     onValueChange = { settings = settings.copy(deepseek = settings.deepseek.copy(apiKey = it)) },
@@ -201,24 +193,44 @@ fun SettingsScreen(
                     visualTransformation = PasswordVisualTransformation(),
                     label = { Text("API Key（只存在这台设备上）") }
                 )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 服务地址和模型名一般不用改：收进「高级设置」，家长第一眼只需要填 API Key
+                var showAdvanced by remember { mutableStateOf(false) }
+                Text(
+                    if (showAdvanced) "收起高级设置" else "高级设置",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = ArcoColors.TextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showAdvanced = !showAdvanced }
+                        .padding(top = 14.dp, bottom = 14.dp)
+                )
+                if (showAdvanced) {
                     OutlinedTextField(
-                        value = settings.deepseek.visionModel,
-                        onValueChange = { settings = settings.copy(deepseek = settings.deepseek.copy(visionModel = it)) },
-                        modifier = Modifier.weight(1f),
+                        value = settings.deepseek.baseUrl,
+                        onValueChange = { settings = settings.copy(deepseek = settings.deepseek.copy(baseUrl = it)) },
+                        modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("多模态模型") }
+                        label = { Text("服务地址（一般不用改）") }
                     )
-                    OutlinedTextField(
-                        value = settings.deepseek.textModel,
-                        onValueChange = { settings = settings.copy(deepseek = settings.deepseek.copy(textModel = it)) },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text("点评用的模型") }
-                    )
-                }
-            }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = settings.deepseek.visionModel,
+                            onValueChange = { settings = settings.copy(deepseek = settings.deepseek.copy(visionModel = it)) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("看图用的模型") }
+                        )
+                        OutlinedTextField(
+                            value = settings.deepseek.textModel,
+                            onValueChange = { settings = settings.copy(deepseek = settings.deepseek.copy(textModel = it)) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("点评用的模型") }
+                        )
+                    }
+                }            }
 
             // Zhipu GLM Coding Plan Profile
             ArcoCard {
@@ -270,14 +282,14 @@ fun SettingsScreen(
                         onValueChange = { settings = settings.copy(zhipu = settings.zhipu.copy(textModel = it)) },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        label = { Text("文本模型") }
+                        label = { Text("点评用的模型") }
                     )
                     OutlinedTextField(
                         value = settings.zhipu.visionModel,
                         onValueChange = { settings = settings.copy(zhipu = settings.zhipu.copy(visionModel = it)) },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        label = { Text("视觉模型") }
+                        label = { Text("看图用的模型") }
                     )
                 }
             }

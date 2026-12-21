@@ -83,7 +83,9 @@ object HomeAgenda {
     }
 
     /** 任务卡副标题：还有几句没读准，或还差几段 */
-    fun taskSubtitle(article: ArticleItem, settings: AppSettings, minutes: Int): String {
+    fun taskSubtitle(article: ArticleItem, settings: AppSettings, minutes: Int, reviewDue: Boolean = false): String {
+        // 到期复习的任务：「还差几段」会让人以为没背过，换成「复习一遍」
+        if (reviewDue) return "今天复习一遍，大约 $minutes 分钟"
         val pending = article.pendingErrors.count { !it.resolved }
         if (pending > 0) return "还有 $pending 句没读准，大约 $minutes 分钟"
         val pages = PaginationEngine.buildArticlePages(article.content, article.pages, settings.sentencesPerPage)
@@ -168,6 +170,14 @@ object HomeAgenda {
         1 -> "████████████"
         2 -> sentence.take(2) + " ████████…"
         else -> sentence
+    }
+
+    /**
+     * 是不是诗：不止一行，且每一行都不长（不超过 40 个字）。诗按行居中排，像课本；长句散文靠左。
+     */
+    fun isVerse(text: String): Boolean {
+        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        return lines.size >= 2 && lines.all { it.length <= 40 }
     }
 
     /** 篇目副标题里的语种名 */

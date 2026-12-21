@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # 在 Android 模拟器里走一遍 App 的主要页面并截图，供人工检查间距、层次和有没有重叠。
-# 由 .github/workflows/android-screens.yml 调用（workflow_dispatch），截图输出到 tools/ui-check/out/。
+# 由 .github/workflows/android-screens.yml 调用，截图输出到 tools/ui-check/out/。
 #
 # 点击全靠「按文字找节点」：读取 uiautomator 导出的界面树，找到文字所在的节点，点它的中心。
-# 这样不依赖写死的坐标，界面改了也不用改脚本。
+# 这样不依赖写死的坐标，界面改了也不用改脚本；只有底部 Tab 额外给了坐标兜底。
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/tools/ui-check/out"
@@ -19,66 +19,88 @@ shot() {
   log "shot $1"
 }
 
-# 按文字或 content-desc 点击。$1=文字（精确匹配）$2=第几个匹配（从 1 开始；-1 表示最后一个，用来点底部 Tab）$3=等待秒数
-# 返回码非 0 表示没找到，调用方决定是否继续。
-tap_text() {
-  python3 - "$1" "${2:-1}" <<'PY'
-import re, subprocess, sys, time
-want, occ = sys.argv[1], int(sys.argv[2])
-xml = ''
-for attempt in range(6):
-    subprocess.run(['adb', 'shell', 'uiautomator', 'dump', '/sdcard/ui.xml'], capture_output=True)
-    xml = subprocess.run(['adb', 'shell', 'cat', '/sdcard/ui.xml'], capture_output=True, text=True).stdout
-    if xml.strip().startswith('<?xml'):
-        break
-    time.sleep(1)
+# 导出当前界面树到标准输出。先删旧文件，避免读到上一屏的内容；界面没静止时 dump 会失败，重试几次。
+dump_xml() {
+  adb shell rm -f /sdcard/ui.xml
+  for attempt in 1 2 3 4 5 6 7 8; do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+    if adb shell "[ -s /sdcard/ui.xml ]" 2>/dev/null; then
+      adb shell cat /sdcard/ui.xml
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+# 点击辅助程序：从标准输出读界面树，按文字 / 前缀找节点并点击
+TAP_PY="$ROOT/tools/ui-check/_tap.py"
+cat > "$TAP_PY" <<'PY'
+import re, subprocess, sys
+mode, want = sys.argv[1], sys.argv[2]
+occ = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+xml = sys.stdin.read()
 nodes = re.findall(r'<node [^>]*>', xml)
-def match(n, key):
-    return re.search(r'%s="%s"' % (key, re.escape(want)), n) is not None
-hits = [n for n in nodes if match(n, 'text') or match(n, 'content-desc')]
-if not hits:
-    print('NOT FOUND:', want)
-    sys.exit(1)
-node = hits[occ - 1] if occ > 0 else hits[occ]
-m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
-x1, y1, x2, y2 = map(int, m.groups())
-subprocess.run(['adb', 'shell', 'input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2)])
+def attr(n, key):
+    m = re.search(r'%s="([^"]*)"' % key, n)
+    return m.group(1) if m else None
+def match(n):
+    return attr(n, 'text') == want or attr(n, 'content-desc') == want
+if mode == 'text':
+    hits = [n for n in nodes if match(n)]
+    if not hits:
+        print('NOT FOUND:', want)
+    else:
+        node = hits[occ - 1] if occ > 0 else hits[occ]
+        x1, y1, x2, y2 = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node).groups())
+        subprocess.run(['adb', 'shell', 'input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2)])
+        sys.exit(0)
+elif mode == 'prefix':
+    for n in nodes:
+        t = attr(n, 'text') or ''
+        if t.startswith(want):
+            x1, y1, x2, y2 = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n).groups())
+            subprocess.run(['adb', 'shell', 'input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2)])
+            sys.exit(0)
+    print('NOT FOUND prefix:', want)
+elif mode == 'has':
+    sys.exit(0 if any(match(n) for n in nodes) else 1)
+# 没找到时把当前屏幕上的文字打出来，方便排查走到了哪一屏
+seen = []
+for n in nodes:
+    t = attr(n, 'text') or attr(n, 'content-desc')
+    if t and t not in seen:
+        seen.append(t)
+print('ON SCREEN:', ' | '.join(seen[:40]))
+sys.exit(1)
 PY
+
+# 按文字或 content-desc 点击。$1=文字（精确匹配）$2=第几个匹配（从 1 开始；-1 表示最后一个，用来点底部 Tab）$3=点击后等待秒数
+tap_text() {
+  dump_xml | python3 "$TAP_PY" text "$1" "${2:-1}"
   sleep "${3:-1}"
 }
 
 # 第一个文字以某个前缀开头的节点（比如篇目列表里的第一张卡）
 tap_prefix() {
-  python3 - "$1" <<'PY'
-import re, subprocess, sys, time
-prefix = sys.argv[1]
-for attempt in range(6):
-    subprocess.run(['adb', 'shell', 'uiautomator', 'dump', '/sdcard/ui.xml'], capture_output=True)
-    xml = subprocess.run(['adb', 'shell', 'cat', '/sdcard/ui.xml'], capture_output=True, text=True).stdout
-    if xml.strip().startswith('<?xml'):
-        break
-    time.sleep(1)
-for n in re.findall(r'<node [^>]*>', xml):
-    m = re.search(r'text="([^"]*)"', n)
-    if m and m.group(1).startswith(prefix):
-        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)
-        x1, y1, x2, y2 = map(int, b.groups())
-        subprocess.run(['adb', 'shell', 'input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2)])
-        sys.exit(0)
-print('NOT FOUND prefix:', prefix)
-sys.exit(1)
-PY
+  dump_xml | python3 "$TAP_PY" prefix "$1"
   sleep 2
 }
 
 has_text() {
-  python3 - "$1" <<'PY'
-import re, subprocess, sys
-subprocess.run(['adb', 'shell', 'uiautomator', 'dump', '/sdcard/ui.xml'], capture_output=True)
-xml = subprocess.run(['adb', 'shell', 'cat', '/sdcard/ui.xml'], capture_output=True, text=True).stdout
-sys.exit(0 if ('text="%s"' % sys.argv[1]) in xml or ('content-desc="%s"' % sys.argv[1]) in xml else 1)
-PY
+  dump_xml | python3 "$TAP_PY" has "$1" >/dev/null 2>&1
 }
+
+tap_xy() {
+  adb shell input tap "$1" "$2"
+  sleep 2
+}
+
+# 底部三个 Tab（1080×2280）。先用文字找，找不到时按坐标兜底
+TAB_Y=2040
+tab_today() { tap_text "今日" -1 2 || tap_xy 180 "$TAB_Y"; }
+tab_homework() { tap_text "作业检查" -1 2 || tap_xy 540 "$TAB_Y"; }
+tab_review() { tap_text "复习本" -1 2 || tap_xy 900 "$TAB_Y"; }
 
 # 把一份现成的数据文件写进 App 的私有目录（debug 包才能 run-as），用来展示需要历史数据的页面。
 # 文件里的 __NOW_*__ 占位符替换成相对当前时间的真实时间戳。
@@ -93,6 +115,7 @@ seed_db() {
       -e "s/__NOW_MINUS_2D_MS__/$((now_ms - 172800000))/g" \
       -e "s/__NOW_MINUS_3D_MS__/$((now_ms - 259200000))/g" \
       -e "s/__NOW_MINUS_5D_MS__/$((now_ms - 432000000))/g" \
+      -e "s/__NOW_MINUS_6D_MS__/$((now_ms - 518400000))/g" \
       -e "s/__NOW_MINUS_7D_MS__/$((now_ms - 604800000))/g" \
       -e "s/__NOW_MINUS_10D_MS__/$((now_ms - 864000000))/g" \
       "$1" | adb exec-in run-as "$PKG" sh -c 'cat > files/readcraft_db.json'
@@ -122,7 +145,7 @@ adb shell wm size 1080x2280
 launch
 shot 01-onboarding-step1 5
 tap_text "我是家长，先设置" && shot 02-onboarding-step2
-tap_text "去配置" && { shot 03-onboarding-settings; tap_text "返回" 1 1; }
+tap_text "去配置" 1 2 && { shot 03-onboarding-settings; tap_text "高级设置" 1 1; shot 03b-onboarding-settings-advanced; tap_text "返回"; }
 tap_text "先跳过" && shot 04-onboarding-step3
 tap_text "完成" 1 2
 
@@ -135,59 +158,79 @@ shot 06-library-list 2
 tap_prefix "《"
 shot 07-library-preview 2
 tap_text "导入并开始背诵" 1 4
+log "after import: $(dump_xml | python3 "$TAP_PY" text '__probe__' 2>&1 | tail -n 1)"
 
 # ---------- 4. 朗读页：背诵态三种遮盖 ----------
 shot 08-practice-read 2
 tap_text "遮住原文" && shot 09-practice-masked
 tap_text "看首字" && shot 10-practice-first-char
-tap_text "看原文" || true
+tap_text "看原文"
 
 # ---------- 5. 更多菜单、字号、朗读记录 ----------
 tap_text "更多" && shot 11-practice-more
-tap_text "关闭" || true
-tap_text "字号" && { shot 12-practice-font; tap_text "大一些"; tap_text "大一些"; shot 13-practice-font-large; tap_text "好了"; }
-tap_text "更多" && { tap_text "朗读记录" && shot 14-history-empty; tap_text "关闭" 1 1; }
+tap_text "关闭"
+tap_text "字号" 1 1 && { shot 12-practice-font; tap_text "大一些"; tap_text "大一些"; shot 13-practice-font-large; tap_text "好了"; }
+tap_text "更多" && { tap_text "朗读记录" && shot 14-history-empty; tap_text "关闭" || adb shell input keyevent 4; }
 adb shell input keyevent 4
 sleep 1
 
-# ---------- 6. 今日：有一篇 ----------
+# ---------- 6. 今日：有一篇；另外两个 Tab；家长中心 ----------
 shot 15-today-one 2
-tap_text "作业检查" 1 1 && shot 16-homework
-tap_text "复习本" 1 1 && shot 17-review-empty
-tap_text "今日" -1 2
-tap_text "家长中心" 1 1 && { shot 18-parent-center; adb shell input swipe 540 1800 540 600 400; shot 19-parent-center-scrolled; adb shell input swipe 540 600 540 1800 400; tap_text "返回"; }
+tab_homework && shot 16-homework
+tab_review && shot 17-review-empty
+tab_today
+tap_text "家长中心" 1 1 && {
+  shot 18-parent-center
+  adb shell input swipe 540 1800 540 600 400
+  shot 19-parent-center-scrolled
+  adb shell input swipe 540 600 540 1800 400
+  tap_text "阅读设置" 1 1 || true
+  adb shell input swipe 540 1800 540 500 400
+  shot 19b-parent-center-reading
+  tap_text "返回" || adb shell input keyevent 4
+}
 
-# ---------- 7. 带历史数据的页面：错句、结果态、逐字对照 ----------
+# ---------- 7. 带历史数据的页面：错句、结果态、逐字对照、朗读记录、过关的结果卡 ----------
 seed_db "$ROOT/tools/ui-check/seed-result.json"
 launch
 shot 20-today-with-errors 2
 tap_text "《静夜思》·李白" 1 3
 shot 21-practice-pending 2
-tap_text "去练一句" 1 1 || tap_text "《静夜思》·李白" 1 2
+tap_text "去练一句" 1 1
 shot 22-result 2
-tap_text "展开" 1 1 && shot 23-result-details 2
-adb shell input swipe 540 1700 540 700 400
-shot 24-result-scrolled
+adb shell input swipe 540 1700 540 900 400
+shot 22b-result-errors
+tap_text "展开" 1 2 && shot 23-result-details 2
+adb shell input swipe 540 1800 540 700 400
+shot 24-result-scrolled 1
+tap_text "更多" && { tap_text "朗读记录" 1 1; shot 26-history 2; tap_prefix "第 1 段" || true; shot 27-history-detail 2; tap_text "关闭" || adb shell input keyevent 4; tap_text "关闭" || adb shell input keyevent 4; }
 adb shell input keyevent 4
 sleep 1
-tap_text "复习本" 1 1 && shot 25-review-with-errors
-tap_text "今日" -1 2
+tab_review && shot 25-review-with-errors
+tab_today
+
+# 读得很准的篇目：从「更多」进结果态，看绿色结论卡
+tap_text "《悯农》·李绅" 1 2 || true
+tap_text "更多" && { tap_text "逐字对照" 1 1; shot 28-result-passed 2; }
 
 # ---------- 8. 长标题、很多段、大字号：最容易挤在一起的情况 ----------
 seed_db "$ROOT/tools/ui-check/seed-stress.json"
 launch
 shot 30-stress-long-title 2
-tap_prefix "《" || true
+tap_prefix "《"
 shot 31-stress-practice 2
-tap_text "下一段" 1 1 || true
+tap_text "下一段" 1 1
 shot 32-stress-segment-switcher
+tap_text "遮住原文" && shot 32b-stress-masked
 adb shell input keyevent 4
 adb shell settings put system font_scale 1.3
 launch
 shot 33-stress-large-font-today 2
-tap_prefix "《" || true
+tap_prefix "《"
 shot 34-stress-large-font-practice
+tap_text "更多" && { shot 35-stress-large-font-more; tap_text "关闭" || adb shell input keyevent 4; }
 adb shell settings put system font_scale 1.0
 
+rm -f "$TAP_PY"
 log "done: $(ls "$OUT" | wc -l) screenshots"
 ls -la "$OUT"

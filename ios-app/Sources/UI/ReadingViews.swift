@@ -278,10 +278,11 @@ private struct TodayTaskCard: View {
         return "今天的任务都完成啦"
     }
 
-    /// 全部完成或没有任务时省略副标题
+    /// 副标题：到期复习说「复习一遍」，其余说还差几句或几段；全部完成、没有任务时给一句引导
     private var subtitle: String {
-        guard let f = focus else { return "" }
-        return HomeAgenda.taskSubtitle(article: f.article, settings: settings, minutes: f.minutes)
+        if tasks.isEmpty { return "从背诵库挑一篇，或者让爸爸妈妈加一篇" }
+        guard let f = focus else { return "明天再来复习一遍，会记得更牢" }
+        return HomeAgenda.taskSubtitle(article: f.article, settings: settings, minutes: f.minutes, reviewDue: f.reviewDue)
     }
 
     var body: some View {
@@ -291,9 +292,12 @@ private struct TodayTaskCard: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(Color.white.opacity(0.95))
                 Spacer()
-                Text("\(doneCount) / \(tasks.count)")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.white)
+                // 没有任务时不显示「0 / 0」
+                if !tasks.isEmpty {
+                    Text("\(doneCount) / \(tasks.count)")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                }
             }
             .padding(.bottom, 8)
 
@@ -319,7 +323,9 @@ private struct TodayTaskCard: View {
 
             if !tasks.isEmpty {
                 HStack(spacing: 6) {
-                    ForEach(Array(tasks.prefix(HomeAgenda.maxTasksShown).enumerated()), id: \.offset) { _, task in
+                    // 已完成的排在前面画，进度一眼可见（任务列表本身的顺序不变）
+                    let ordered = tasks.filter { $0.doneToday } + tasks.filter { !$0.doneToday }
+                    ForEach(Array(ordered.prefix(HomeAgenda.maxTasksShown).enumerated()), id: \.offset) { _, task in
                         Capsule()
                             .fill(Color.white.opacity(task.doneToday ? 1 : 0.35))
                             .frame(height: 8)
@@ -330,8 +336,9 @@ private struct TodayTaskCard: View {
                 .accessibilityHidden(true)
             }
 
+            // 任务都完成时按钮变成「再读一遍」，打开排在最前的一篇；不能出现按下去没反应的按钮
             Button(action: tasks.isEmpty ? onPick : onStart) {
-                Text(tasks.isEmpty ? "去挑一篇" : "开始背诵")
+                Text(tasks.isEmpty ? "去挑一篇" : (focus == nil ? "再读一遍" : "开始背诵"))
             }
             .buttonStyle(RcPrimaryButtonStyle(color: .white, textColor: Arco.primary))
             .padding(.top, 18)
@@ -1418,15 +1425,17 @@ struct ArticlePracticeView: View {
         }.joined(separator: "\n")
     }
 
-    /// 一张「课本纸」：正文是这一屏最大的字，行距约为字号的 1.8 倍
+    /// 一张「课本纸」：正文是这一屏最大的字，行距约为字号的 1.8 倍。诗按行居中，像课本；长句散文靠左。
     private func paperCard(block: ArticlePageBlock, fontSize: Int) -> some View {
-        VStack(alignment: .leading, spacing: 22) {
+        let centered = HomeAgenda.isVerse(block.text)
+        return VStack(alignment: centered ? .center : .leading, spacing: 22) {
             Text(maskedText(block))
                 .font(Arco.paperFont(CGFloat(fontSize)))
                 .lineSpacing(CGFloat(fontSize) * 0.6)
                 .foregroundColor(Arco.textPrimary)
+                .multilineTextAlignment(centered ? .center : .leading)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
             if maskMode != 0 {
                 Text("按住偷看原文")
                     .font(.system(size: 14, weight: .medium))

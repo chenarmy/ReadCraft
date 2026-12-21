@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +58,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.readcraft.app.data.LocalStoreRepository
 import com.readcraft.app.data.RecitationPackLoader
+import com.readcraft.app.domain.HomeAgenda
 import com.readcraft.app.domain.PaginationEngine
 import com.readcraft.app.domain.RecitationLibrary
 import com.readcraft.app.model.LibraryItem
@@ -65,6 +67,7 @@ import com.readcraft.app.model.RecitationPack
 import com.readcraft.app.ui.components.ArcoCard
 import com.readcraft.app.ui.components.ArcoTag
 import com.readcraft.app.ui.theme.ArcoColors
+import com.readcraft.app.ui.theme.ReadingFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -470,7 +473,14 @@ private fun LibraryPreviewPane(
                 Spacer(Modifier.height(6.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.PageBg))
                 Spacer(Modifier.height(8.dp))
-                Text(item.text, fontSize = 15.sp, lineHeight = 27.sp, color = ArcoColors.TextPrimary)
+                Text(
+                    item.text,
+                    fontFamily = ReadingFontFamily,
+                    fontSize = 19.sp,
+                    lineHeight = 34.sp,
+                    color = ArcoColors.TextPrimary,
+                    textAlign = if (HomeAgenda.isVerse(item.text)) TextAlign.Center else TextAlign.Unspecified
+                )
             }
 
             Text(
@@ -511,7 +521,7 @@ private fun LibraryPreviewPane(
                         contentPadding = PaddingValues(vertical = 12.dp)
                     ) {
                         Text(
-                            if (appendMode) "${verb}到当前文章" else "导入为文章并开始朗读",
+                            if (appendMode) "${verb}到当前文章" else "导入并开始背诵",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold
                         )

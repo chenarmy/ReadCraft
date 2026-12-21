@@ -353,11 +353,14 @@ struct RecitationLibraryView: View {
                         Text("正文")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(Arco.textMuted)
+                        // 预览正文用朗读字体放大；诗按行居中
                         Text(item.text)
-                            .font(Arco.paperFont(17))
-                            .lineSpacing(9)
+                            .font(Arco.paperFont(19))
+                            .lineSpacing(12)
                             .foregroundColor(Arco.textPrimary)
+                            .multilineTextAlignment(HomeAgenda.isVerse(item.text) ? .center : .leading)
                             .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: HomeAgenda.isVerse(item.text) ? .center : .leading)
                     }
 
                     Text(isPersonal

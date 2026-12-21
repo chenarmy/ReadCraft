@@ -121,6 +121,41 @@
       "pendingErrors": []
     },
     {
+      "id": "art_seed_minong",
+      "title": "《悯农》·李绅",
+      "lang": "ZH",
+      "tag": "小学·二年级上册",
+      "sourceType": "背诵库",
+      "content": "锄禾日当午，汗滴禾下土。\n谁知盘中餐，粒粒皆辛苦。",
+      "pages": [],
+      "status": "PASSED",
+      "archived": false,
+      "createdAt": "__NOW_MINUS_6D_MS__",
+      "updatedAt": "__NOW_MINUS_5D_MS__",
+      "lastPassedAt": "__NOW_MINUS_5D_MS__",
+      "reviewStage": 1,
+      "sessions": [
+        {
+          "id": "sess_seed_minong",
+          "articleId": "art_seed_minong",
+          "createdAt": "__NOW_MINUS_5D_MS__",
+          "createdAtLabel": "12-16 20:08",
+          "mode": "看原文朗读",
+          "pageIndex": 0,
+          "audioPath": "",
+          "durationSec": 11,
+          "wpm": 62,
+          "recognizedText": "锄禾日当午，汗滴禾下土。谁知盘中餐，粒粒皆辛苦。",
+          "accuracy": 100,
+          "errorCount": 0,
+          "aiFeedback": "",
+          "sentenceStartIndex": 0,
+          "sentenceCount": 2
+        }
+      ],
+      "pendingErrors": []
+    },
+    {
       "id": "art_seed_sonnet",
       "title": "Sonnet 18: Shall I compare thee to a summer's day? · William Shakespeare",
       "lang": "EN",
