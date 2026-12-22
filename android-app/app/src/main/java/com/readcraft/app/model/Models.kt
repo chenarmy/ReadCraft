@@ -133,7 +133,42 @@ data class LocalDatabaseSnapshot(
     val articles: List<ArticleItem> = emptyList(),
     val homeworks: List<HomeworkRecord> = emptyList(),
     val libraryItems: List<LibraryItem> = emptyList(),
-    val settings: AppSettings = AppSettings()
+    val settings: AppSettings = AppSettings(),
+    // PDF 识别课文的任务队列（只保存在本机；旧备份没有这一项时为空）
+    val pdfImports: List<PdfImportTask> = emptyList()
+)
+
+/** PDF 里识别出来的一篇课文 */
+@Serializable
+data class PdfImportLesson(
+    val id: String,
+    val title: String,
+    val author: String = "",
+    val text: String,
+    val startPage: Int = 0,
+    val endPage: Int = 0,
+    val selected: Boolean = true,
+    val importedArticleId: String = ""
+)
+
+/** 一次 PDF 导入任务：识别 → 拆分课文 → 勾选 → 入库，状态与进度都持久化，退出 App 后可以继续 */
+@Serializable
+data class PdfImportTask(
+    val id: String,
+    val fileName: String,
+    val filePath: String,
+    val tag: String = "PDF导入",
+    // pending | ocr | splitting | ready | importing | done | failed | cancelled
+    val status: String = "pending",
+    val progressCurrent: Int = 0,
+    val progressTotal: Int = 0,
+    val stageLabel: String = "",
+    val error: String = "",
+    val pageCount: Int = 0,
+    val pages: List<String> = emptyList(),
+    val lessons: List<PdfImportLesson> = emptyList(),
+    val createdAt: Long,
+    val updatedAt: Long
 )
 
 enum class DiffOpType { OK, HOMOPHONE, MISS, SUB, EXTRA }

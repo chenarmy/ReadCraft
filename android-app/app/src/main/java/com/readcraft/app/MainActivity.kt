@@ -51,6 +51,7 @@ import com.readcraft.app.ui.screens.ArticlePracticeScreen
 import com.readcraft.app.ui.screens.HomeworkDetailScreen
 import com.readcraft.app.ui.screens.HomeworkHomeScreen
 import com.readcraft.app.ui.screens.OnboardingScreen
+import com.readcraft.app.ui.screens.PdfImportScreen
 import com.readcraft.app.ui.screens.ReadingHomeScreen
 import com.readcraft.app.ui.screens.ReviewBookScreen
 import com.readcraft.app.ui.screens.SettingsScreen
@@ -63,6 +64,8 @@ private sealed interface ScreenRoute {
     data class Onboarding(val step: Int = 0) : ScreenRoute
     data class Settings(val fromOnboarding: Boolean = false) : ScreenRoute
     data class Capture(val appendToArticle: ArticleItem? = null, val openLibrary: Boolean = false) : ScreenRoute
+    /** PDF 识别课文：从添加篇目页的「文档」进来，按任务 id 打开 */
+    data class PdfImport(val taskId: String) : ScreenRoute
     /** openErrors：从复习本进来，直接定位到还没读准的句子 */
     data class Practice(val articleId: String, val initialPage: Int = 1, val openErrors: Boolean = false) : ScreenRoute
     data class HomeworkDetail(val homeworkId: String) : ScreenRoute
@@ -75,8 +78,9 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(AndroidColor.WHITE, AndroidColor.WHITE)
         )
-        val repo = LocalStoreRepository(applicationContext)
-        val aiClient = AiClient(cacheDir)
+        val app = application as ReadCraftApplication
+        val repo = app.repo
+        val aiClient = app.aiClient
         val appUpdater = AppUpdater(applicationContext)
         // 启动时清理已无引用的录音与图片（裁剪图、遗弃录音等），放在后台线程避免拖慢首屏
         Thread({ repo.cleanupOrphanFiles() }, "ReadCraftOrphanCleanup").start()
@@ -126,7 +130,11 @@ private fun ReadCraftAppRoot(
     BackHandler(enabled = route !is ScreenRoute.Tabs) {
         val current = route
         if (current is ScreenRoute.Onboarding) finishOnboarding()
-        route = if (current is ScreenRoute.Settings && current.fromOnboarding) ScreenRoute.Onboarding(2) else ScreenRoute.Tabs
+        route = when (current) {
+            is ScreenRoute.PdfImport -> ScreenRoute.Capture()
+            is ScreenRoute.Settings -> if (current.fromOnboarding) ScreenRoute.Onboarding(2) else ScreenRoute.Tabs
+            else -> ScreenRoute.Tabs
+        }
     }
 
     when (val current = route) {
@@ -160,7 +168,15 @@ private fun ReadCraftAppRoot(
             onBack = { route = ScreenRoute.Tabs },
             onSaved = { artId, startPage ->
                 route = ScreenRoute.Practice(artId, initialPage = startPage)
-            }
+            },
+            onOpenPdfImport = { taskId -> route = ScreenRoute.PdfImport(taskId) }
+        )
+
+        is ScreenRoute.PdfImport -> PdfImportScreen(
+            repo = repo,
+            settings = snapshot.settings,
+            taskId = current.taskId,
+            onBack = { route = ScreenRoute.Capture() }
         )
 
         is ScreenRoute.Practice -> {

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -111,6 +112,7 @@ import com.readcraft.app.audio.WavAudioPlayer
 import com.readcraft.app.audio.WavAudioRecorder
 import com.readcraft.app.data.LocalStoreRepository
 import com.readcraft.app.domain.PaginationEngine
+import com.readcraft.app.domain.PdfImportEngine
 import com.readcraft.app.domain.ReadingDiffEngine
 import com.readcraft.app.domain.ReadingLoad
 import com.readcraft.app.domain.RecitationLibrary
@@ -119,10 +121,12 @@ import com.readcraft.app.model.AppSettings
 import com.readcraft.app.model.ArticleItem
 import com.readcraft.app.model.DiffOpType
 import com.readcraft.app.model.LocalDatabaseSnapshot
+import com.readcraft.app.model.PdfImportTask
 import com.readcraft.app.model.ReadingDiffResult
 import com.readcraft.app.model.ReadingSession
 import com.readcraft.app.model.RecitationItem
 import com.readcraft.app.network.AiClient
+import com.readcraft.app.pdf.PdfImportQueue
 import com.readcraft.app.ui.components.ArcoCard
 import com.readcraft.app.ui.components.ArcoSegmentedBar
 import com.readcraft.app.ui.components.ArcoTag
@@ -144,7 +148,8 @@ fun ArticleCaptureScreen(
     appendToArticle: ArticleItem?,
     openLibrary: Boolean = false,
     onBack: () -> Unit,
-    onSaved: (String, Int) -> Unit
+    onSaved: (String, Int) -> Unit,
+    onOpenPdfImport: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -387,11 +392,54 @@ fun ArticleCaptureScreen(
 
     val docLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            val copied = ImageFileHelper.copyUriToFile(context, uri, File(context.cacheDir, "doc_${System.currentTimeMillis()}.pdf"))
-            if (copied != null) {
-                recognizeFile(copied, isDoc = true)
+            val name = queryDisplayName(context, uri)
+            if (appendToArticle == null && name.lowercase().endsWith(".pdf")) {
+                startPdfImport(uri, name)
+            } else {
+                val copied = ImageFileHelper.copyUriToFile(context, uri, File(context.cacheDir, "doc_${System.currentTimeMillis()}.pdf"))
+                if (copied != null) {
+                    recognizeFile(copied, isDoc = true)
+                }
             }
         }
+    }
+
+    val notificationPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /** 选了 PDF：不直接整本塞进编辑框，而是建一个后台任务，先识别文字再拆成一篇篇课文 */
+    fun startPdfImport(uri: Uri, displayName: String) {
+        if (settings.deepseek.apiKey.isBlank()) {
+            Toast.makeText(context, "请先在「家长中心」里填好识别服务的 API Key", Toast.LENGTH_LONG).show()
+            return
+        }
+        val dir = File(context.filesDir, "pdf_imports").apply { mkdirs() }
+        val dest = File(dir, "pdf_${System.currentTimeMillis()}.pdf")
+        val ok = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            }
+            dest.length() > 0
+        }.getOrDefault(false)
+        if (!ok) {
+            Toast.makeText(context, "读取 PDF 失败，请换一份文件再试", Toast.LENGTH_LONG).show()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val task = PdfImportTask(
+            id = "pdf_$now",
+            fileName = displayName.ifBlank { "教材.pdf" },
+            filePath = dest.absolutePath,
+            tag = PdfImportEngine.tagFromFileName(displayName),
+            status = "pending",
+            createdAt = now,
+            updatedAt = now
+        )
+        repo.upsertPdfImportTask(task)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        PdfImportQueue.kick()
+        onOpenPdfImport(task.id)
     }
 
     val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -487,6 +535,56 @@ fun ArticleCaptureScreen(
                     color = ArcoColors.TextMuted,
                     lineHeight = 19.sp
                 )
+            }
+
+            // PDF 识别任务：选了教材 PDF 后在这里显示进度，点进去可以勾选要导入的课文
+            val pdfTasks = repoState.value.pdfImports
+            if (pdfTasks.isNotEmpty()) {
+                ArcoCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("PDF 识别任务", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextPrimary)
+                        Spacer(Modifier.weight(1f))
+                        val active = pdfTasks.count { it.status in setOf("pending", "ocr", "splitting") }
+                        Text(
+                            if (active > 0) "$active 个进行中" else "都可以查看了",
+                            fontSize = 13.sp,
+                            color = if (active > 0) ArcoColors.Primary else ArcoColors.TextMuted
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    pdfTasks.take(3).forEach { task ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onOpenPdfImport(task.id) }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    task.fileName,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = ArcoColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    PdfImportEngine.taskStatusLabel(task),
+                                    fontSize = 13.sp,
+                                    color = if (task.status == "failed") ArcoColors.Danger else ArcoColors.TextSecondary
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            if (task.status in setOf("pending", "ocr", "splitting")) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ArcoColors.Primary)
+                            } else {
+                                Text("查看", fontSize = 13.sp, color = ArcoColors.Primary)
+                            }
+                        }
+                    }
+                }
             }
 
             ArcoCard {
