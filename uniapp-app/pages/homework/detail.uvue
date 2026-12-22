@@ -1,17 +1,17 @@
 <template>
   <view class="page">
+    <AppNavBar :title="record != null ? record!.title : '批改解析'" :subtitle="record != null ? `${record!.subject} · ${record!.modelUsed}` : ''">
+      <template v-slot:right>
+        <view class="nav-del" @click="confirmDeleteRecord">
+          <ArcoIcon name="trash" tone="red" :size="16" />
+          <text class="nav-del-text">删除</text>
+        </view>
+      </template>
+    </AppNavBar>
+
     <scroll-view class="scroll-area" direction="vertical" @scrolltolower="loadMoreItems">
-      <view v-if="record != null" class="body-pad">
-        <!-- Summary & Photo Preview -->
-        <view class="arco-card">
-          <view class="hw-head-row">
-            <text class="hw-title">{{ record!.title }}</text>
-            <view class="del-record-btn" @click="confirmDeleteRecord">
-              <ArcoIcon name="trash" tone="danger" :size="13" />
-              <text class="del-record-text">删除</text>
-            </view>
-          </view>
-          <text class="hw-meta">{{ record!.subject }} · {{ record!.modelUsed }} · {{ record!.createdAtLabel }}</text>
+      <view v-if="record != null" class="body">
+        <view class="card">
           <image
             v-if="record!.imagePath.length > 0"
             class="hw-photo"
@@ -19,51 +19,42 @@
             mode="aspectFit"
             @click="previewPhoto"
           />
+          <text class="hw-meta">{{ record!.createdAtLabel }}</text>
           <text class="hw-summary">{{ record!.summary }}</text>
         </view>
 
-        <!-- Paginated Question Items -->
         <view
           v-for="(item, idx) in pagedItems.list"
           :key="item.id"
-          class="q-card"
-          :class="cardBorderClass(item.status)"
+          class="q-row"
         >
-          <view class="q-top">
-            <text class="q-no">{{ item.no }}</text>
-            <view v-if="item.status == 'CORRECT'" class="tag-success">
-              <text class="tag-success-text">正确</text>
+          <view class="q-stripe" :class="'stripe-' + item.status" />
+          <view class="q-card">
+            <view class="q-top">
+              <text class="q-no">{{ item.no }}</text>
+              <view v-if="item.status == 'CORRECT'" class="tag tag-green"><text class="tag-text tag-text-green">正确</text></view>
+              <view v-else-if="item.status == 'PARTIAL'" class="tag tag-amber"><text class="tag-text tag-text-amber">步骤不完整</text></view>
+              <view v-else class="tag tag-red"><text class="tag-text tag-text-red">错误</text></view>
             </view>
-            <view v-else-if="item.status == 'PARTIAL'" class="tag-warning">
-              <text class="tag-warning-text">步骤不完整</text>
+            <text class="q-question">{{ item.question }}</text>
+            <text class="q-ans" :class="item.status == 'CORRECT' ? 'q-ans-ok' : ''">你的作答：{{ item.userAnswer }}</text>
+            <text class="q-correct">参考答案：{{ item.correctAnswer }}</text>
+            <view class="q-exp-box">
+              <text class="q-exp-text">解析：{{ item.explanation }}</text>
             </view>
-            <view v-else class="tag-danger">
-              <text class="tag-danger-text">错误</text>
-            </view>
-          </view>
-
-          <text class="q-question">{{ item.question }}</text>
-          <text class="q-ans">你的作答：{{ item.userAnswer }}</text>
-          <text class="q-correct">参考答案：{{ item.correctAnswer }}</text>
-
-          <view class="q-exp-box">
-            <text class="q-exp-text">解析：{{ item.explanation }}</text>
-          </view>
-
-          <view class="q-footer">
-            <view class="tag-gray">
-              <text class="tag-gray-text">{{ item.knowledge }}</text>
-            </view>
-            <view
-              v-if="item.status != 'CORRECT'"
-              class="fav-btn"
-              :class="item.inMistakeBook ? 'fav-btn-active' : ''"
-              @click="toggleMistake(idx)"
-            >
-              <ArcoIcon name="star" :tone="item.inMistakeBook ? 'white' : 'primary'" :size="13" />
-              <text class="fav-btn-text" :class="item.inMistakeBook ? 'fav-btn-text-active' : ''">
-                {{ item.inMistakeBook ? '已在复习本' : '加入复习本' }}
-              </text>
+            <view class="q-footer">
+              <view class="tag"><text class="tag-text">{{ item.knowledge }}</text></view>
+              <view
+                v-if="item.status != 'CORRECT'"
+                class="fav-btn"
+                :class="item.inMistakeBook ? 'fav-btn-active' : ''"
+                @click="toggleMistake(idx)"
+              >
+                <ArcoIcon name="star" :tone="item.inMistakeBook ? 'white' : 'accent'" :size="14" />
+                <text class="fav-btn-text" :class="item.inMistakeBook ? 'fav-btn-text-active' : ''">
+                  {{ item.inMistakeBook ? '已在复习本' : '加入复习本' }}
+                </text>
+              </view>
             </view>
           </view>
         </view>
@@ -88,6 +79,7 @@ import { ref, computed } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import ArcoIcon from '@/components/ArcoIcon.uvue'
 import PaginationBar from '@/components/PaginationBar.uvue'
+import AppNavBar from '@/components/AppNavBar.uvue'
 import { HomeworkRecord, HomeworkQuestionItem, PageResult } from '@/types/models.uts'
 import { getHomeworkById, upsertHomework, deleteHomeworkById } from '@/services/storage.uts'
 import { rescueHomeworkRecordIfNeeded } from '@/services/aiClient.uts'
@@ -109,12 +101,6 @@ const pagedItems = computed((): PageResult<HomeworkQuestionItem> => {
   return paginateList<HomeworkQuestionItem>(items, currentPage.value, 6, true)
 })
 
-function cardBorderClass(status: string): string {
-  if (status == 'CORRECT') return 'q-card-correct'
-  if (status == 'PARTIAL') return 'q-card-partial'
-  return 'q-card-wrong'
-}
-
 function loadMoreItems(): void {
   if (pagedItems.value.hasMore) {
     currentPage.value = currentPage.value + 1
@@ -135,9 +121,7 @@ function toggleMistake(indexInList: number): void {
 
 function previewPhoto(): void {
   if (record.value != null && record.value.imagePath.length > 0) {
-    uni.previewImage({
-      urls: [record.value.imagePath]
-    })
+    uni.previewImage({ urls: [record.value.imagePath] })
   }
 }
 
@@ -146,13 +130,14 @@ function confirmDeleteRecord(): void {
   if (hw == null) return
   uni.showModal({
     title: '删除批改记录',
-    content: `确定删除「${hw.title}」吗？操作不可恢复。`,
-    confirmText: '确认删除',
-    confirmColor: '#F53F3F',
+    content: `确定删除「${hw.title}」吗？删掉就找不回来了。`,
+    confirmText: '删除',
+    cancelText: '取消',
+    confirmColor: '#D93A3A',
     success: (res) => {
       if (res.confirm) {
         deleteHomeworkById(hw.id)
-        uni.showToast({ title: '已删除批改记录', icon: 'none' })
+        uni.showToast({ title: '已删除', icon: 'none' })
         uni.navigateBack()
       }
     }
@@ -161,58 +146,181 @@ function confirmDeleteRecord(): void {
 </script>
 
 <style>
-.page { flex: 1; background-color: #F2F3F5; }
-.scroll-area { flex: 1; }
-.body-pad { padding-top: 12px; padding-bottom: 26px; padding-left: 14px; padding-right: 14px; }
-.arco-card {
-  background-color: #FFFFFF; border-radius: 12px;
-  border-width: 1px; border-style: solid; border-color: #E5E6EB;
-  padding-top: 14px; padding-bottom: 14px; padding-left: 14px; padding-right: 14px;
+.page {
+  flex: 1;
+  background-color: #F4EEE3;
+}
+.nav-del {
+  flex-direction: row;
+  align-items: center;
+  padding-left: 10px;
+  padding-right: 10px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  min-height: 44px;
+}
+.nav-del-text {
+  font-size: 14px;
+  color: #D93A3A;
+  margin-left: 6px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.scroll-area {
+  flex: 1;
+}
+.body {
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 12px;
+  padding-bottom: 26px;
+}
+.card {
+  background-color: #FFFDF8;
+  border-radius: 18px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 14px;
+  padding-bottom: 14px;
   margin-bottom: 12px;
 }
-.hw-head-row { flex-direction: row; align-items: flex-start; justify-content: space-between; }
-.hw-title { flex: 1; font-size: 16px; font-weight: 700; color: #1D2129; margin-right: 8px; }
-.del-record-btn {
-  background-color: #FFECE8; border-radius: 5px;
-  padding-top: 4px; padding-bottom: 4px; padding-left: 8px; padding-right: 8px;
-  flex-direction: row; align-items: center;
-}
-.del-record-text { font-size: 11px; font-weight: 600; color: #F53F3F; margin-left: 3px; }
-.hw-meta { font-size: 11px; color: #86909C; margin-top: 4px; margin-bottom: 10px; }
-.hw-photo { width: 100%; height: 180px; border-radius: 8px; background-color: #F7F8FA; margin-bottom: 10px; }
-.hw-summary { font-size: 12px; color: #4E5969; line-height: 1.6; }
-.q-card {
-  background-color: #FFFFFF; border-radius: 10px;
-  border-width: 1px; border-style: solid; border-color: #E5E6EB;
-  border-left-width: 3px;
-  padding-top: 12px; padding-bottom: 12px; padding-left: 12px; padding-right: 12px;
+.hw-photo {
+  width: 100%;
+  height: 190px;
+  border-radius: 12px;
+  background-color: #F8F2E8;
   margin-bottom: 10px;
 }
-.q-card-correct { border-left-color: #00B42A; }
-.q-card-partial { border-left-color: #FF7D00; }
-.q-card-wrong { border-left-color: #F53F3F; }
-.q-top { flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-.q-no { font-size: 13px; font-weight: 700; color: #1D2129; }
-.q-question { font-size: 13px; font-weight: 600; color: #1D2129; line-height: 1.5; margin-bottom: 6px; }
-.q-ans { font-size: 12px; color: #F53F3F; margin-bottom: 3px; }
-.q-correct { font-size: 12px; color: #00B42A; font-weight: 600; margin-bottom: 8px; }
-.q-exp-box { background-color: #F7F8FA; border-radius: 6px; padding-top: 8px; padding-bottom: 8px; padding-left: 10px; padding-right: 10px; margin-bottom: 8px; }
-.q-exp-text { font-size: 12px; color: #1D2129; line-height: 1.6; }
-.q-footer { flex-direction: row; justify-content: space-between; align-items: center; }
-.tag-gray { background-color: #F2F3F5; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
-.tag-gray-text { font-size: 11px; color: #4E5969; }
-.tag-success { background-color: #E8FFEA; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
-.tag-success-text { font-size: 11px; color: #00B42A; font-weight: 600; }
-.tag-warning { background-color: #FFF7E8; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
-.tag-warning-text { font-size: 11px; color: #FF7D00; font-weight: 600; }
-.tag-danger { background-color: #FFECE8; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
-.tag-danger-text { font-size: 11px; color: #F53F3F; font-weight: 600; }
-.fav-btn {
-  background-color: #E8F3FF; border-radius: 5px;
-  padding-top: 5px; padding-bottom: 5px; padding-left: 9px; padding-right: 9px;
-  flex-direction: row; align-items: center;
+.hw-meta {
+  font-size: 13px;
+  color: #7D7368;
+  line-height: 1.4;
+  margin-bottom: 8px;
 }
-.fav-btn-active { background-color: #165DFF; }
-.fav-btn-text { font-size: 11px; color: #165DFF; font-weight: 600; margin-left: 4px; }
-.fav-btn-text-active { color: #FFFFFF; }
+.hw-summary {
+  font-size: 14px;
+  color: #6E645B;
+  line-height: 1.6;
+}
+.q-row {
+  flex-direction: row;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.q-stripe {
+  width: 5px;
+  align-self: stretch;
+  border-radius: 0 6px 6px 0;
+  background-color: #D93A3A;
+  min-height: 48px;
+}
+.stripe-CORRECT { background-color: #2E9E4F; }
+.stripe-PARTIAL { background-color: #D97706; }
+.q-card {
+  flex: 1;
+  background-color: #FFFDF8;
+  border-radius: 18px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 14px;
+  padding-bottom: 12px;
+  margin-left: 6px;
+}
+.q-top {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.q-no {
+  font-size: 15px;
+  font-weight: 700;
+  color: #2B2520;
+  line-height: 1.4;
+}
+.tag {
+  background-color: #F8F2E8;
+  border-radius: 6px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.tag-green { background-color: #E3F3E7; }
+.tag-amber { background-color: #FFF1DB; }
+.tag-red { background-color: #FBE3E1; }
+.tag-text {
+  font-size: 13px;
+  color: #6E645B;
+  line-height: 1.3;
+}
+.tag-text-green { font-size: 13px; color: #2E9E4F; font-weight: 600; line-height: 1.3; }
+.tag-text-amber { font-size: 13px; color: #9A4D00; font-weight: 600; line-height: 1.3; }
+.tag-text-red { font-size: 13px; color: #D93A3A; font-weight: 600; line-height: 1.3; }
+.q-question {
+  font-size: 15px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.5;
+  margin-bottom: 6px;
+}
+.q-ans {
+  font-size: 14px;
+  color: #D93A3A;
+  line-height: 1.5;
+  margin-bottom: 4px;
+}
+.q-ans-ok {
+  color: #2E9E4F;
+}
+.q-correct {
+  font-size: 14px;
+  font-weight: 600;
+  color: #2E9E4F;
+  line-height: 1.5;
+  margin-bottom: 8px;
+}
+.q-exp-box {
+  background-color: #F8F2E8;
+  border-radius: 10px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  padding-left: 12px;
+  padding-right: 12px;
+  margin-bottom: 8px;
+}
+.q-exp-text {
+  font-size: 14px;
+  color: #2B2520;
+  line-height: 1.6;
+}
+.q-footer {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.fav-btn {
+  flex-direction: row;
+  align-items: center;
+  background-color: #FCE7D8;
+  border-radius: 8px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: 10px;
+  padding-right: 10px;
+  min-height: 44px;
+}
+.fav-btn-active {
+  background-color: #E2551B;
+}
+.fav-btn-text {
+  font-size: 13px;
+  color: #C9480F;
+  font-weight: 600;
+  margin-left: 6px;
+  line-height: 1.3;
+}
+.fav-btn-text-active {
+  color: #FFFFFF;
+}
 </style>

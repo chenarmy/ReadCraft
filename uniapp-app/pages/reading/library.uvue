@@ -1,0 +1,731 @@
+<template>
+  <view class="page">
+    <AppNavBar :title="preview == null ? '背诵库' : '预览'" :subtitle="headerSubtitle">
+      <template v-slot:right>
+        <view v-if="preview != null && isPersonalPreview" class="nav-del" @click="confirmDeletePersonal">
+          <ArcoIcon name="trash" tone="red" :size="18" />
+          <text class="nav-del-text">删除</text>
+        </view>
+      </template>
+    </AppNavBar>
+
+    <!-- 加载中 / 失败 -->
+    <view v-if="loadError.length > 0" class="message-pane">
+      <text class="message-title">背诵库加载失败</text>
+      <text class="message-body">{{ loadError }}</text>
+      <view class="message-gap" />
+      <AppButton label="返回" kind="outline" size="15" @click="goBack" />
+    </view>
+    <view v-else-if="!loaded" class="message-pane">
+      <text class="message-body">正在加载背诵库…</text>
+    </view>
+
+    <!-- 预览 -->
+    <template v-else-if="preview != null">
+      <scroll-view class="scroll-area" direction="vertical">
+        <view class="body">
+          <text class="pv-title">{{ previewTitle }}</text>
+          <text class="pv-sub">{{ previewSubtitle }}</text>
+          <view class="pv-tags">
+            <view v-if="previewItem.category.trim().length > 0" class="tag"><text class="tag-text">{{ previewItem.category }}</text></view>
+            <view v-if="previewItem.recite == 'section'" class="tag tag-amber"><text class="tag-text-amber">课标只要求背名句</text></view>
+            <view class="tag tag-blue"><text class="tag-text-blue">{{ previewItem.lang == 'EN' ? '英语' : '中文' }}</text></view>
+          </view>
+
+          <view v-if="previewItem.keyLines.length > 0" class="pv-keylines">
+            <text class="pv-keylines-title">课标要求背诵的名句（{{ previewItem.keyLines.length }} 句）</text>
+            <text v-for="(line, idx) in previewItem.keyLines" :key="idx" class="pv-keyline">{{ idx + 1 }}. {{ line }}</text>
+          </view>
+
+          <view class="pv-card">
+            <text class="pv-card-title">正文</text>
+            <!-- 诗按行居中，像课本；长句散文靠左 -->
+            <text class="pv-text" :class="isPreviewVerse ? 'pv-center' : ''">{{ previewItem.text }}</text>
+          </view>
+
+          <text class="pv-source">{{ previewSource }}</text>
+        </view>
+      </scroll-view>
+      <view class="pv-footer">
+        <template v-if="previewItem.keyLines.length > 0">
+          <AppButton :label="`导入名句（${previewItem.keyLines.length} 句）`" kind="primary" size="15" @click="doImport(true)" />
+          <view class="footer-gap" />
+          <AppButton :label="`导入全文（${countChars(previewItem.text)} 字）`" kind="outline" size="14" @click="doImport(false)" />
+        </template>
+        <template v-else>
+          <AppButton label="导入并开始背诵" kind="primary" size="15" @click="doImport(false)" />
+        </template>
+      </view>
+    </template>
+
+    <!-- 列表 -->
+    <template v-else>
+      <view class="search-wrap">
+        <view class="search-box">
+          <ArcoIcon name="search" tone="muted" :size="18" />
+          <input class="search-input" v-model="query" placeholder="搜索标题、作者或开头" :placeholder-style="'color:#A59B90'" />
+          <view v-if="query.length > 0" class="search-clear" @click="query = ''">
+            <ArcoIcon name="close" tone="ink2" :size="16" />
+          </view>
+        </view>
+      </view>
+
+      <scroll-view class="chip-scroll" direction="horizontal" :show-scrollbar="false">
+        <view class="chip-row">
+          <view
+            v-for="s in stages"
+            :key="s"
+            class="chip"
+            :class="!searching && stage == s ? 'chip-active' : ''"
+            @click="changeStage(s)"
+          >
+            <text class="chip-text" :class="!searching && stage == s ? 'chip-text-active' : ''">{{ stageLabel(s) }} {{ stageCount(s) }}</text>
+          </view>
+        </view>
+      </scroll-view>
+
+      <scroll-view v-if="!searching && subOptions.length > 1" class="chip-scroll chip-scroll-sub" direction="horizontal" :show-scrollbar="false">
+        <view class="chip-row">
+          <view class="chip chip-sm" :class="sub.length == 0 ? 'chip-soft' : ''" @click="sub = ''">
+            <text class="chip-text-sm" :class="sub.length == 0 ? 'chip-text-soft' : ''">全部</text>
+          </view>
+          <view
+            v-for="opt in subOptions"
+            :key="opt"
+            class="chip chip-sm"
+            :class="sub == opt ? 'chip-soft' : ''"
+            @click="sub = opt"
+          >
+            <text class="chip-text-sm" :class="sub == opt ? 'chip-text-soft' : ''">{{ opt }}</text>
+          </view>
+        </view>
+      </scroll-view>
+
+      <text class="count-text">{{ searching ? `在全部学段中找到 ${filtered.length} 篇` : `共 ${filtered.length} 篇` }}</text>
+
+      <scroll-view class="scroll-area" direction="vertical" @scrolltolower="showMore">
+        <view class="body">
+          <view v-if="filtered.length == 0" class="message-pane">
+            <text class="message-title">{{ emptyTitle }}</text>
+            <text class="message-body">{{ emptyBody }}</text>
+          </view>
+          <view
+            v-for="entry in visibleEntries"
+            :key="entry.item.id"
+            class="row-card"
+            @click="openPreview(entry.item)"
+          >
+            <view class="row-main">
+              <view class="row-left">
+                <text class="row-title">{{ displayTitle(entry.item) }}</text>
+                <text class="row-sub">{{ subtitleOf(entry.item) }}</text>
+              </view>
+              <ArcoIcon name="chevron-right" tone="muted" :size="18" />
+            </view>
+            <view v-if="rowTags(entry.item).length > 0" class="row-tags">
+              <view v-for="t in rowTags(entry.item)" :key="t.label" class="tag" :class="t.soft ? 'tag-soft' : ''">
+                <text class="tag-text" :class="t.soft ? 'tag-text-soft' : ''">{{ t.label }}</text>
+              </view>
+            </view>
+          </view>
+          <view v-if="visibleEntries.length < filtered.length" class="more-btn" @click="showMore">
+            <text class="more-text">再看一些（{{ visibleEntries.length }} / {{ filtered.length }}）</text>
+          </view>
+          <view class="list-bottom" />
+        </view>
+      </scroll-view>
+    </template>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed, watch } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+import AppButton from '@/components/AppButton.uvue'
+import AppNavBar from '@/components/AppNavBar.uvue'
+import { RecitationItem, RecitationPack } from '@/types/models.uts'
+import { loadLibraryItems, deleteLibraryItemById, loadSettings, upsertArticle } from '@/services/storage.uts'
+import { loadRecitationPack } from '@/services/recitationPack.uts'
+import { setPendingLibraryImport } from '@/services/appState.uts'
+import {
+  STAGE_PERSONAL,
+  BUILT_IN_STAGES,
+  SOURCE_BUILT_IN,
+  SOURCE_PERSONAL,
+  stageLabel,
+  countChars,
+  displayTitle,
+  subtitleOf,
+  normalizeQuery,
+  searchKey,
+  matches,
+  subFilters,
+  filter,
+  toRecitationItem,
+  toSegments,
+  toArticle
+} from '@/utils/recitationLibrary.uts'
+import { buildArticlePages, mergeSegmentsContent } from '@/utils/pagination.uts'
+import { isVerse } from '@/utils/homeAgenda.uts'
+
+type LibraryEntry = {
+  item: RecitationItem
+  key: string
+}
+
+type RowTag = {
+  label: string
+  soft: boolean
+}
+
+const PAGE_SIZE = 60
+
+const loaded = ref<boolean>(false)
+const loadError = ref<string>('')
+const pack = ref<RecitationPack | null>(null)
+const entries = ref<Array<LibraryEntry>>([])
+const stages: Array<string> = BUILT_IN_STAGES.concat([STAGE_PERSONAL] as Array<string>)
+const stage = ref<string>(BUILT_IN_STAGES[0])
+const sub = ref<string>('')
+const query = ref<string>('')
+const preview = ref<RecitationItem | null>(null)
+const visibleCount = ref<number>(PAGE_SIZE)
+const sentencesPerPage = ref<number>(5)
+/** pick=1：从今日页 / 引导直接进来选一篇，导入后直接进朗读页；否则是添加篇目页进来的，选中后交回添加页 */
+const pickMode = ref<boolean>(false)
+
+onLoad((options) => {
+  pickMode.value = (options['pick'] ?? '0') == '1'
+  sentencesPerPage.value = loadSettings().sentencesPerPage
+  loadRecitationPack().then((p: RecitationPack) => {
+    pack.value = p
+    rebuildEntries()
+    loaded.value = true
+  }).catch((err: Error) => {
+    loadError.value = `${err.message}，请重新打开 App 后再试。`
+  })
+})
+
+function rebuildEntries(): void {
+  const p = pack.value
+  const list: Array<LibraryEntry> = []
+  if (p != null) {
+    for (let i = 0; i < p.items.length; i++) {
+      const item = p.items[i]
+      list.push({ item, key: searchKey(item) })
+    }
+  }
+  const personal = loadLibraryItems()
+  for (let i = 0; i < personal.length; i++) {
+    const item = toRecitationItem(personal[i])
+    list.push({ item, key: searchKey(item) })
+  }
+  entries.value = list
+}
+
+const searching = computed((): boolean => query.value.trim().length > 0)
+
+const stageCount = (s: string): number => {
+  let c = 0
+  for (let i = 0; i < entries.value.length; i++) {
+    if (entries.value[i].item.stage == s) c++
+  }
+  return c
+}
+
+const stageItems = computed((): Array<RecitationItem> => {
+  const out: Array<RecitationItem> = []
+  for (let i = 0; i < entries.value.length; i++) {
+    if (entries.value[i].item.stage == stage.value) out.push(entries.value[i].item)
+  }
+  return out
+})
+
+const subOptions = computed((): Array<string> => subFilters(stageItems.value, stage.value))
+
+const filtered = computed((): Array<LibraryEntry> => {
+  const out: Array<LibraryEntry> = []
+  if (searching.value) {
+    const key = normalizeQuery(query.value)
+    for (let i = 0; i < entries.value.length; i++) {
+      if (matches(entries.value[i].key, key)) out.push(entries.value[i])
+    }
+    return out
+  }
+  const items: Array<RecitationItem> = []
+  for (let i = 0; i < entries.value.length; i++) items.push(entries.value[i].item)
+  const picked = filter(items, stage.value, sub.value)
+  for (let i = 0; i < picked.length; i++) {
+    for (let j = 0; j < entries.value.length; j++) {
+      if (entries.value[j].item.id == picked[i].id) {
+        out.push(entries.value[j])
+        break
+      }
+    }
+  }
+  return out
+})
+
+const visibleEntries = computed((): Array<LibraryEntry> => {
+  const out: Array<LibraryEntry> = []
+  const limit = filtered.value.length < visibleCount.value ? filtered.value.length : visibleCount.value
+  for (let i = 0; i < limit; i++) out.push(filtered.value[i])
+  return out
+})
+
+watch(query, () => {
+  visibleCount.value = PAGE_SIZE
+})
+watch(stage, () => {
+  sub.value = ''
+  visibleCount.value = PAGE_SIZE
+})
+
+const emptyTitle = computed((): string => {
+  if (stage.value == STAGE_PERSONAL && !searching.value) return '我的文库还是空的'
+  return '没有找到匹配的篇目'
+})
+
+const emptyBody = computed((): string => {
+  if (stage.value == STAGE_PERSONAL && !searching.value) {
+    return '在添加篇目页保存时打开「同时存入我的文库」，内容就会留在这里。只存在这台设备上。'
+  }
+  return '换个关键词试试，可以按标题、作者或开头搜索'
+})
+
+const headerSubtitle = computed((): string => {
+  const p = preview.value
+  if (p != null) {
+    const maxLines = sentencesPerPage.value < 2 ? 2 : (sentencesPerPage.value > 8 ? 8 : sentencesPerPage.value)
+    const segs = toSegmentsForPreview(p, maxLines)
+    const blocks = buildArticlePages(mergeSegmentsContent(segs), segs, sentencesPerPage.value)
+    return `${stageLabel(p.stage)} · ${countChars(p.text)} 字 · 约 ${blocks.length} 段`
+  }
+  const builtIn = pack.value != null ? pack.value!.items.length : 0
+  let personal = 0
+  for (let i = 0; i < entries.value.length; i++) {
+    if (entries.value[i].item.stage == STAGE_PERSONAL) personal++
+  }
+  return `内置 ${builtIn} 篇 · 我的文库 ${personal} 篇 · 导入后可编辑`
+})
+
+const isPersonalPreview = computed((): boolean => preview.value != null && preview.value!.stage == STAGE_PERSONAL)
+
+/** 预览区用的非空对象：没有选中篇目时给一个空白篇目，模板里就不用写非空断言 */
+const previewItem = computed((): RecitationItem => {
+  const p = preview.value
+  if (p != null) return p
+  const blank: RecitationItem = {
+    id: '', lang: 'ZH', stage: '', level: 0, category: '', title: '', author: '', dynasty: '', volume: '', recite: 'full', text: '', keyLines: []
+  }
+  return blank
+})
+const isPreviewVerse = computed((): boolean => isVerse(previewItem.value.text))
+const previewTitle = computed((): string => preview.value != null ? displayTitle(preview.value!) : '')
+const previewSubtitle = computed((): string => preview.value != null ? subtitleOf(preview.value!) : '')
+const previewSource = computed((): string => {
+  const p = preview.value
+  if (p == null) return ''
+  if (p.stage == STAGE_PERSONAL) return '这是我自己保存的文库内容，只保存在本机。'
+  const attribution = p.lang == 'EN' ? pack.value!.attribution.en : pack.value!.attribution.zh
+  return `来源：${attribution}`
+})
+
+function toSegmentsForPreview(item: RecitationItem, maxLines: number): Array<string> {
+  return toSegments(item.text, maxLines)
+}
+
+function rowTags(item: RecitationItem): Array<RowTag> {
+  const out: Array<RowTag> = []
+  if (searching.value) out.push({ label: stageLabel(item.stage), soft: true })
+  if (item.category.trim().length > 0 && item.category != item.volume) out.push({ label: item.category, soft: false })
+  if (item.stage == '英语') out.push({ label: item.volume.trim().length > 0 ? item.volume : '名篇', soft: true })
+  if (item.recite == 'section') out.push({ label: '课标只要求名句', soft: false })
+  return out
+}
+
+function changeStage(s: string): void {
+  if (searching.value) {
+    query.value = ''
+  }
+  stage.value = s
+}
+
+function showMore(): void {
+  visibleCount.value = visibleCount.value + PAGE_SIZE
+}
+
+function openPreview(item: RecitationItem): void {
+  preview.value = item
+}
+
+function doImport(keyLinesOnly: boolean): void {
+  const item = preview.value
+  if (item == null) return
+  if (pickMode.value) {
+    // 直接选一篇开始背：建成新文章，进入朗读页
+    const fromPersonal = item.stage == STAGE_PERSONAL
+    const per = sentencesPerPage.value
+    const maxLines = per < 2 ? 2 : (per > 8 ? 8 : per)
+    const article = toArticle(item, Date.now(), keyLinesOnly, fromPersonal ? SOURCE_PERSONAL : SOURCE_BUILT_IN, maxLines)
+    upsertArticle(article)
+    uni.redirectTo({ url: `/pages/reading/practice?id=${article.id}` })
+    return
+  }
+  // 从添加篇目页进来：把选中的篇目交回去（新文章或续录追加都在那边处理）
+  setPendingLibraryImport(item, keyLinesOnly)
+  uni.navigateBack({
+    fail: () => {
+      uni.redirectTo({ url: '/pages/reading/capture' })
+    }
+  })
+}
+
+function confirmDeletePersonal(): void {
+  const item = preview.value
+  if (item == null) return
+  uni.showModal({
+    title: '从我的文库删除',
+    content: `确定删除「${item.title}」吗？已经导入的文章不受影响，但之后不能再从文库导入它。`,
+    confirmText: '删除',
+    cancelText: '取消',
+    confirmColor: '#D93A3A',
+    success: (res) => {
+      if (res.confirm) {
+        const libId = item.id.indexOf('lib:') == 0 ? item.id.substring(4) : item.id
+        deleteLibraryItemById(libId)
+        rebuildEntries()
+        preview.value = null
+      }
+    }
+  })
+}
+
+function goBack(): void {
+  uni.navigateBack({
+    fail: () => {
+      uni.switchTab({ url: '/pages/reading/index' })
+    }
+  })
+}
+</script>
+
+<style>
+.page {
+  flex: 1;
+  background-color: #F4EEE3;
+}
+.nav-del {
+  flex-direction: row;
+  align-items: center;
+  padding-left: 10px;
+  padding-right: 10px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  min-height: 44px;
+}
+.nav-del-text {
+  font-size: 14px;
+  color: #D93A3A;
+  margin-left: 6px;
+  font-weight: 600;
+}
+.scroll-area {
+  flex: 1;
+}
+.body {
+  padding-left: 14px;
+  padding-right: 14px;
+  padding-top: 12px;
+  padding-bottom: 16px;
+}
+.list-bottom {
+  height: 20px;
+}
+.message-pane {
+  padding-left: 24px;
+  padding-right: 24px;
+  padding-top: 24px;
+  padding-bottom: 24px;
+  align-items: center;
+}
+.message-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.4;
+  text-align: center;
+}
+.message-body {
+  font-size: 14px;
+  color: #6E645B;
+  line-height: 1.5;
+  margin-top: 6px;
+  text-align: center;
+}
+.message-gap {
+  height: 16px;
+}
+
+/* 搜索 */
+.search-wrap {
+  padding-left: 12px;
+  padding-right: 12px;
+  padding-top: 10px;
+}
+.search-box {
+  flex-direction: row;
+  align-items: center;
+  background-color: #FFFDF8;
+  border-radius: 12px;
+  padding-left: 12px;
+  padding-right: 8px;
+  min-height: 44px;
+}
+.search-input {
+  flex: 1;
+  font-size: 14px;
+  color: #2B2520;
+  height: 44px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.search-clear {
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 学段 / 二级筛选（可点区域 44 高） */
+.chip-scroll {
+  height: 56px;
+  padding-left: 12px;
+  padding-right: 12px;
+  margin-top: 6px;
+}
+.chip-scroll-sub {
+  height: 52px;
+  margin-top: 2px;
+}
+.chip-row {
+  flex-direction: row;
+  align-items: center;
+}
+.chip {
+  background-color: #FCE7D8;
+  border-radius: 12px;
+  padding-left: 12px;
+  padding-right: 12px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  margin-right: 8px;
+  min-height: 44px;
+  justify-content: center;
+}
+.chip-sm {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.chip-active {
+  background-color: #E2551B;
+}
+.chip-soft {
+  background-color: #E2551B;
+}
+.chip-text {
+  font-size: 14px;
+  color: #C9480F;
+  line-height: 1.3;
+}
+.chip-text-sm {
+  font-size: 13px;
+  color: #C9480F;
+  line-height: 1.3;
+}
+.chip-text-active {
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.chip-text-soft {
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.count-text {
+  font-size: 13px;
+  color: #7D7368;
+  padding-left: 16px;
+  padding-top: 8px;
+  padding-bottom: 4px;
+  line-height: 1.4;
+}
+
+/* 列表行 */
+.row-card {
+  background-color: #FFFDF8;
+  border-radius: 16px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 10px;
+}
+.row-main {
+  flex-direction: row;
+  align-items: center;
+}
+.row-left {
+  flex: 1;
+  padding-right: 8px;
+}
+.row-title {
+  font-size: 17px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.4;
+  font-family: 'Kaiti SC', 'STKaiti', 'KaiTi', '楷体', 'Songti SC', 'SimSun', serif;
+}
+.row-sub {
+  font-size: 13px;
+  color: #7D7368;
+  line-height: 1.4;
+  margin-top: 4px;
+}
+.row-tags {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.tag {
+  background-color: #F8F2E8;
+  border-radius: 6px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  margin-right: 6px;
+  margin-top: 4px;
+}
+.tag-soft {
+  background-color: #FCE7D8;
+}
+.tag-amber {
+  background-color: #FFF1DB;
+}
+.tag-blue {
+  background-color: #E5EDFC;
+}
+.tag-text {
+  font-size: 13px;
+  color: #6E645B;
+  line-height: 1.3;
+}
+.tag-text-soft {
+  color: #C9480F;
+}
+.tag-text-amber {
+  font-size: 13px;
+  color: #9A4D00;
+  line-height: 1.3;
+}
+.tag-text-blue {
+  font-size: 13px;
+  color: #3D6FD6;
+  line-height: 1.3;
+}
+.more-btn {
+  align-items: center;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  min-height: 44px;
+  justify-content: center;
+}
+.more-text {
+  font-size: 13px;
+  color: #C9480F;
+}
+
+/* 预览 */
+.pv-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: #2B2520;
+  line-height: 30px;
+  font-family: 'Kaiti SC', 'STKaiti', 'KaiTi', '楷体', 'Songti SC', 'SimSun', serif;
+}
+.pv-sub {
+  font-size: 14px;
+  color: #7D7368;
+  line-height: 1.4;
+  margin-top: 4px;
+}
+.pv-tags {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.pv-keylines {
+  background-color: #FCE7D8;
+  border-radius: 14px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  margin-top: 14px;
+}
+.pv-keylines-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #C9480F;
+  line-height: 1.4;
+}
+.pv-keyline {
+  font-size: 15px;
+  color: #2B2520;
+  line-height: 1.7;
+  margin-top: 6px;
+}
+.pv-card {
+  background-color: #FFFDF8;
+  border-radius: 16px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 14px;
+  padding-bottom: 14px;
+  margin-top: 12px;
+}
+.pv-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #7D7368;
+  line-height: 1.4;
+}
+/* 预览正文用朗读字体放大到 19 号，行距拉开像课本 */
+.pv-text {
+  font-size: 19px;
+  color: #2B2520;
+  line-height: 1.8;
+  margin-top: 8px;
+  font-family: 'Kaiti SC', 'STKaiti', 'KaiTi', '楷体', 'Songti SC', 'SimSun', serif;
+}
+.pv-center {
+  text-align: center;
+}
+.pv-source {
+  font-size: 13px;
+  color: #7D7368;
+  line-height: 1.5;
+  margin-top: 12px;
+}
+.pv-footer {
+  background-color: #FFFDF8;
+  padding-left: 14px;
+  padding-right: 14px;
+  padding-top: 10px;
+  padding-bottom: 12px;
+}
+.footer-gap {
+  height: 10px;
+}
+</style>

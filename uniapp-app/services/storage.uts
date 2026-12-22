@@ -1,14 +1,26 @@
 import {
   ArticleItem,
+  ArticleLang,
+  ArticleStatus,
   HomeworkRecord,
+  HomeworkQuestionItem,
+  HomeworkItemStatus,
   AppSettings,
-  LlmProfile
+  LlmProfile,
+  LibraryItem,
+  ReadingSession,
+  PendingReadingError
 } from '@/types/models.uts'
 
 const KEY_ARTICLES = 'readcraft_articles_v1'
 const KEY_HOMEWORKS = 'readcraft_homeworks_v1'
 const KEY_SETTINGS = 'readcraft_settings_v1'
 const KEY_INITIALIZED = 'readcraft_init_v1'
+const KEY_LIBRARY = 'readcraft_library_v1'
+
+// ---------------------------------------------------------------------------
+// 默认值与 JSON 解析：备份文件三端互通，缺字段一律取默认值（规则见规格第 2 节）
+// ---------------------------------------------------------------------------
 
 export function createDefaultSettings(): AppSettings {
   const deepseek: LlmProfile = {
@@ -49,120 +61,382 @@ export function createDefaultSettings(): AppSettings {
     routeOcr: 'deepseek',
     routeVision: 'deepseek',
     routeText: 'deepseek',
+    ttsMode: 'deepseek',
+    ttsVoice: 'stella',
+    homophoneTolerance: true,
     updateProxyUrl: '',
+    onboardingDone: false,
+    readingFontSize: 20,
     deepseek,
     zhipu,
     custom
   }
 }
 
-function createSampleArticles(): Array<ArticleItem> {
-  const now = Date.now()
-  return [
-    {
-      id: 'art_demo_en',
-      title: 'The Power of Deliberate Reading',
-      lang: 'EN',
-      tag: '英语精读',
-      sourceType: 'DeepSeek OCR · text_recognition',
-      sourceImagePath: '',
-      content: 'Deliberate reading is not merely moving your eyes across lines of text. When you read aloud and listen carefully for mistakes, your brain builds stronger memory pathways. Repeating difficult sentences turns hesitation into lasting fluency. Short daily sessions beat occasional marathons. Keep your voice steady and verify every correction until it feels natural.',
-      pages: [
-        'Deliberate reading is not merely moving your eyes across lines of text. When you read aloud and listen carefully for mistakes, your brain builds stronger memory pathways. Repeating difficult sentences turns hesitation into lasting fluency.',
-        'Short daily sessions beat occasional marathons. Keep your voice steady and verify every correction until it feels natural.'
-      ],
-      status: 'PRACTICING',
-      archived: false,
-      createdAt: now - 3600000,
-      updatedAt: now - 1800000,
-      lastPassedAt: 0,
-      reviewStage: 0,
-      sessions: [],
-      pendingErrors: [
-        {
-          sentenceIndex: 0,
-          pageIndex: 0,
-          text: 'Deliberate reading is not merely moving your eyes across lines of text.',
-          summary: '漏读「merely」',
-          resolved: false,
-          lastVerifyAccuracy: 0,
-          lastRecognizedText: ''
-        }
-      ]
-    },
-    {
-      id: 'art_demo_zh',
-      title: '《岳阳楼记》名段背诵',
-      lang: 'ZH',
-      tag: '古诗文',
-      sourceType: '拍照 · deepseek-flash',
-      sourceImagePath: '',
-      content: '予观夫巴陵胜状，在洞庭一湖。衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。',
-      pages: [],
-      status: 'PRACTICING',
-      archived: false,
-      createdAt: now - 7200000,
-      updatedAt: now - 3600000,
-      lastPassedAt: 0,
-      reviewStage: 0,
-      sessions: [],
-      pendingErrors: [
-        {
-          sentenceIndex: 1,
-          pageIndex: 0,
-          text: '衔远山，吞长江，浩浩汤汤，横无际涯，朝晖夕阴，气象万千，此则岳阳楼之大观也，前人之述备矣。',
-          summary: '误读「汤 → 荡」 · 误读「阴 → 阳」',
-          resolved: false,
-          lastVerifyAccuracy: 0,
-          lastRecognizedText: ''
-        }
-      ]
+function jsonText(v: any | null, def: string): string {
+  if (v == null) return def
+  if (typeof v == 'string') return v as string
+  if (typeof v == 'number') return `${v}`
+  if (typeof v == 'boolean') return `${v}`
+  return def
+}
+
+function jsonNumber(v: any | null, def: number): number {
+  if (v == null) return def
+  if (typeof v == 'number') return v as number
+  if (typeof v == 'string') {
+    const n = parseFloat(v as string)
+    return isNaN(n) ? def : n
+  }
+  return def
+}
+
+function jsonBool(v: any | null, def: boolean): boolean {
+  if (v == null) return def
+  if (typeof v == 'boolean') return v as boolean
+  if (typeof v == 'number') return (v as number) != 0
+  return def
+}
+
+function jsonStringArray(v: any | null): Array<string> {
+  const out: Array<string> = []
+  if (v == null || !Array.isArray(v)) return out
+  const arr = v as Array<any>
+  for (let i = 0; i < arr.length; i++) {
+    const s = jsonText(arr[i], '')
+    if (s.length > 0) out.push(s)
+  }
+  return out
+}
+
+function jsonObjectArray(v: any | null): Array<UTSJSONObject> {
+  const out: Array<UTSJSONObject> = []
+  if (v == null || !Array.isArray(v)) return out
+  const arr = v as Array<any>
+  for (let i = 0; i < arr.length; i++) {
+    if (arr[i] instanceof UTSJSONObject) {
+      out.push(arr[i] as UTSJSONObject)
     }
-  ]
+  }
+  return out
+}
+
+function langOf(raw: string, def: ArticleLang): ArticleLang {
+  if (raw == 'ZH') return 'ZH'
+  if (raw == 'EN') return 'EN'
+  if (raw == 'MIXED') return 'MIXED'
+  return def
+}
+
+function parseSession(o: UTSJSONObject): ReadingSession {
+  return {
+    id: o.getString('id') ?? '',
+    articleId: o.getString('articleId') ?? '',
+    createdAt: o.getNumber('createdAt') ?? 0,
+    createdAtLabel: o.getString('createdAtLabel') ?? '',
+    mode: o.getString('mode') ?? '',
+    pageIndex: o.getNumber('pageIndex') ?? 0,
+    audioPath: o.getString('audioPath') ?? '',
+    durationSec: o.getNumber('durationSec') ?? 0,
+    wpm: o.getNumber('wpm') ?? 0,
+    recognizedText: o.getString('recognizedText') ?? '',
+    accuracy: o.getNumber('accuracy') ?? 0,
+    errorCount: o.getNumber('errorCount') ?? 0,
+    aiFeedback: o.getString('aiFeedback') ?? '',
+    // v1.3 及更早的记录没有句序号：按 -1 处理，朗读页会按转写文本重新归位
+    sentenceStartIndex: o.getNumber('sentenceStartIndex') ?? -1,
+    sentenceCount: o.getNumber('sentenceCount') ?? 0
+  }
+}
+
+function parsePendingError(o: UTSJSONObject): PendingReadingError {
+  return {
+    sentenceIndex: o.getNumber('sentenceIndex') ?? 0,
+    pageIndex: o.getNumber('pageIndex') ?? 0,
+    text: o.getString('text') ?? '',
+    summary: o.getString('summary') ?? '',
+    resolved: o.getBoolean('resolved') ?? false,
+    lastVerifyAccuracy: o.getNumber('lastVerifyAccuracy') ?? 0,
+    lastRecognizedText: o.getString('lastRecognizedText') ?? '',
+    lastAudioPath: o.getString('lastAudioPath') ?? ''
+  }
+}
+
+export function parseArticleJson(o: UTSJSONObject): ArticleItem {
+  const statusRaw = o.getString('status') ?? 'NEW'
+  let status: ArticleStatus = 'NEW'
+  if (statusRaw == 'PRACTICING') status = 'PRACTICING'
+  if (statusRaw == 'PASSED') status = 'PASSED'
+  return {
+    id: o.getString('id') ?? '',
+    title: o.getString('title') ?? '',
+    lang: langOf(o.getString('lang') ?? 'ZH', 'ZH'),
+    tag: o.getString('tag') ?? '日常精读',
+    sourceType: o.getString('sourceType') ?? '',
+    sourceImagePath: o.getString('sourceImagePath') ?? '',
+    content: o.getString('content') ?? '',
+    pages: jsonStringArray(o.getArray('pages')),
+    status,
+    archived: o.getBoolean('archived') ?? false,
+    createdAt: o.getNumber('createdAt') ?? 0,
+    updatedAt: o.getNumber('updatedAt') ?? 0,
+    lastPassedAt: o.getNumber('lastPassedAt') ?? 0,
+    reviewStage: o.getNumber('reviewStage') ?? 0,
+    sessions: parseSessionList(o.getArray('sessions')),
+    pendingErrors: parsePendingErrorList(o.getArray('pendingErrors'))
+  }
+}
+
+function parseSessionList(arr: Array<any> | null): Array<ReadingSession> {
+  const out: Array<ReadingSession> = []
+  const objs = jsonObjectArray(arr)
+  for (let i = 0; i < objs.length; i++) {
+    out.push(parseSession(objs[i]))
+  }
+  return out
+}
+
+function parsePendingErrorList(arr: Array<any> | null): Array<PendingReadingError> {
+  const out: Array<PendingReadingError> = []
+  const objs = jsonObjectArray(arr)
+  for (let i = 0; i < objs.length; i++) {
+    out.push(parsePendingError(objs[i]))
+  }
+  return out
+}
+
+export function parseArticleList(arr: Array<any> | null): Array<ArticleItem> {
+  const out: Array<ArticleItem> = []
+  const objs = jsonObjectArray(arr)
+  for (let i = 0; i < objs.length; i++) {
+    const art = parseArticleJson(objs[i])
+    if (art.id.length > 0) out.push(art)
+  }
+  return out
+}
+
+function parseHomeworkItem(o: UTSJSONObject): HomeworkQuestionItem {
+  const statusRaw = o.getString('status') ?? 'WRONG'
+  let status: HomeworkItemStatus = 'WRONG'
+  if (statusRaw == 'CORRECT') status = 'CORRECT'
+  if (statusRaw == 'PARTIAL') status = 'PARTIAL'
+  return {
+    id: o.getString('id') ?? '',
+    no: o.getString('no') ?? '',
+    question: o.getString('question') ?? '',
+    userAnswer: o.getString('userAnswer') ?? '',
+    correctAnswer: o.getString('correctAnswer') ?? '',
+    status,
+    explanation: o.getString('explanation') ?? '',
+    knowledge: o.getString('knowledge') ?? '综合',
+    inMistakeBook: o.getBoolean('inMistakeBook') ?? false,
+    mastered: o.getBoolean('mastered') ?? false
+  }
+}
+
+function parseHomework(o: UTSJSONObject): HomeworkRecord {
+  const items: Array<HomeworkQuestionItem> = []
+  const itemObjs = jsonObjectArray(o.getArray('items'))
+  for (let i = 0; i < itemObjs.length; i++) {
+    items.push(parseHomeworkItem(itemObjs[i]))
+  }
+  return {
+    id: o.getString('id') ?? '',
+    subject: o.getString('subject') ?? '',
+    title: o.getString('title') ?? '',
+    imagePath: o.getString('imagePath') ?? '',
+    ocrText: o.getString('ocrText') ?? '',
+    summary: o.getString('summary') ?? '',
+    modelUsed: o.getString('modelUsed') ?? '',
+    createdAt: o.getNumber('createdAt') ?? 0,
+    createdAtLabel: o.getString('createdAtLabel') ?? '',
+    items
+  }
+}
+
+export function parseHomeworkList(arr: Array<any> | null): Array<HomeworkRecord> {
+  const out: Array<HomeworkRecord> = []
+  const objs = jsonObjectArray(arr)
+  for (let i = 0; i < objs.length; i++) {
+    out.push(parseHomework(objs[i]))
+  }
+  return out
+}
+
+export function parseLibraryList(arr: Array<any> | null): Array<LibraryItem> {
+  const out: Array<LibraryItem> = []
+  const objs = jsonObjectArray(arr)
+  for (let i = 0; i < objs.length; i++) {
+    const o = objs[i]
+    out.push({
+      id: o.getString('id') ?? '',
+      title: o.getString('title') ?? '',
+      lang: o.getString('lang') ?? 'ZH',
+      tag: o.getString('tag') ?? '',
+      text: o.getString('text') ?? '',
+      sourceType: o.getString('sourceType') ?? '',
+      createdAt: o.getNumber('createdAt') ?? 0,
+      updatedAt: o.getNumber('updatedAt') ?? 0
+    })
+  }
+  return out
+}
+
+function parseProfile(o: UTSJSONObject | null, def: LlmProfile): LlmProfile {
+  if (o == null) return def
+  return {
+    id: o.getString('id') ?? def.id,
+    name: o.getString('name') ?? def.name,
+    providerType: o.getString('providerType') ?? def.providerType,
+    baseUrl: o.getString('baseUrl') ?? def.baseUrl,
+    apiKey: o.getString('apiKey') ?? '',
+    textModel: o.getString('textModel') ?? def.textModel,
+    visionModel: o.getString('visionModel') ?? def.visionModel,
+    ocrPurpose: o.getString('ocrPurpose') ?? def.ocrPurpose
+  }
+}
+
+export function parseSettingsJson(o: UTSJSONObject): AppSettings {
+  const def = createDefaultSettings()
+  const settings: AppSettings = {
+    passThreshold: o.getNumber('passThreshold') ?? def.passThreshold,
+    sentencesPerPage: o.getNumber('sentencesPerPage') ?? def.sentencesPerPage,
+    listPageSize: o.getNumber('listPageSize') ?? def.listPageSize,
+    routeAsr: o.getString('routeAsr') ?? def.routeAsr,
+    routeOcr: o.getString('routeOcr') ?? def.routeOcr,
+    routeVision: o.getString('routeVision') ?? def.routeVision,
+    routeText: o.getString('routeText') ?? def.routeText,
+    ttsMode: o.getString('ttsMode') ?? def.ttsMode,
+    ttsVoice: o.getString('ttsVoice') ?? def.ttsVoice,
+    homophoneTolerance: o.getBoolean('homophoneTolerance') ?? def.homophoneTolerance,
+    updateProxyUrl: o.getString('updateProxyUrl') ?? '',
+    onboardingDone: o.getBoolean('onboardingDone') ?? false,
+    readingFontSize: o.getNumber('readingFontSize') ?? def.readingFontSize,
+    deepseek: parseProfile(o.getJSON('deepseek'), def.deepseek),
+    zhipu: parseProfile(o.getJSON('zhipu'), def.zhipu),
+    custom: parseProfile(o.getJSON('custom'), def.custom)
+  }
+  if (settings.passThreshold < 50) settings.passThreshold = def.passThreshold
+  if (settings.passThreshold > 100) settings.passThreshold = 100
+  if (settings.sentencesPerPage < 1) settings.sentencesPerPage = def.sentencesPerPage
+  if (settings.listPageSize < 1) settings.listPageSize = def.listPageSize
+  if (settings.readingFontSize < 16) settings.readingFontSize = 16
+  if (settings.readingFontSize > 32) settings.readingFontSize = 32
+  return settings
+}
+
+// ---------------------------------------------------------------------------
+// 本地存储：读走内存缓存，写按先后顺序排队异步落盘，不卡界面
+// ---------------------------------------------------------------------------
+
+let cacheSettings: AppSettings | null = null
+let cacheArticles: Array<ArticleItem> | null = null
+let cacheHomeworks: Array<HomeworkRecord> | null = null
+let cacheLibrary: Array<LibraryItem> | null = null
+let writeQueue: Promise<void> = Promise.resolve()
+
+function readRaw(key: string): string {
+  const raw = uni.getStorageSync(key)
+  if (typeof raw == 'string') return raw as string
+  return ''
+}
+
+function parseJsonRoot(text: string): UTSJSONObject | null {
+  if (text.length == 0) return null
+  try {
+    const parsed = JSON.parse(text)
+    if (parsed instanceof UTSJSONObject) return parsed as UTSJSONObject
+  } catch (e) {}
+  return null
+}
+
+function parseJsonArrayRoot(text: string): Array<any> | null {
+  if (text.length == 0) return null
+  try {
+    const parsed = JSON.parse(text)
+    if (Array.isArray(parsed)) return parsed as Array<any>
+  } catch (e) {}
+  return null
+}
+
+/** 写入排队执行：后写的覆盖先写的，界面线程只负责更新内存 */
+function persist(key: string, text: string): void {
+  writeQueue = writeQueue.then((): Promise<void> => {
+    return new Promise<void>((resolve) => {
+      uni.setStorage({
+        key: key,
+        data: text,
+        success: () => {
+          resolve()
+        },
+        fail: () => {
+          // 写盘失败时下一次写入会再试一遍；内存里的数据仍是最新状态
+          resolve()
+        }
+      })
+    })
+  })
 }
 
 export function ensureInitialized(): void {
   const flag = uni.getStorageSync(KEY_INITIALIZED)
   if (flag != '1') {
+    // 全新安装：文章、作业、文库都是空的，由首次引导带孩子去背诵库选第一篇
     saveSettings(createDefaultSettings())
-    saveArticles(createSampleArticles())
+    saveArticles([])
     saveHomeworks([])
+    saveLibraryItems([])
     uni.setStorageSync(KEY_INITIALIZED, '1')
   }
 }
 
-export function loadSettings(): AppSettings {
-  const raw = uni.getStorageSync(KEY_SETTINGS)
-  if (typeof raw == 'string' && raw.length > 0) {
-    try {
-      const parsed = JSON.parse<AppSettings>(raw)
-      if (parsed != null) {
-        return parsed
-      }
-    } catch (e) {}
+/** 引导出现条件：没做过引导，而且文章和作业都是空的（老用户升级后不受打扰） */
+export function isOnboardingNeeded(): boolean {
+  const settings = loadSettings()
+  if (settings.onboardingDone) return false
+  return loadArticles().length == 0 && loadHomeworks().length == 0
+}
+
+export function markOnboardingDone(): void {
+  const settings = loadSettings()
+  if (!settings.onboardingDone) {
+    settings.onboardingDone = true
+    saveSettings(settings)
   }
-  return createDefaultSettings()
+}
+
+export function loadSettings(): AppSettings {
+  if (cacheSettings != null) return cacheSettings!
+  const root = parseJsonRoot(readRaw(KEY_SETTINGS))
+  const settings = root != null ? parseSettingsJson(root) : createDefaultSettings()
+  cacheSettings = settings
+  return settings
 }
 
 export function saveSettings(settings: AppSettings): void {
-  uni.setStorageSync(KEY_SETTINGS, JSON.stringify(settings))
+  cacheSettings = settings
+  persist(KEY_SETTINGS, JSON.stringify(settings))
+}
+
+/** 浅拷贝一份：界面层把数组放进响应式状态，缓存数组原地改动（unshift / 删除）不会被察觉，所以每次给一个新的数组对象 */
+function copyList<T>(list: Array<T>): Array<T> {
+  const out: Array<T> = []
+  for (let i = 0; i < list.length; i++) {
+    out.push(list[i])
+  }
+  return out
 }
 
 export function loadArticles(): Array<ArticleItem> {
-  const raw = uni.getStorageSync(KEY_ARTICLES)
-  if (typeof raw == 'string' && raw.length > 0) {
-    try {
-      const parsed = JSON.parse<Array<ArticleItem>>(raw)
-      if (parsed != null) {
-        return parsed
-      }
-    } catch (e) {}
+  if (cacheArticles == null) {
+    cacheArticles = parseArticleList(parseJsonArrayRoot(readRaw(KEY_ARTICLES)))
   }
-  return []
+  return copyList(cacheArticles!)
 }
 
 export function saveArticles(list: Array<ArticleItem>): void {
-  uni.setStorageSync(KEY_ARTICLES, JSON.stringify(list))
+  cacheArticles = list
+  persist(KEY_ARTICLES, JSON.stringify(list))
 }
 
 export function getArticleById(id: string): ArticleItem | null {
@@ -215,21 +489,59 @@ export function deleteArticleById(id: string): void {
   saveArticles(next)
 }
 
-export function loadHomeworks(): Array<HomeworkRecord> {
-  const raw = uni.getStorageSync(KEY_HOMEWORKS)
-  if (typeof raw == 'string' && raw.length > 0) {
-    try {
-      const parsed = JSON.parse<Array<HomeworkRecord>>(raw)
-      if (parsed != null) {
-        return parsed
-      }
-    } catch (e) {}
+// ------------------------------ 我的文库 ------------------------------
+
+export function loadLibraryItems(): Array<LibraryItem> {
+  if (cacheLibrary == null) {
+    cacheLibrary = parseLibraryList(parseJsonArrayRoot(readRaw(KEY_LIBRARY)))
   }
-  return []
+  return copyList(cacheLibrary!)
+}
+
+export function saveLibraryItems(list: Array<LibraryItem>): void {
+  cacheLibrary = list
+  persist(KEY_LIBRARY, JSON.stringify(list))
+}
+
+export function upsertLibraryItem(item: LibraryItem): void {
+  const list = loadLibraryItems()
+  let found = false
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id == item.id) {
+      list[i] = item
+      found = true
+      break
+    }
+  }
+  if (!found) {
+    list.unshift(item)
+  }
+  saveLibraryItems(list)
+}
+
+export function deleteLibraryItemById(id: string): void {
+  const list = loadLibraryItems()
+  const next: Array<LibraryItem> = []
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id != id) {
+      next.push(list[i])
+    }
+  }
+  saveLibraryItems(next)
+}
+
+// ------------------------------ 作业 ------------------------------
+
+export function loadHomeworks(): Array<HomeworkRecord> {
+  if (cacheHomeworks == null) {
+    cacheHomeworks = parseHomeworkList(parseJsonArrayRoot(readRaw(KEY_HOMEWORKS)))
+  }
+  return copyList(cacheHomeworks!)
 }
 
 export function saveHomeworks(list: Array<HomeworkRecord>): void {
-  uni.setStorageSync(KEY_HOMEWORKS, JSON.stringify(list))
+  cacheHomeworks = list
+  persist(KEY_HOMEWORKS, JSON.stringify(list))
 }
 
 export function getHomeworkById(id: string): HomeworkRecord | null {
@@ -269,34 +581,41 @@ export function deleteHomeworkById(id: string): void {
   saveHomeworks(next)
 }
 
+// ------------------------------ 备份与恢复 ------------------------------
+
 export function exportAllLocalDataJson(): string {
   const payload = {
     version: '1.0.0',
-    exportedAt: Date.now(),
     articles: loadArticles(),
     homeworks: loadHomeworks(),
+    libraryItems: loadLibraryItems(),
     settings: loadSettings()
   }
   return JSON.stringify(payload, null, 2)
 }
 
+/** 导入另一台设备（或另一个平台）导出的备份；缺的字段按默认值补齐 */
 export function importAllLocalDataJson(jsonText: string): boolean {
   try {
-    const root = JSON.parse(jsonText) as UTSJSONObject | null
+    const root = parseJsonRoot(jsonText)
     if (root == null) {
       return false
     }
     const articlesVal = root.getArray('articles')
     if (articlesVal != null) {
-      uni.setStorageSync(KEY_ARTICLES, JSON.stringify(articlesVal))
+      saveArticles(parseArticleList(articlesVal))
     }
     const homeworksVal = root.getArray('homeworks')
     if (homeworksVal != null) {
-      uni.setStorageSync(KEY_HOMEWORKS, JSON.stringify(homeworksVal))
+      saveHomeworks(parseHomeworkList(homeworksVal))
+    }
+    const libraryVal = root.getArray('libraryItems')
+    if (libraryVal != null) {
+      saveLibraryItems(parseLibraryList(libraryVal))
     }
     const settingsVal = root.getJSON('settings')
     if (settingsVal != null) {
-      uni.setStorageSync(KEY_SETTINGS, JSON.stringify(settingsVal))
+      saveSettings(parseSettingsJson(settingsVal))
     }
     uni.setStorageSync(KEY_INITIALIZED, '1')
     return true

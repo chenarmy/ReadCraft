@@ -13,18 +13,20 @@
 | 改动类型 | Android 原生 (`android-app/`) | iOS 原生 (`ios-app/`) | uni-app x (`uniapp-app/`) |
 | --- | --- | --- | --- |
 | **数据模型 / JSON 备份字段** | `app/src/main/java/com/readcraft/app/model/Models.kt` | `Sources/Models/Models.swift` | `types/models.uts` |
-| **查错 / 分页 / 裁剪核心算法** | `domain/ReadingDiffEngine.kt`、`domain/PaginationEngine.kt`、`media/ImageCropHelper.kt` | `Sources/Domain/Engines.swift` | `utils/readingDiff.uts`、`utils/pagination.uts`、`utils/cropMath.uts`、`utils/jsonHelper.uts` |
+| **查错 / 分页 / 复习 / 今日任务算法** | `domain/ReadingDiffEngine.kt`、`domain/PaginationEngine.kt`、`domain/HomeAgenda.kt`、`media/ImageCropHelper.kt` | `Sources/Domain/Engines.swift`、`Sources/Domain/HomeAgenda.swift` | `utils/readingDiff.uts`、`utils/pagination.uts`、`utils/homeAgenda.uts`、`utils/recitationLibrary.uts`、`utils/wavChunker.uts`、`utils/cropMath.uts`、`utils/jsonHelper.uts` |
 | **AI 接口与模型路由** | `network/AiClient.kt` | `Sources/Services/AiClient.swift` | `services/aiClient.uts` |
-| **本地存储与导入导出** | `data/LocalStoreRepository.kt` | `Sources/Services/LocalStore.swift` | `services/storage.uts` |
-| **录音与音频处理** | `audio/WavRecorder.kt`、`audio/AudioFileDecoder.kt` | `Sources/Services/AudioTools.swift` | `pages/reading/practice.uvue`（原生录音 API） |
+| **本地存储与导入导出** | `data/LocalStoreRepository.kt` | `Sources/Services/LocalStore.swift` | `services/storage.uts`、`services/appState.uts` |
+| **背诵库数据包** | `app/src/main/assets/recitation_pack.json` | `Resources/recitation_pack.json` | `static/recitation/recitation_pack.json` |
+| **录音与音频处理** | `audio/WavRecorder.kt`、`audio/AudioFileDecoder.kt`、`audio/TtsPronunciationPlayer.kt` | `Sources/Services/AudioTools.swift` | `services/audioRecorder.uts`、`services/audioImport.uts`、`utils/ttsPlayer.uts`、`utils/wavChunker.uts`、`pages/reading/practice.uvue` |
 | **页面交互与主题组件** | `ui/screens/`、`ui/components/`、`ui/theme/ArcoTheme.kt` | `Sources/UI/` | `pages/`、`components/`、`uni.scss` |
 
-> **当前未同步到 uni-app x 的功能**：自 v1.3.0 起，下列功能只在 Android 与 iOS 原生端提供，`uniapp-app/` 工程尚未跟进——长文分段与复习周期修正、文章编辑、转写重试、**内置背诵库、音频文件导入、我的文库**（v1.3.7）。背诵库的数据包与构建脚本在 `content/recitation/`、`tools/recitation/`，与客户端无关，后续同步 uni-app x 时可直接复用。
+> **三端功能已对齐（v1.4.0 起）**：Android、iOS、uni-app x 三端都具备首次引导、今日 / 作业检查 / 复习本三个页签、今日任务卡、朗读页两态（背诵态 / 结果态）与更多菜单、家长中心、背诵库、音频转文字、我的文库、文章编辑与复习计划。三端共用 `docs/design/v1.4-spec.md` 这一份交互、文案与计算规则契约（`HomeAgenda` / `maskedSentence` / `taskSubtitle` / 逐字对照保留标点等）。
+> **已知平台差异**：uni-app x 的 App 端音频转文字目前只支持 WAV（压缩格式的 MediaExtractor/MediaCodec 解码在 `uniapp-app/services/audioImport.uts` 留有占位；网页端支持 mp3 / m4a 等压缩格式）；uni-app x 的真机路径读取与系统朗读监听仍需真机确认，Android / iOS 原生端无此限制。
 
 ### 提交前同步检查清单
 - [ ] **Android**：确认 `android-app/` 已同步修改，并可运行 `gradle testDebugUnitTest` / `gradle assembleDebug`（CI 会自动执行）。
 - [ ] **iOS**：确认 `ios-app/` 已同步修改，必要时同步 `project.yml` / `Info.plist`。
-- [ ] **背诵库数据**：改动 `content/recitation/` 下的数据后，运行 `node tools/recitation/build-pack.mjs --upstream <data/poems.json>` 重新生成，再运行 `node tools/recitation/validate-pack.mjs`（CI 会自动执行，校验结构、篇目数量与两端副本逐字节一致）。
+- [ ] **背诵库数据**：改动 `content/recitation/` 下的数据后，运行 `node tools/recitation/build-pack.mjs --upstream <data/poems.json>` 重新生成（会同步 Android / iOS / uni-app x 三份副本），再运行 `node tools/recitation/validate-pack.mjs`（CI 会自动执行，校验结构、篇目数量与三端副本逐字节一致）。
 - [ ] **uni-app x**：确认 `uniapp-app/` 已同步修改，并运行 `cd uniapp-app && npm test` 通过所有算法与资源校验。
 - [ ] **仅限单端改动**：若某次修改明确只针对某一端（如平台权限、原生录音适配），请在提交说明（Commit Message）中注明作用范围（如 `fix(android): ...`、`fix(ios): ...`、`fix(uniapp): ...`）。
 
@@ -32,6 +34,14 @@
 
 ## 核心功能
 
+0. **v1.4「让孩子能独立用」体验改版（三端）**
+   - **首次引导**：新安装（没有篇目、也没有作业记录）时用三屏讲清怎么用——读伴是什么、怎么配识别服务、从背诵库挑一篇试背；之后不再出现。全新安装不再塞示例文章。
+   - **三个页签**：今日 / 作业检查 / 复习本。「模型设置」改名「家长中心」（今日右上角齿轮进入），默认只露 API Key 一个输入框，服务地址、模型名、备用服务（智谱）折叠在「高级设置」里。
+   - **今日任务卡**：到期复习排最前，其次是没练完的，最后是今天已过关的；显示「今天复习一遍，大约几分钟」；全部完成会提醒「明天再来复习一遍，会记得更牢」。
+   - **朗读页两态**：背诵态只留「听示范 / 录音大按钮 / 遮盖按钮」；结果态直接给结论卡、读错的地方（「听这句」「只练这句」「我读对了」）与可折叠的逐字对照。编辑文章、追加一段、逐字对照、朗读记录、归档、删除都收进右上角「更多」。
+   - **遮盖三态**：看原文 → 全遮（浅色填空线，长度和原句大致相当）→ 首字提示 → 看原文，长按「按住偷看原文」。
+   - **暖纸底 + 楷体诗文 + 荧光笔标注 + 朱砂橙主按钮**，去掉多余边框；三端各自按平台习惯实现，功能、文案与规则一致（契约见 `docs/design/v1.4-spec.md`）。
+   - 同时修复：英文弯引号误判、朗读时屏幕常亮、正文字号记住、朗读记录可点开看当次结果、逐字对照保留原文标点与换行、本地数据后台写入不卡界面。
 1. **拍照 / 文档录文与多页分页建档**
    - 支持拍照识文、相册选图、续拍多页。
    - 接入 **DeepSeek 专用 OCR**（`POST https://api.deepseek.com/v1/tools/ocr`，支持 `text_recognition` 普通文字提取与 `rich_layout_recognition` 富文本版面还原，按页返回不占对话上下文）及多模态视觉模型（`deepseek-flash` / 智谱 `glm-4.6v`）。
@@ -41,14 +51,14 @@
    - **文章保存后可编辑**：可修改标题，逐段改字、调序、删除或新增段落，用于订正 OCR 识别错的字；原句被改写或删除的错句自动移除，进度按新内容重算。
    - 录制 16kHz 单声道 WAV 后直传 **DeepSeek 专用 ASR**（`POST https://api.deepseek.com/v1/tools/asr`），本地毫秒级中英文 LCS 逐字词比对，高亮标出 **读对 / 漏读 / 错读 / 多读**，支持录音回放与 AI 深度点评；转写失败或未识别到语音时保留录音，可直接重试转写。
    - **错句靶向复读验证**：自动提取错句队列，逐句重录验证，达标（默认 ≥95%）自动销项，全部清零即标记「已通关」并按本地艾宾浩斯周期提醒复习（首次通关 1 天后复习，到期复习通过后依次按 3 / 7 / 15 / 30 天推进，同日重复通关不改动计划，完成 30 天阶段后结束复习计划）。
-3. **内置背诵库（Android / iOS，v1.3.7）**
-   - 录文页「背诵库导入」：内置 **小学 / 初中 / 高中课标古诗文 313 篇、课外拓展名篇 887 篇**（合计 1200 篇）与 **英语名篇 34 篇**（基础 22 篇 / 进阶 12 篇，取自 Project Gutenberg）。
+3. **内置背诵库（三端，v1.4.0 起；Android / iOS 自 v1.3.7）**
+   - 添加篇目页「背诵库」：内置 **小学 / 初中 / 高中课标古诗文 313 篇、课外拓展名篇 887 篇**（合计 1200 篇）与 **英语名篇 34 篇**（基础 22 篇 / 进阶 12 篇，取自 Project Gutenberg）。
    - 按学段浏览，二级筛选：小学 / 初中按年级，高中、课外按册次或专题，英语按难度；支持按标题、作者、开头搜索（忽略标点与大小写）；预览全文后一键导入为普通可编辑文章，标签自动取「学段·册次」。
    - 课标只要求背诵名句的 **89 篇文言文**可选「仅导入名句」或「导入全文」。
-   - 诗歌导入后在朗读页按原诗行显示；超过「每段句数」的长诗节会均分成几段朗读。
-4. **音频文件导入与我的文库（Android / iOS，v1.3.7）**
-   - 录文页「音频转文字」：导入 m4a / mp3 / wav / aac / amr / ogg 等音频（如教材配套音频），本地解码为 16kHz 单声道 WAV，按停顿自动分段上传 DeepSeek ASR，转写结果可逐段校对后保存为文章（单文件最长转写 30 分钟）。
-   - **我的文库**：保存文章时勾选「同时存入我的文库」，内容留在本机，可按教材、单元打标签，之后在录文页的「我的文库」里反复导入或删除；随本地 JSON 备份一起导出。
+   - 诗歌导入后在朗读页按原诗行居中原样显示；超过「每段句数」的长诗节会均分成几段朗读。
+4. **音频文件导入与我的文库（三端；uni-app x App 端目前仅支持 WAV）**
+   - 添加篇目页「音频转文字」：导入 m4a / mp3 / wav / aac / amr / ogg 等音频（如教材配套音频），本地解码为 16kHz 单声道 WAV，按停顿自动分段上传 DeepSeek ASR，转写结果可逐段校对后保存为文章（单文件最长转写 30 分钟）。uni-app x 网页版可解码上述压缩格式，App 端目前只支持 WAV。
+   - **我的文库**：保存文章时勾选「同时存入我的文库」，内容留在本机，可按教材、单元打标签，之后在添加篇目页的「我的文库」里反复导入或删除；随本地 JSON 备份一起导出。
    - 数据来源与版权边界见下文「背诵库数据来源与版权说明」。
 5. **拍照检查作业 & 复习本**
    - 支持 **多模态视觉直批**（`deepseek-flash` / 智谱 `glm-4.6v`）与 **DeepSeek OCR + 推理模型批改**双通道。
@@ -70,7 +80,7 @@
 | 中文古诗文 1200 篇 | [`diuci/chinese-language-k12`](https://github.com/diuci/chinese-language-k12)（`data/poems.json`，上游版本 2026.10.03，固定提交 `bbee98d`） | 诗文原文属公有领域；篇目编排与文本整理为 CC BY 4.0 | App 内标注「来源：chinese-language-k12 / 丢词大作战」 |
 | 英语名篇 34 篇 | [Project Gutenberg](https://www.gutenberg.org/) 电子书（莎士比亚、拜伦、雪莱、济慈、华兹华斯、朗费罗、惠特曼、狄金森、弗罗斯特、吉卜林、丁尼生、布莱克、彭斯、爱伦·坡、格雷、叶芝、米莱、林肯、培根、狄更斯、奥斯汀、勃朗特、梭罗、爱默生、多恩等 28 位作家与演讲者；逐篇来源编号见 `content/recitation/english/english.json`） | 公有领域（美国） | App 内标注「Source: Project Gutenberg」 |
 
-- **数据包**：`content/recitation/recitation_pack.json`（单文件，约 0.7 MB，每篇一行），构建时逐字节复制到 `android-app/app/src/main/assets/recitation_pack.json` 与 `ios-app/Resources/recitation_pack.json`，由 `tools/recitation/validate-pack.mjs` 在 CI 中校验两端副本一致。
+- **数据包**：`content/recitation/recitation_pack.json`（单文件，约 0.7 MB，每篇一行），构建时逐字节复制到 `android-app/app/src/main/assets/recitation_pack.json`、`ios-app/Resources/recitation_pack.json` 与 `uniapp-app/static/recitation/recitation_pack.json`，由 `tools/recitation/validate-pack.mjs` 在 CI 中校验三端副本一致。
 - **文本约定**：段落 / 诗节之间空一行，诗节内的诗行用单个换行分隔；App 导入时按空行切成朗读段。
 - **重建数据包**：`node tools/recitation/build-pack.mjs --upstream <path/to/data/poems.json>`（脚本会校验上游文件 sha256 与 `content/recitation/upstream.lock.json` 一致，拒绝混入非公有领域篇目）。英语篇目清单在 `content/recitation/english/english.json`，每条都记录来源电子书编号。
 - **教材内容怎么办**：受版权保护的课文不会、也不应随 App 分发（本仓库为公开仓库）。个人学习使用时，可在 App 内用「拍照识别」或「音频转文字」把自己手里的教材转成文字，存入只保存在本机的「我的文库」反复练习——App 只提供工具，不提供、不传播教材内容。
@@ -87,36 +97,57 @@
 ├── content/recitation/               # 背诵库数据源与数据包（与客户端无关）
 │   ├── upstream.lock.json            # 上游数据集固定提交与 sha256
 │   ├── english/english.json          # 英语名篇清单与 Project Gutenberg 来源编号
-│   └── recitation_pack.json          # 打包后的数据包（唯一源文件，两端副本须与之一致）
-├── tools/recitation/                 # 数据包构建与校验脚本
-│   ├── build-pack.mjs                # 读取上游数据集 + 英语清单，生成并复制数据包
-│   └── validate-pack.mjs             # 校验结构、篇目数量、公有领域守卫与两端副本一致性
+│   └── recitation_pack.json          # 打包后的数据包（唯一源文件，三端副本须与之一致）
+├── docs/
+│   ├── PRD-ReadCraft.md              # v1.4 产品需求与两次评估附录
+│   └── design/
+│       ├── v1.4-spec.md              # 三端共享的 v1.4 交互、文案与计算规则契约
+│       └── readcraft-redesign-mock.html # v1.4 三屏示意稿
+├── tools/
+│   ├── recitation/                   # 数据包构建与校验脚本
+│   │   ├── build-pack.mjs            # 读取上游数据集 + 英语清单，生成并复制数据包到三端
+│   │   └── validate-pack.mjs         # 校验结构、篇目数量、公有领域守卫与三端副本一致性
+│   └── ui-check/                     # Android 模拟器自动截图检查（种子数据与走查脚本）
 ├── uniapp-app/                       # uni-app x 跨端工程（可直接拖入 HBuilderX）
 │   ├── manifest.json                 # uni-app x 配置与 Android 相机/录音权限
-│   ├── pages.json                    # 4 TabBar 与页面路由
-│   ├── uni.scss                      # Arco Design 色彩与圆角变量
+│   ├── pages.json                    # 3 个 Tab（今日 / 作业检查 / 复习本）与页面路由
+│   ├── uni.scss                      # 暖纸底、朱砂橙等设计变量
 │   ├── App.uvue / main.uts           # 应用入口
 │   ├── components/
 │   │   ├── ArcoIcon.uvue             # Arco IconBox 线性矢量图标组件
+│   │   ├── AppButton.uvue            # 统一按钮（朱砂橙实心 / 浅橙 / 描边）
+│   │   ├── AppNavBar.uvue            # 自定义导航栏（返回、标题、副标题、右侧插槽）
+│   │   ├── SegmentSwitcher.uvue      # 分段切换 / 步进器
 │   │   ├── ImageCropperModal.uvue    # 自由区域裁剪弹窗组件
 │   │   └── PaginationBar.uvue        # 统一列表加载更多 & 多页切换分页组件
 │   ├── pages/
-│   │   ├── reading/                  # 阅读训练主页、拍照/多页OCR录文、训练台与复读验证
+│   │   ├── onboarding/               # 首次引导（三屏：读伴是什么 / 配识别服务 / 选一篇试背）
+│   │   ├── reading/                  # 今日页、朗读页（背诵态/结果态）、添加篇目、背诵库、编辑文章
 │   │   ├── homework/                 # 拍照检查作业与分题解析
-│   │   ├── review/                   # 复习本（待复读错句 + 作业错题）
-│   │   └── settings/                 # DeepSeek / 智谱 GLM Coding Plan 配置与备份
+│   │   ├── review/                   # 复习本（还要练的句子 + 作业错题）
+│   │   └── settings/                 # 家长中心（识别服务、示范读音、阅读设置与备份）
 │   ├── services/
-│   │   ├── aiClient.uts              # DeepSeek (ASR/OCR/Vision/Chat) & 智谱 GLM 客户端
+│   │   ├── aiClient.uts              # DeepSeek (ASR/OCR/Vision/Chat/TTS) & 智谱 GLM 客户端
+│   │   ├── appState.uts              # 全局状态（当前文章、引导完成等）
+│   │   ├── audioRecorder.uts         # 16kHz 单声道 WAV 录音
+│   │   ├── audioImport.uts           # 音频导入解码（Web 端压缩格式；App 端 WAV）
+│   │   ├── recitationPack.uts        # 背诵库数据包读取
 │   │   └── storage.uts               # 100% 本地持久化与 JSON 导入导出
 │   ├── utils/
-│   │   ├── readingDiff.uts           # 中英文分词 + LCS 精确查错与错句提取
+│   │   ├── readingDiff.uts           # 中英文分词 + LCS 精确查错、逐字对照保留标点
+│   │   ├── homeAgenda.uts            # 今日任务、结论卡、遮盖三态、是不是诗
+│   │   ├── recitationLibrary.uts     # 背诵库搜索、筛选、导入分段
+│   │   ├── wavChunker.uts            # WAV 解析、按停顿分段与重采样
+│   │   ├── ttsPlayer.uts             # 示范读音（真人语音 / 系统朗读回退）
 │   │   ├── pagination.uts            # 列表分页、长文分页与艾宾浩斯复习计算
 │   │   ├── cropMath.uts              # 自由裁剪框约束与导出视口计算
 │   │   └── jsonHelper.uts            # URL 规范化与容错 JSON 提取
-│   ├── static/                       # Arco IconBox 140 个 SVG 图标 + 8 张 81×81 TabBar PNG
-│   └── tests/run-tests.mjs           # 核心算法、分页逻辑与工程资源自动化校验
+│   ├── static/                       # 配色 SVG 图标、TabBar PNG、背诵库数据包副本
+│   └── tests/run-tests.mjs           # 算法、存储、数据包与工程资源自动化校验
 ├── prototype/index.html              # Arco Design 风格可交互 HTML 移动原型
-└── .github/workflows/ci-build.yml    # 多端 CI 校验与 APK / IPA 构建发布
+└── .github/workflows/
+    ├── ci-build.yml                  # 多端 CI 校验与 APK / IPA 构建发布
+    └── android-screens.yml           # 分支上的 Android 模拟器自动截图检查
 ```
 
 ---
@@ -149,6 +180,8 @@
   ```bash
   cd uniapp-app
   npm test
+  cd ..
+  node tools/recitation/validate-pack.mjs
   ```
 - **浏览器预览 Arco Design 交互原型**：直接双击打开 `prototype/index.html`。
 
@@ -157,7 +190,7 @@
 ## 无服务器自动升级与 Android 固定签名配置
 
 本应用无需自建后端服务器，每次推送 `v*` 标签后，GitHub Actions 会自动在 Release 附件中生成：
-- `version.json`（三端 App 通过 `https://github.com/chenarmy/ReadCraft/releases/latest/download/version.json` 检查版本，走 CDN 无 API 限流，并在「模型设置」中支持自定义 GitHub 加速代理前缀）
+- `version.json`（三端 App 通过 `https://github.com/chenarmy/ReadCraft/releases/latest/download/version.json` 检查版本，走 CDN 无 API 限流，并在「家长中心」中支持自定义 GitHub 加速代理前缀）
 - `altstore-source.json`（iOS 用户可在 **AltStore / SideStore** 中添加 `https://github.com/chenarmy/ReadCraft/releases/latest/download/altstore-source.json` 实现一键更新与自动续签）
 
 iOS 的 IPA 为未签名自签包，使用 `ditto` 归档并已裁剪调试符号，可导入 AltStore / SideStore / TrollStore / Sideloadly / 爱思助手 / 全能签 / 轻松签等工具自签。若签名工具提示「未得到可用的浅层主包(Payload/*.app/Info.plist)」，说明下载到的文件不完整，请在「文件」中核对大小与 Release 附件一致后重新下载。

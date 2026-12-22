@@ -1751,15 +1751,27 @@ struct ArticlePracticeView: View {
         }
     }
 
-    /// 图例放在横向滚动容器里，窄屏也不会挤成几行
+    /// 图例一行放不下时自动折成两行，最后一项「蓝=多读」不会被屏边裁掉
     private var diffLegend: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
                 Text("绿=读对").foregroundColor(Arco.success)
                 Text("黄底=要注意").foregroundColor(Arco.warningDeep)
                 Text("红删除线=漏读").foregroundColor(Arco.danger)
                 Text("橙=读错").foregroundColor(Arco.warning)
                 Text("蓝=多读").foregroundColor(Arco.review)
+            }
+            .font(.system(size: 13))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 12) {
+                    Text("绿=读对").foregroundColor(Arco.success)
+                    Text("黄底=要注意").foregroundColor(Arco.warningDeep)
+                    Text("红删除线=漏读").foregroundColor(Arco.danger)
+                }
+                HStack(spacing: 12) {
+                    Text("橙=读错").foregroundColor(Arco.warning)
+                    Text("蓝=多读").foregroundColor(Arco.review)
+                }
             }
             .font(.system(size: 13))
         }

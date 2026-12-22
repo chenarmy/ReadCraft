@@ -358,7 +358,7 @@ fun SettingsScreen(
                     Text("声音", fontSize = 13.sp, color = ArcoColors.TextSecondary)
                     Spacer(Modifier.height(4.dp))
                     ArcoSegmentedBar(
-                        options = listOf("海星女声 (stella)", "暗潮男声 (tide)"),
+                        options = listOf("海星女声", "暗潮男声"),
                         selectedIndex = if (settings.ttsVoice == "tide") 1 else 0,
                         onSelect = { settings = settings.copy(ttsVoice = if (it == 1) "tide" else "stella") }
                     )

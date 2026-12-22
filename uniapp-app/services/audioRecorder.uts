@@ -1,0 +1,255 @@
+import { resamplePcm, encodeWav, SAMPLE_RATE } from '@/utils/wavChunker.uts'
+
+/**
+ * 跨平台录音：录成 16kHz / 16bit / 单声道 WAV（识别服务要的格式）。
+ * - App（Android）：uni.getRecorderManager()
+ * - Web：uni-app x 的网页端没有录音接口，用浏览器的 Web Audio（getUserMedia + ScriptProcessor）自己采 PCM
+ * 两个平台对外接口一致：startRecording() / stopRecording() → { path, durationSec }
+ */
+
+export type RecordedClip = {
+  /** 本地文件路径（Web 端是 blob: 地址），可直接用于上传与回听 */
+  path: string
+  durationSec: number
+}
+
+let recording = false
+let startTimeMs = 0
+let pendingResolve: ((clip: RecordedClip) => void) | null = null
+let pendingReject: ((err: Error) => void) | null = null
+let errorListener: ((message: string) => void) | null = null
+
+/** 录音中途出错（比如没拿到麦克风权限）时通知界面 */
+export function setRecorderErrorListener(listener: ((message: string) => void) | null): void {
+  errorListener = listener
+}
+
+// #ifdef APP-ANDROID
+let recorderManager: RecorderManager | null = null
+let stopSeconds = 0
+// #endif
+
+// #ifdef WEB
+let webStream: MediaStream | null = null
+let webContext: AudioContext | null = null
+let webChunks: Array<Float32Array> = []
+// #endif
+
+export function isRecording(): boolean {
+  return recording
+}
+
+/** 已经录了多少秒（界面上的计时） */
+export function elapsedSeconds(): number {
+  if (!recording) return 0
+  return Math.floor((Date.now() - startTimeMs) / 1000)
+}
+
+function failPending(message: string): void {
+  recording = false
+  if (errorListener != null) {
+    errorListener!(message)
+  }
+  if (pendingReject != null) {
+    const rej = pendingReject
+    pendingResolve = null
+    pendingReject = null
+    rej(new Error(message))
+  }
+}
+
+/** 开始录音；拿不到麦克风时 reject，并给出家长看得懂的提示 */
+export function startRecording(): Promise<void> {
+  if (recording) {
+    return Promise.reject(new Error('已经在录音了'))
+  }
+  // #ifdef APP-ANDROID
+  return startRecordingAndroid()
+  // #endif
+  // #ifdef WEB
+  return startRecordingWeb()
+  // #endif
+}
+
+/** 停止录音并得到录音文件 */
+export function stopRecording(): Promise<RecordedClip> {
+  if (!recording) {
+    return Promise.reject(new Error('现在没有在录音'))
+  }
+  // #ifdef APP-ANDROID
+  return stopRecordingAndroid()
+  // #endif
+  // #ifdef WEB
+  return stopRecordingWeb()
+  // #endif
+}
+
+/** 取消录音：不产出文件 */
+export function cancelRecording(): void {
+  if (!recording) return
+  // #ifdef APP-ANDROID
+  const rm = recorderManager
+  if (rm != null) {
+    try {
+      rm.stop()
+    } catch (e) {}
+  }
+  // #endif
+  // #ifdef WEB
+  releaseWebCapture()
+  // #endif
+  failPending('录音已取消')
+}
+
+// ------------------------------ Android ------------------------------
+
+// #ifdef APP-ANDROID
+function ensureRecorder(): RecorderManager {
+  if (recorderManager == null) {
+    const rm = uni.getRecorderManager()
+    rm.onStop((res) => {
+      recording = false
+      if (pendingResolve == null) return
+      const resolveFn = pendingResolve
+      const rejectFn = pendingReject
+      pendingResolve = null
+      pendingReject = null
+      const dur = stopSeconds > 0 ? stopSeconds : 1
+      if (res.tempFilePath.length > 0) {
+        resolveFn({ path: res.tempFilePath, durationSec: dur })
+      } else if (rejectFn != null) {
+        rejectFn(new Error('录音没有成功，请再试一次'))
+      }
+    })
+    rm.onError((err) => {
+      failPending('录音没有成功，请检查麦克风权限')
+    })
+    recorderManager = rm
+  }
+  return recorderManager!
+}
+
+function startRecordingAndroid(): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const rm = ensureRecorder()
+    recording = true
+    startTimeMs = Date.now()
+    stopSeconds = 0
+    try {
+      rm.start({
+        format: 'wav',
+        sampleRate: 16000,
+        numberOfChannels: 1,
+        duration: 118000
+      })
+      resolve()
+    } catch (e) {
+      recording = false
+      reject(new Error('录音没有成功，请检查麦克风权限'))
+    }
+  })
+}
+
+function stopRecordingAndroid(): Promise<RecordedClip> {
+  return new Promise<RecordedClip>((resolve, reject) => {
+    const rm = recorderManager
+    if (rm == null) {
+      recording = false
+      reject(new Error('现在没有在录音'))
+      return
+    }
+    stopSeconds = Math.max(1, Math.round((Date.now() - startTimeMs) / 1000))
+    pendingResolve = resolve
+    pendingReject = reject
+    try {
+      rm.stop()
+    } catch (e) {
+      failPending('录音没有成功，请再试一次')
+    }
+  })
+}
+// #endif
+
+// ------------------------------ Web ------------------------------
+
+// #ifdef WEB
+function releaseWebCapture(): void {
+  const ctx = webContext
+  const stream = webStream
+  webContext = null
+  webStream = null
+  if (ctx != null) {
+    try {
+      ctx.close()
+    } catch (e) {}
+  }
+  if (stream != null) {
+    const tracks = stream.getTracks()
+    for (let i = 0; i < tracks.length; i++) tracks[i].stop()
+  }
+}
+
+function startRecordingWeb(): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const nav = navigator as any
+    if (nav.mediaDevices == null || nav.mediaDevices.getUserMedia == null) {
+      reject(new Error('这个浏览器不支持录音，请换 Chrome 或 Edge 再试'))
+      return
+    }
+    const constraints = {
+      audio: { channelCount: 1, sampleRate: SAMPLE_RATE, echoCancellation: true, noiseSuppression: true }
+    }
+    nav.mediaDevices.getUserMedia(constraints).then((stream: MediaStream) => {
+      webStream = stream
+      const ctx = new AudioContext()
+      webContext = ctx
+      const source = ctx.createMediaStreamSource(stream)
+      const node = ctx.createScriptProcessor(4096, 1, 1)
+      webChunks = []
+      node.onaudioprocess = (ev: AudioProcessingEvent) => {
+        if (!recording) return
+        const input = ev.inputBuffer.getChannelData(0)
+        webChunks.push(new Float32Array(input))
+      }
+      // ScriptProcessor 要接到输出端才会持续回调；经一个 0 音量的节点接到扬声器，避免啸叫
+      const sink = ctx.createGain()
+      sink.gain.value = 0
+      source.connect(node)
+      node.connect(sink)
+      sink.connect(ctx.destination)
+      recording = true
+      startTimeMs = Date.now()
+      resolve()
+    }).catch(() => {
+      reject(new Error('没有拿到麦克风权限，请在浏览器地址栏里允许麦克风'))
+    })
+  })
+}
+
+function stopRecordingWeb(): Promise<RecordedClip> {
+  return new Promise<RecordedClip>((resolve) => {
+    recording = false
+    const ctx = webContext
+    const srcRate = ctx != null ? ctx.sampleRate : SAMPLE_RATE
+    let total = 0
+    for (let i = 0; i < webChunks.length; i++) total += webChunks[i].length
+    const mono = new Int16Array(total)
+    let pos = 0
+    for (let i = 0; i < webChunks.length; i++) {
+      const chunk = webChunks[i]
+      for (let j = 0; j < chunk.length; j++) {
+        const v = Math.round(chunk[j] * 32767)
+        mono[pos] = v > 32767 ? 32767 : (v < -32768 ? -32768 : v)
+        pos++
+      }
+    }
+    webChunks = []
+    releaseWebCapture()
+    const samples = resamplePcm(mono, srcRate, SAMPLE_RATE)
+    const wav = encodeWav(samples, SAMPLE_RATE)
+    const url = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }))
+    const dur = Math.max(1, Math.round(samples.length / SAMPLE_RATE))
+    resolve({ path: url, durationSec: dur })
+  })
+}
+// #endif

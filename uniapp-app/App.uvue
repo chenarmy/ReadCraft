@@ -12,6 +12,6 @@ export default {
 
 <style>
 .uni-app-page {
-  background-color: #F2F3F5;
+  background-color: #F4EEE3;
 }
 </style>

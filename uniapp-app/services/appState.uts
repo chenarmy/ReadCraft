@@ -1,0 +1,51 @@
+import { RecitationItem } from '@/types/models.uts'
+
+/**
+ * 页面之间一次性传递的小状态（不经路由参数）：
+ * - 背诵库 → 添加篇目：选中的篇目与「只导入名句」
+ * - 家长中心 → 首次引导：家长配置完返回后从第 2 步继续
+ */
+
+let pendingLibraryImport: RecitationItem | null = null
+let pendingKeyLinesOnly: boolean = false
+let onboardingSettingsVisited: boolean = false
+let pendingPracticePage: number = -1
+
+/** 追加一段之后，让原来的朗读页跳到新内容的第一段 */
+export function setPendingPracticePage(page: number): void {
+  pendingPracticePage = page
+}
+
+export function takePendingPracticePage(): number {
+  const p = pendingPracticePage
+  pendingPracticePage = -1
+  return p
+}
+
+export function setPendingLibraryImport(item: RecitationItem, keyLinesOnly: boolean): void {
+  pendingLibraryImport = item
+  pendingKeyLinesOnly = keyLinesOnly
+}
+
+/** 取出并清空 */
+export function takePendingLibraryImport(): RecitationItem | null {
+  const item = pendingLibraryImport
+  pendingLibraryImport = null
+  return item
+}
+
+export function takePendingKeyLinesOnly(): boolean {
+  const v = pendingKeyLinesOnly
+  pendingKeyLinesOnly = false
+  return v
+}
+
+export function markOnboardingSettingsVisited(): void {
+  onboardingSettingsVisited = true
+}
+
+export function consumeOnboardingSettingsVisited(): boolean {
+  const v = onboardingSettingsVisited
+  onboardingSettingsVisited = false
+  return v
+}

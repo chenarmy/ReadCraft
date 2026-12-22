@@ -1,4 +1,4 @@
-// 生成「背诵库」数据包 content/recitation/recitation_pack.json，并同步到 Android / iOS 工程。
+// 生成「背诵库」数据包 content/recitation/recitation_pack.json，并同步到 Android / iOS / uni-app x 工程。
 //
 // 用法（在仓库根目录执行）：
 //   node tools/recitation/build-pack.mjs --upstream <path/to/chinese-language-k12 data/poems.json>
@@ -8,10 +8,11 @@
 //   2. content/recitation/english/english.json（人工整理的英语篇目，文本取自古腾堡计划）
 //
 // 输出：
-//   content/recitation/recitation_pack.json            构建产物（唯一真源）
-//   android-app/app/src/main/assets/recitation_pack.json  Android 副本
-//   ios-app/Resources/recitation_pack.json               iOS 副本
-// 三份文件必须逐字节一致，CI 会校验（tools/recitation/validate-pack.mjs）。
+//   content/recitation/recitation_pack.json                   构建产物（唯一真源）
+//   android-app/app/src/main/assets/recitation_pack.json     Android 副本
+//   ios-app/Resources/recitation_pack.json                    iOS 副本
+//   uniapp-app/static/recitation/recitation_pack.json         uni-app x 副本
+// 各端副本必须逐字节一致，CI 会校验（tools/recitation/validate-pack.mjs）。
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -26,6 +27,7 @@ const englishFile = path.join(contentDir, 'english', 'english.json');
 const copies = [
   path.join(repoRoot, 'android-app', 'app', 'src', 'main', 'assets', 'recitation_pack.json'),
   path.join(repoRoot, 'ios-app', 'Resources', 'recitation_pack.json'),
+  path.join(repoRoot, 'uniapp-app', 'static', 'recitation', 'recitation_pack.json'),
 ];
 
 const args = process.argv.slice(2);

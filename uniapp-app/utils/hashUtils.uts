@@ -1,0 +1,11 @@
+/**
+ * 轻量字符串散列（FNV-1a 32 位），只用来给示范读音的本地缓存起文件名，不用于安全用途。
+ */
+export function hashText(input: string): string {
+  let hash = 0x811C9DC5
+  for (let i = 0; i < input.length; i++) {
+    hash = hash ^ input.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
+}

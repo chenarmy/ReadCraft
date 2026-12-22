@@ -4,6 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0" />
     <title>读伴 ReadCraft</title>
+    <style>
+      /* 网页端：暖纸底色；隐藏桌面浏览器的滚动条，按手机网页的习惯呈现 */
+      html, body {
+        background-color: #F4EEE3;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+      }
+      html::-webkit-scrollbar, body::-webkit-scrollbar,
+      uni-scroll-view::-webkit-scrollbar, .uni-scroll-view::-webkit-scrollbar,
+      *::-webkit-scrollbar {
+        width: 0;
+        height: 0;
+        display: none;
+      }
+    </style>
   </head>
   <body>
     <div id="app"><!--app-html--></div>

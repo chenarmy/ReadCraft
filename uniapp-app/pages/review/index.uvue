@@ -1,55 +1,47 @@
 <template>
   <view class="page">
-    <view class="top-bar">
-      <text class="page-title">复习本</text>
-      <text class="page-sub">待复读验证错句 · 本地作业错题库</text>
-    </view>
+    <AppNavBar title="复习本" :show-back="false" subtitle="还要练的句子，和做错的题" />
 
     <view class="seg-wrap">
       <view class="seg-bar">
         <view class="seg-btn" :class="activeTab == 'reading' ? 'seg-btn-active' : ''" @click="switchReviewTab('reading')">
-          <text class="seg-text" :class="activeTab == 'reading' ? 'seg-text-active' : ''">待复读错句 ({{ readingErrorGroups.length }})</text>
+          <text class="seg-text" :class="activeTab == 'reading' ? 'seg-text-active' : ''">还要练的句子 {{ readingErrorGroups.length }}</text>
         </view>
         <view class="seg-btn" :class="activeTab == 'homework' ? 'seg-btn-active' : ''" @click="switchReviewTab('homework')">
-          <text class="seg-text" :class="activeTab == 'homework' ? 'seg-text-active' : ''">作业错题 ({{ allMistakes.length }})</text>
+          <text class="seg-text" :class="activeTab == 'homework' ? 'seg-text-active' : ''">错题 {{ allMistakes.length }}</text>
         </view>
       </view>
     </view>
 
     <scroll-view class="scroll-area" direction="vertical" @scrolltolower="onScrollBottom">
-      <view class="body-pad">
-
-        <!-- Reading Pending Error Groups (Paginated) -->
-        <view v-if="activeTab == 'reading'">
+      <view class="body">
+        <!-- 还要练的句子 -->
+        <template v-if="activeTab == 'reading'">
           <view v-if="pagedReadingGroups.list.length == 0" class="empty-card">
-            <ArcoIcon name="check" tone="success" :size="32" />
-            <text class="empty-title">所有朗读错句均已复读销项</text>
-            <text class="empty-sub">去阅读训练台导入一篇新文章继续精进吧</text>
+            <ArcoIcon name="check" tone="green" :size="30" />
+            <text class="empty-title">没有要练的句子了</text>
+            <text class="empty-sub">去「今日」挑一篇新的背背看</text>
           </view>
 
           <view
             v-for="art in pagedReadingGroups.list"
             :key="art.id"
-            class="arco-card"
+            class="card"
           >
             <view class="card-head">
               <text class="card-title">{{ art.title }}</text>
-              <view class="tag-warning">
-                <text class="tag-warning-text">待验 {{ pendingOf(art).length }} 句</text>
-              </view>
+              <view class="tag tag-amber"><text class="tag-text-amber">还要练 {{ pendingOf(art).length }} 句</text></view>
             </view>
-
             <view
               v-for="err in pendingOf(art)"
               :key="err.sentenceIndex"
               class="err-pill"
             >
               <text class="err-sent">{{ err.text }}</text>
-              <text class="err-summary">错处：{{ err.summary }}</text>
+              <text class="err-summary">哪里读错：{{ err.summary }}</text>
             </view>
-
-            <view class="go-verify-btn" @click="goVerifyArticle(art.id)">
-              <text class="go-verify-btn-text">立即去复读验证 →</text>
+            <view class="go-btn" @click="goVerifyArticle(art.id)">
+              <text class="go-btn-text">去练这句 →</text>
             </view>
           </view>
 
@@ -63,10 +55,10 @@
             :hasMore="pagedReadingGroups.hasMore"
             @load-more="loadMoreReading"
           />
-        </view>
+        </template>
 
-        <!-- Homework Mistakes (Subject Filter + Paginated) -->
-        <view v-else>
+        <!-- 错题 -->
+        <template v-else>
           <scroll-view class="chip-scroll" direction="horizontal" :show-scrollbar="false">
             <view class="chip-row">
               <view
@@ -83,35 +75,30 @@
 
           <view v-if="pagedMistakes.list.length == 0" class="empty-card">
             <ArcoIcon name="book" tone="muted" :size="30" />
-            <text class="empty-title">暂无收藏的作业错题</text>
-            <text class="empty-sub">在作业批改解析页点击「加入复习本」即可沉淀到这里</text>
+            <text class="empty-title">还没有收进来的错题</text>
+            <text class="empty-sub">在作业解析页点「加入复习本」，错题就会留在这里</text>
           </view>
 
           <view
             v-for="entry in pagedMistakes.list"
             :key="entry.item.id"
-            class="mistake-card"
-            :class="entry.item.mastered ? 'mistake-card-done' : ''"
+            class="m-row"
           >
-            <view class="card-head">
-              <view class="tag-primary">
-                <text class="tag-primary-text">{{ entry.subject }} · {{ entry.item.knowledge }}</text>
+            <view class="m-stripe" :class="entry.item.mastered ? 'm-stripe-done' : ''" />
+            <view class="m-card">
+              <view class="card-head">
+                <view class="tag tag-blue"><text class="tag-text-blue">{{ entry.subject }} · {{ entry.item.knowledge }}</text></view>
+                <view class="master-btn" :class="entry.item.mastered ? 'master-btn-done' : ''" @click="toggleMastered(entry)">
+                  <text class="master-btn-text" :class="entry.item.mastered ? 'master-btn-text-done' : ''">
+                    {{ entry.item.mastered ? '已掌握' : '标记已掌握' }}
+                  </text>
+                </view>
               </view>
-              <view
-                class="master-btn"
-                :class="entry.item.mastered ? 'master-btn-done' : ''"
-                @click="toggleMastered(entry)"
-              >
-                <text class="master-btn-text" :class="entry.item.mastered ? 'master-btn-text-done' : ''">
-                  {{ entry.item.mastered ? '已掌握' : '标记已掌握' }}
-                </text>
-              </view>
+              <text class="m-question">{{ entry.item.question }}</text>
+              <text class="m-wrong">原来答的：{{ entry.item.userAnswer }}</text>
+              <text class="m-correct">正确答案：{{ entry.item.correctAnswer }}</text>
+              <text class="m-exp">{{ sanitizeExp(entry.item.explanation) }}</text>
             </view>
-
-            <text class="m-question">{{ entry.item.question }}</text>
-            <text class="m-wrong">原错答：{{ entry.item.userAnswer }}</text>
-            <text class="m-correct">正确解：{{ entry.item.correctAnswer }}</text>
-            <text class="m-exp">{{ sanitizeExp(entry.item.explanation) }}</text>
           </view>
 
           <PaginationBar
@@ -124,8 +111,7 @@
             :hasMore="pagedMistakes.hasMore"
             @load-more="loadMoreMistakes"
           />
-        </view>
-
+        </template>
       </view>
     </scroll-view>
   </view>
@@ -136,6 +122,7 @@ import { ref, computed } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import ArcoIcon from '@/components/ArcoIcon.uvue'
 import PaginationBar from '@/components/PaginationBar.uvue'
+import AppNavBar from '@/components/AppNavBar.uvue'
 import {
   ArticleItem,
   PendingReadingError,
@@ -175,9 +162,7 @@ onShow(() => {
 function pendingOf(art: ArticleItem): Array<PendingReadingError> {
   const out: Array<PendingReadingError> = []
   for (let i = 0; i < art.pendingErrors.length; i++) {
-    if (!art.pendingErrors[i].resolved) {
-      out.push(art.pendingErrors[i])
-    }
+    if (!art.pendingErrors[i].resolved) out.push(art.pendingErrors[i])
   }
   return out
 }
@@ -226,9 +211,7 @@ const mistakeSubjects = computed((): Array<string> => {
         break
       }
     }
-    if (!exists) {
-      out.push(sub)
-    }
+    if (!exists) out.push(sub)
   }
   return out
 })
@@ -273,8 +256,9 @@ function onScrollBottom(): void {
   else loadMoreMistakes()
 }
 
+/** 进入朗读页的结果态，直接定位到还没读准的句子所在的段 */
 function goVerifyArticle(articleId: string): void {
-  uni.navigateTo({ url: `/pages/reading/practice?id=${articleId}&tab=verify` })
+  uni.navigateTo({ url: `/pages/reading/practice?id=${articleId}&tab=result` })
 }
 
 function toggleMastered(entry: MistakeEntry): void {
@@ -291,84 +275,256 @@ function sanitizeExp(exp: string): string {
 </script>
 
 <style>
-.page { flex: 1; background-color: #F2F3F5; }
-.top-bar {
-  background-color: #FFFFFF;
-  padding-top: 10px; padding-bottom: 12px; padding-left: 16px; padding-right: 16px;
-  border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: #E5E6EB;
+.page {
+  flex: 1;
+  background-color: #F4EEE3;
 }
-.page-title { font-size: 18px; font-weight: 700; color: #1D2129; }
-.page-sub { font-size: 11px; color: #86909C; margin-top: 2px; }
 .seg-wrap {
-  background-color: #FFFFFF;
-  padding-top: 8px; padding-bottom: 8px; padding-left: 14px; padding-right: 14px;
-  border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: #E5E6EB;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 4px;
+  padding-bottom: 10px;
 }
 .seg-bar {
-  flex-direction: row; background-color: #F2F3F5; border-radius: 8px;
-  padding-top: 3px; padding-bottom: 3px; padding-left: 3px; padding-right: 3px;
+  flex-direction: row;
+  background-color: #F8F2E8;
+  border-radius: 14px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  padding-left: 3px;
+  padding-right: 3px;
 }
-.seg-btn { flex: 1; padding-top: 7px; padding-bottom: 7px; border-radius: 6px; align-items: center; }
-.seg-btn-active { background-color: #FFFFFF; }
-.seg-text { font-size: 12px; color: #4E5969; }
-.seg-text-active { color: #165DFF; font-weight: 600; }
-.scroll-area { flex: 1; }
-.body-pad { padding-top: 12px; padding-bottom: 24px; padding-left: 14px; padding-right: 14px; }
+.seg-btn {
+  flex: 1;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  border-radius: 11px;
+  align-items: center;
+  min-height: 44px;
+  justify-content: center;
+}
+.seg-btn-active {
+  background-color: #FFFDF8;
+}
+.seg-text {
+  font-size: 14px;
+  color: #6E645B;
+  line-height: 1.3;
+}
+.seg-text-active {
+  color: #C9480F;
+  font-weight: 600;
+}
+.scroll-area {
+  flex: 1;
+}
+.body {
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 6px;
+  padding-bottom: 24px;
+}
 .empty-card {
-  background-color: #FFFFFF; border-radius: 12px;
-  border-width: 1px; border-style: solid; border-color: #E5E6EB;
-  padding-top: 30px; padding-bottom: 30px; padding-left: 16px; padding-right: 16px;
+  background-color: #FFFDF8;
+  border-radius: 18px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 28px;
+  padding-bottom: 28px;
+  align-items: center;
+  margin-top: 4px;
+}
+.empty-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.4;
+  margin-top: 8px;
+}
+.empty-sub {
+  font-size: 14px;
+  color: #6E645B;
+  line-height: 1.5;
+  margin-top: 6px;
+  text-align: center;
+}
+.card {
+  background-color: #FFFDF8;
+  border-radius: 18px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 14px;
+  padding-bottom: 14px;
+  margin-bottom: 12px;
+}
+.card-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.card-title {
+  flex: 1;
+  font-size: 17px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.4;
+  margin-right: 12px;
+  font-family: 'Kaiti SC', 'STKaiti', 'KaiTi', '楷体', 'Songti SC', 'SimSun', serif;
+}
+.tag {
+  background-color: #F8F2E8;
+  border-radius: 6px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.tag-amber { background-color: #FFF1DB; }
+.tag-blue { background-color: #E5EDFC; }
+.tag-text-blue { font-size: 13px; color: #3D6FD6; font-weight: 600; line-height: 1.3; }
+.tag-text-amber { font-size: 13px; color: #9A4D00; font-weight: 600; line-height: 1.3; }
+.err-pill {
+  background-color: #FFF1DB;
+  border-radius: 10px;
+  padding-left: 12px;
+  padding-right: 12px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+}
+.err-sent {
+  font-size: 15px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.6;
+  font-family: 'Kaiti SC', 'STKaiti', 'KaiTi', '楷体', 'Songti SC', 'SimSun', serif;
+}
+.err-summary {
+  font-size: 13px;
+  color: #D93A3A;
+  line-height: 1.5;
+  margin-top: 4px;
+}
+.go-btn {
+  background-color: #E2551B;
+  border-radius: 12px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  padding-left: 16px;
+  padding-right: 16px;
+  align-items: center;
+  margin-top: 6px;
+  min-height: 48px;
+  justify-content: center;
+}
+.go-btn-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: #FFFFFF;
+  line-height: 1.3;
+}
+.chip-scroll {
+  height: 52px;
+  margin-bottom: 10px;
+}
+.chip-row {
+  flex-direction: row;
   align-items: center;
 }
-.empty-title { font-size: 14px; font-weight: 600; color: #1D2129; margin-top: 8px; }
-.empty-sub { font-size: 12px; color: #86909C; margin-top: 4px; }
-.arco-card {
-  background-color: #FFFFFF; border-radius: 12px;
-  border-width: 1px; border-style: solid; border-color: #E5E6EB;
-  padding-top: 13px; padding-bottom: 13px; padding-left: 14px; padding-right: 14px;
-  margin-bottom: 10px;
-}
-.card-head { flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-.card-title { flex: 1; font-size: 14px; font-weight: 600; color: #1D2129; margin-right: 8px; }
-.err-pill { background-color: #FFF7E8; border-radius: 6px; padding-top: 8px; padding-bottom: 8px; padding-left: 10px; padding-right: 10px; margin-bottom: 8px; }
-.err-sent { font-size: 13px; font-weight: 600; color: #1D2129; line-height: 1.5; }
-.err-summary { font-size: 11px; color: #F53F3F; margin-top: 3px; }
-.go-verify-btn {
-  background-color: #165DFF; border-radius: 6px;
-  padding-top: 9px; padding-bottom: 9px; align-items: center;
-}
-.go-verify-btn-text { font-size: 12px; font-weight: 600; color: #FFFFFF; }
-.chip-scroll { height: 34px; margin-bottom: 10px; }
-.chip-row { flex-direction: row; align-items: center; }
 .chip {
-  background-color: #FFFFFF; border-width: 1px; border-style: solid; border-color: #E5E6EB;
-  border-radius: 6px; padding-top: 5px; padding-bottom: 5px; padding-left: 11px; padding-right: 11px;
+  background-color: #FFFDF8;
+  border-radius: 10px;
+  padding-left: 12px;
+  padding-right: 12px;
+  padding-top: 8px;
+  padding-bottom: 8px;
   margin-right: 8px;
+  min-height: 44px;
+  justify-content: center;
 }
-.chip-active { background-color: #E8F3FF; border-color: #BEDAFF; }
-.chip-text { font-size: 12px; color: #4E5969; }
-.chip-text-active { color: #165DFF; font-weight: 600; }
-.mistake-card {
-  background-color: #FFFFFF; border-radius: 10px;
-  border-width: 1px; border-style: solid; border-color: #E5E6EB;
-  border-left-width: 3px; border-left-color: #F53F3F;
-  padding-top: 12px; padding-bottom: 12px; padding-left: 12px; padding-right: 12px;
-  margin-bottom: 10px;
+.chip-active {
+  background-color: #FCE7D8;
 }
-.mistake-card-done { border-left-color: #00B42A; }
-.tag-primary { background-color: #E8F3FF; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
-.tag-primary-text { font-size: 11px; color: #165DFF; font-weight: 500; }
-.tag-warning { background-color: #FFF7E8; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
-.tag-warning-text { font-size: 11px; color: #FF7D00; font-weight: 600; }
+.chip-text {
+  font-size: 14px;
+  color: #6E645B;
+  line-height: 1.3;
+}
+.chip-text-active {
+  color: #C9480F;
+  font-weight: 600;
+}
+.m-row {
+  flex-direction: row;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.m-stripe {
+  width: 5px;
+  align-self: stretch;
+  border-radius: 0 6px 6px 0;
+  background-color: #D93A3A;
+  min-height: 48px;
+}
+.m-stripe-done {
+  background-color: #2E9E4F;
+}
+.m-card {
+  flex: 1;
+  background-color: #FFFDF8;
+  border-radius: 18px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 14px;
+  padding-bottom: 14px;
+  margin-left: 6px;
+}
 .master-btn {
-  background-color: #F7F8FA; border-width: 1px; border-style: solid; border-color: #C9CDD4;
-  border-radius: 5px; padding-top: 4px; padding-bottom: 4px; padding-left: 8px; padding-right: 8px;
+  background-color: #F8F2E8;
+  border-radius: 8px;
+  padding-left: 10px;
+  padding-right: 10px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  min-height: 44px;
+  justify-content: center;
 }
-.master-btn-done { background-color: #E8FFEA; border-color: #00B42A; }
-.master-btn-text { font-size: 11px; color: #4E5969; }
-.master-btn-text-done { color: #00B42A; font-weight: 600; }
-.m-question { font-size: 13px; font-weight: 600; color: #1D2129; margin-bottom: 4px; }
-.m-wrong { font-size: 12px; color: #F53F3F; margin-bottom: 2px; }
-.m-correct { font-size: 12px; color: #00B42A; font-weight: 600; margin-bottom: 6px; }
-.m-exp { font-size: 12px; color: #4E5969; line-height: 1.55; }
+.master-btn-done {
+  background-color: #E3F3E7;
+}
+.master-btn-text {
+  font-size: 13px;
+  color: #6E645B;
+  line-height: 1.3;
+}
+.master-btn-text-done {
+  color: #2E9E4F;
+  font-weight: 600;
+}
+.m-question {
+  font-size: 15px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.5;
+  margin-bottom: 6px;
+}
+.m-wrong {
+  font-size: 14px;
+  color: #D93A3A;
+  line-height: 1.5;
+  margin-bottom: 4px;
+}
+.m-correct {
+  font-size: 14px;
+  font-weight: 600;
+  color: #2E9E4F;
+  line-height: 1.5;
+  margin-bottom: 8px;
+}
+.m-exp {
+  font-size: 14px;
+  color: #6E645B;
+  line-height: 1.6;
+}
 </style>

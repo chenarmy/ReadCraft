@@ -1,0 +1,41 @@
+/**
+ * 把底层错误翻译成家长和孩子看得懂的话：界面里不出现接口地址、状态码术语等。
+ * 规格第 5 节：界面里不再出现技术词。
+ */
+
+export function friendlyHttpError(label: string, status: number): string {
+  if (status == 401 || status == 403) {
+    return `${label}没有认可这个 API Key，请家长在「家长中心」里检查一下`
+  }
+  if (status == 402) {
+    return `${label}的额度用完了，请家长查看一下账户余额`
+  }
+  if (status == 413) {
+    return '这段录音太长了，请一段一段地读'
+  }
+  if (status == 429) {
+    return `${label}太忙了，请等几秒再试`
+  }
+  if (status >= 500) {
+    return `${label}暂时不可用，请稍后再试`
+  }
+  return `${label}没有回应，请稍后再试`
+}
+
+export const NETWORK_ERROR = '网络连接不上，请检查网络后再试'
+
+/** 把任意错误变成一句话：已经是 friendly 文案的原样返回，其余归为通用提示 */
+export function friendlyErrorMessage(err: Error, fallback: string): string {
+  const msg = err.message.trim()
+  if (msg.length == 0) return fallback
+  // 含中文的说明已经是给用户看的
+  let hasCjk = false
+  for (let i = 0; i < msg.length; i++) {
+    const code = msg.charCodeAt(i)
+    if (code >= 0x4E00 && code <= 0x9FFF) {
+      hasCjk = true
+      break
+    }
+  }
+  return hasCjk ? msg : fallback
+}

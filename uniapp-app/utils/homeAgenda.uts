@@ -1,0 +1,355 @@
+import { ArticleItem, AppSettings } from '@/types/models.uts'
+import {
+  buildArticlePages,
+  computeSegmentProgressList,
+  isDueForReview,
+  isReviewGraduated,
+  estimateReadingSeconds
+} from '@/utils/pagination.uts'
+
+/**
+ * 今日页与朗读页用到的纯计算：今日任务、篇目状态、预计用时、结果结论、错句归类。
+ * 规则见 docs/design/v1.4-spec.md 第 3 节，三端实现必须算出相同结果。
+ */
+
+/** 今日任务卡最多画几条进度条 */
+export const MAX_TASKS_SHOWN = 3
+
+export type TodayTask = {
+  article: ArticleItem
+  /** 到期复习的任务排在前面 */
+  reviewDue: boolean
+  doneToday: boolean
+  minutes: number
+}
+
+export type ArticleSummary = {
+  /** archived | review | passed | practice */
+  state: string
+  primary: string
+  caption: string
+  passedSegs: number
+  totalSegs: number
+  pendingErrors: number
+}
+
+export type Verdict = {
+  passed: boolean
+  title: string
+  subtitle: string
+}
+
+/** 今天 0 点 */
+export function startOfDay(nowMs: number): number {
+  const d = new Date(nowMs)
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+
+function countPending(article: ArticleItem): number {
+  let c = 0
+  for (let i = 0; i < article.pendingErrors.length; i++) {
+    if (!article.pendingErrors[i].resolved) c++
+  }
+  return c
+}
+
+function progressOf(article: ArticleItem, settings: AppSettings): Array<number> {
+  // 返回每一段是否过关（1 / 0），避免把 SegmentProgress 类型暴露给模板层
+  const pages = buildArticlePages(article.content, article.pages, settings.sentencesPerPage)
+  const progress = computeSegmentProgressList(pages.length, article.sessions, article.pendingErrors, settings.passThreshold)
+  const out: Array<number> = []
+  for (let i = 0; i < progress.length; i++) {
+    out.push(progress[i].passed ? 1 : 0)
+  }
+  return out
+}
+
+function pageCountOf(article: ArticleItem, settings: AppSettings): number {
+  return buildArticlePages(article.content, article.pages, settings.sentencesPerPage).length
+}
+
+/** 这一篇还要读多久：未过关段落的预计朗读秒数之和，向上取整为分钟，至少 1 分钟 */
+export function estimateMinutes(article: ArticleItem, settings: AppSettings): number {
+  const pages = buildArticlePages(article.content, article.pages, settings.sentencesPerPage)
+  const progress = computeSegmentProgressList(pages.length, article.sessions, article.pendingErrors, settings.passThreshold)
+  let seconds = 0
+  for (let i = 0; i < pages.length; i++) {
+    if (!progress[i].passed) seconds += estimateReadingSeconds(pages[i].text)
+  }
+  if (seconds <= 0) return 1
+  const minutes = Math.ceil(seconds / 60)
+  return minutes < 1 ? 1 : minutes
+}
+
+function compareTasks(a: TodayTask, b: TodayTask, ia: number, ib: number): number {
+  // 到期复习在前；其余没完成的排在已完成的前面；同组内最近练过的在前；最后按下标保证稳定
+  if (a.reviewDue != b.reviewDue) return a.reviewDue ? -1 : 1
+  if (a.doneToday != b.doneToday) return a.doneToday ? 1 : -1
+  if (a.article.updatedAt != b.article.updatedAt) return a.article.updatedAt > b.article.updatedAt ? -1 : 1
+  return ia - ib
+}
+
+export function todayTasks(articles: Array<ArticleItem>, settings: AppSettings, nowMs: number): Array<TodayTask> {
+  const dayStart = startOfDay(nowMs)
+  const tasks: Array<TodayTask> = []
+  const order: Array<number> = []
+  for (let i = 0; i < articles.length; i++) {
+    const a = articles[i]
+    if (a.archived) continue
+    const due = isDueForReview(a.lastPassedAt, a.reviewStage, nowMs)
+    const unfinished = a.status != 'PASSED'
+    // 今天刚过关的文章既未到期也不再是「未通关」，但仍要留在任务里，卡片才能显示进度
+    const doneToday = !due && a.lastPassedAt >= dayStart
+    if (!due && !unfinished && !doneToday) continue
+    tasks.push({
+      article: a,
+      reviewDue: due,
+      doneToday,
+      minutes: estimateMinutes(a, settings)
+    })
+    order.push(i)
+  }
+  // 稳定排序（插入排序，任务数量很小）
+  for (let i = 1; i < tasks.length; i++) {
+    const t = tasks[i]
+    const o = order[i]
+    let j = i - 1
+    while (j >= 0 && compareTasks(tasks[j], t, order[j], o) > 0) {
+      tasks[j + 1] = tasks[j]
+      order[j + 1] = order[j]
+      j--
+    }
+    tasks[j + 1] = t
+    order[j + 1] = o
+  }
+  return tasks
+}
+
+/** 任务卡标题里用的篇目名：已有书名号的直接用，否则用「」包一层 */
+export function displayTitle(article: ArticleItem): string {
+  const t = article.title.trim()
+  return t.startsWith('《') && t.indexOf('》') >= 0 ? `继续背${t}` : `继续背「${t}」`
+}
+
+/** 任务卡副标题：到期复习的说「复习一遍」；否则说还有几句没读准，或还差几段 */
+export function taskSubtitle(article: ArticleItem, settings: AppSettings, minutes: number, reviewDue: boolean = false): string {
+  // 到期复习的任务：「还差几段」会让人以为没背过，换成「复习一遍」
+  if (reviewDue) return `今天复习一遍，大约 ${minutes} 分钟`
+  const pending = countPending(article)
+  if (pending > 0) return `还有 ${pending} 句没读准，大约 ${minutes} 分钟`
+  const progress = progressOf(article, settings)
+  let left = 0
+  for (let i = 0; i < progress.length; i++) {
+    if (progress[i] == 0) left++
+  }
+  return `还差 ${left} 段，大约 ${minutes} 分钟`
+}
+
+export function summarize(article: ArticleItem, settings: AppSettings, nowMs: number): ArticleSummary {
+  const totalSegs = pageCountOf(article, settings)
+  const progress = progressOf(article, settings)
+  let passed = 0
+  for (let i = 0; i < progress.length; i++) {
+    if (progress[i] == 1) passed++
+  }
+  const pending = countPending(article)
+  const last = article.sessions.length > 0 ? article.sessions[article.sessions.length - 1] : null
+  const lastLabel = last != null ? `上次 ${last.accuracy}%` : ''
+
+  if (article.archived) {
+    return { state: 'archived', primary: '已归档', caption: lastLabel, passedSegs: passed, totalSegs, pendingErrors: pending }
+  }
+  if (isDueForReview(article.lastPassedAt, article.reviewStage, nowMs)) {
+    return { state: 'review', primary: '今日复习', caption: lastLabel, passedSegs: passed, totalSegs, pendingErrors: pending }
+  }
+  if (article.status == 'PASSED') {
+    let caption = ''
+    if (isReviewGraduated(article.reviewStage)) {
+      caption = '复习计划已完成'
+    } else {
+      let stage = article.reviewStage
+      if (stage < 0) stage = 0
+      const days = stage < 5 ? [1, 3, 7, 15, 30][stage] : 30
+      caption = `${days} 天后再复习`
+    }
+    return { state: 'passed', primary: '已过关', caption, passedSegs: passed, totalSegs, pendingErrors: pending }
+  }
+  return {
+    state: 'practice',
+    primary: totalSegs > 1 ? `已过 ${passed}/${totalSegs} 段` : '练习中',
+    caption: pending > 0 ? `待练 ${pending} 句` : lastLabel,
+    passedSegs: passed,
+    totalSegs,
+    pendingErrors: pending
+  }
+}
+
+/** 一次分段朗读之后的结论 */
+export function verdict(accuracy: number, threshold: number, pendingErrors: number, attempt: number): Verdict {
+  if (accuracy >= threshold && pendingErrors == 0) {
+    const sub = attempt <= 1 ? '读得很准' : `第 ${attempt} 次就背下来了`
+    return { passed: true, title: '过关啦！', subtitle: sub }
+  }
+  if (pendingErrors > 0) {
+    return { passed: false, title: `还差 ${pendingErrors} 句`, subtitle: '把这几句再读一遍就过关了' }
+  }
+  return { passed: false, title: '再读一次会更好', subtitle: `准确度 ${accuracy}%，离 ${threshold}% 差一点` }
+}
+
+/** 错句类型：按摘要前缀归类 */
+export function errorKind(summary: string): string {
+  if (summary.startsWith('漏读')) return '漏读'
+  if (summary.startsWith('误读')) return '读错'
+  if (summary.startsWith('多读')) return '多读'
+  return '读得不准'
+}
+
+/** 摘要里提到几处错误；没有具体条目时记 1 处 */
+export function errorCount(summary: string): number {
+  // 「等N处」里的 N
+  const marker = summary.lastIndexOf('等')
+  if (marker >= 0) {
+    let digits = ''
+    let i = marker + 1
+    while (i < summary.length && summary.charAt(i) >= '0' && summary.charAt(i) <= '9') {
+      digits = digits + summary.charAt(i)
+      i++
+    }
+    if (digits.length > 0 && i < summary.length && summary.charAt(i) == '处') {
+      const n = parseInt(digits)
+      return isNaN(n) ? 1 : n
+    }
+  }
+  let n = 0
+  for (let i = 0; i < summary.length; i++) {
+    if (summary.charAt(i) == '「') n++
+  }
+  return n < 1 ? 1 : n
+}
+
+/** 需要用荧光笔标出来的期望字词：漏读「x」取 x，误读「x → y」取 x */
+export function expectedTokens(summary: string): Array<string> {
+  const out: Array<string> = []
+  let i = 0
+  while (i < summary.length) {
+    const open = summary.indexOf('「', i)
+    if (open < 0) break
+    const close = summary.indexOf('」', open + 1)
+    if (close < 0) break
+    let inner = summary.substring(open + 1, close)
+    const arrow = inner.indexOf('→')
+    if (arrow >= 0) inner = inner.substring(0, arrow)
+    inner = inner.trim()
+    if (inner.length > 0) out.push(inner)
+    i = close + 1
+  }
+  return out
+}
+
+/** 遮盖按钮循环：看原文 → 遮住原文（全遮）→ 看首字 → 看原文。按钮上写的是按下后会进入的状态 */
+export function maskActionLabel(maskMode: number): string {
+  const m = maskMode % 3
+  if (m == 0) return '遮住原文'
+  if (m == 1) return '看首字'
+  return '看原文'
+}
+
+/** 填空线用的字符（下八分之一块，连起来是一条横线） */
+export const BLANK_CHAR = '▁'
+
+/**
+ * 遮盖状态下每个句子的显示。maskMode：0 看原文；1 全遮；2 首字提示。
+ * 遮住的部分用横线「▁」表示，界面把它们排成浅色，像课本上的填空线；全遮时横线长度和原句大致相当（6–24 格）。
+ * 和 maskActionLabel 的循环严格对应：按下「遮住原文」进入 1，按下「看首字」进入 2，按下「看原文」回到 0。
+ * 与 Android/iOS 的 HomeAgenda.maskedSentence 逐字一致。
+ */
+export function maskedSentence(sentence: string, maskMode: number): string {
+  const m = maskMode % 3
+  if (m == 1) {
+    let n = sentence.length
+    if (n < 6) n = 6
+    if (n > 24) n = 24
+    return repeatChar(BLANK_CHAR, n)
+  }
+  if (m == 2) {
+    const head = sentence.length > 2 ? sentence.substring(0, 2) : sentence
+    let n = sentence.length - 2
+    if (n < 4) n = 4
+    return head + ' ' + repeatChar(BLANK_CHAR, n)
+  }
+  return sentence
+}
+
+function repeatChar(ch: string, count: number): string {
+  let out = ''
+  for (let i = 0; i < count; i++) {
+    out = out + ch
+  }
+  return out
+}
+
+/**
+ * 是不是诗：不止一行，且每一行都不长（不超过 40 个字）。诗按行居中排，像课本；长句散文靠左。
+ */
+export function isVerse(text: string): boolean {
+  const normalized = text.split('\r\n').join('\n').split('\r').join('\n')
+  const rawLines = normalized.split('\n')
+  let count = 0
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i].trim()
+    if (line.length == 0) continue
+    count++
+    if (line.length > 40) return false
+  }
+  return count >= 2
+}
+
+/** 篇目副标题里的语种名 */
+export function langLabel(lang: string): string {
+  if (lang == 'EN') return '英文'
+  if (lang == 'MIXED') return '中英混合'
+  return '中文'
+}
+
+/** 今日任务卡的标题 */
+export function todayCardTitle(tasks: Array<TodayTask>): string {
+  if (tasks.length == 0) return '今天没有要背的'
+  const focus = focusTask(tasks)
+  return focus != null ? displayTitle(focus.article) : '今天的任务都完成啦'
+}
+
+/** 标题所指的那一篇：第一个还没完成的任务；都完成了返回 null */
+export function focusTask(tasks: Array<TodayTask>): TodayTask | null {
+  for (let i = 0; i < tasks.length; i++) {
+    if (!tasks[i].doneToday) return tasks[i]
+  }
+  return null
+}
+
+/** 任务卡进度条画哪几条：最多 MAX_TASKS_SHOWN 条，已完成的排在前面（任务列表本身的顺序不变） */
+export function progressBarTasks(tasks: Array<TodayTask>): Array<TodayTask> {
+  const done: Array<TodayTask> = []
+  const undone: Array<TodayTask> = []
+  for (let i = 0; i < tasks.length; i++) {
+    if (tasks[i].doneToday) {
+      done.push(tasks[i])
+    } else {
+      undone.push(tasks[i])
+    }
+  }
+  const ordered = done.concat(undone)
+  const out: Array<TodayTask> = []
+  for (let i = 0; i < ordered.length && i < MAX_TASKS_SHOWN; i++) {
+    out.push(ordered[i])
+  }
+  return out
+}
+
+/** 今日任务卡的副标题（针对标题那一篇） */
+export function todayCardSubtitle(tasks: Array<TodayTask>, settings: AppSettings): string {
+  if (tasks.length == 0) return '从背诵库挑一篇，或者让爸爸妈妈加一篇'
+  const focus = focusTask(tasks)
+  if (focus == null) return '明天再来复习一遍，会记得更牢'
+  return taskSubtitle(focus.article, settings, focus.minutes, focus.reviewDue)
+}

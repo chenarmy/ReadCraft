@@ -2,7 +2,8 @@ export type ArticleLang = 'ZH' | 'EN' | 'MIXED'
 
 export type ArticleStatus = 'NEW' | 'PRACTICING' | 'PASSED'
 
-export type DiffOpType = 'OK' | 'MISS' | 'SUB' | 'EXTRA'
+/** HOMOPHONE：读音相近、按设置算读对的字 */
+export type DiffOpType = 'OK' | 'HOMOPHONE' | 'MISS' | 'SUB' | 'EXTRA'
 
 export type DiffToken = {
   type: DiffOpType
@@ -20,6 +21,7 @@ export type ReadingDiffResult = {
   totalExpected: number
   accuracy: number
   completeness: number
+  homophone: number
 }
 
 export type PendingReadingError = {
@@ -30,6 +32,8 @@ export type PendingReadingError = {
   resolved: boolean
   lastVerifyAccuracy: number
   lastRecognizedText: string
+  /** 上次单句验证的录音（用于「回听」），没有录音时为空串 */
+  lastAudioPath: string
 }
 
 export type ReadingSession = {
@@ -46,6 +50,9 @@ export type ReadingSession = {
   accuracy: number
   errorCount: number
   aiFeedback: string
+  /** 本次朗读覆盖的句子在全文中的全局起始序号与句数（-1 表示旧数据，按转写文本归位） */
+  sentenceStartIndex: number
+  sentenceCount: number
 }
 
 export type ArticleItem = {
@@ -56,6 +63,7 @@ export type ArticleItem = {
   sourceType: string
   sourceImagePath: string
   content: string
+  /** 原始分段（多页录入 / 背诵库导入 / 编辑后保存）；空数组表示按句子自动分段 */
   pages: Array<string>
   status: ArticleStatus
   archived: boolean
@@ -114,7 +122,17 @@ export type AppSettings = {
   routeOcr: string
   routeVision: string
   routeText: string
+  /** 示范读音：deepseek（AI 真人语音）| system（系统朗读） */
+  ttsMode: string
+  /** AI 语音的音色：stella（海星）| tide（暗潮） */
+  ttsVoice: string
+  /** 读音相近的字算读对 */
+  homophoneTolerance: boolean
   updateProxyUrl: string
+  /** 首次引导是否已完成或跳过 */
+  onboardingDone: boolean
+  /** 朗读正文字号，范围 16–32 */
+  readingFontSize: number
   deepseek: LlmProfile
   zhipu: LlmProfile
   custom: LlmProfile
@@ -152,4 +170,62 @@ export type MistakeEntry = {
   homeworkTitle: string
   itemIndex: number
   item: HomeworkQuestionItem
+}
+
+/** 背诵库数据来源署名（内置包自带，界面上展示） */
+export type RecitationAttribution = {
+  zh: string
+  en: string
+}
+
+/**
+ * 背诵库中的一篇素材（内置库条目；自建文库条目也会转换成同样结构用于浏览）。
+ * text 约定：段落/诗节之间空一行，诗节内的诗行用单个换行分隔；导入时按空行切成朗读段。
+ */
+export type RecitationItem = {
+  id: string
+  lang: string
+  /** 小学 | 初中 | 高中 | 课外 | 英语 | 我的文库 */
+  stage: string
+  /** 小学/初中：年级 1-9；英语：1 基础 / 2 进阶 */
+  level: number
+  category: string
+  title: string
+  author: string
+  dynasty: string
+  /** 教材册次或难度档 */
+  volume: string
+  /** full 全文 | section 课标只要求背名句 */
+  recite: string
+  text: string
+  keyLines: Array<string>
+}
+
+export type RecitationPack = {
+  schemaVersion: number
+  packVersion: string
+  attribution: RecitationAttribution
+  counts: UTSJSONObject
+  items: Array<RecitationItem>
+}
+
+/** 自建文库条目：用户自己录入、拍照识别或音频转写得到的背诵素材，只保存在本机 */
+export type LibraryItem = {
+  id: string
+  title: string
+  lang: string
+  tag: string
+  text: string
+  sourceType: string
+  createdAt: number
+  updatedAt: number
+}
+
+/** 备份文件的根结构（三端互通） */
+export type LocalDatabaseSnapshot = {
+  version: string
+  articles: Array<ArticleItem>
+  homeworks: Array<HomeworkRecord>
+  libraryItems: Array<LibraryItem>
+  settings: AppSettings
 }

@@ -139,7 +139,7 @@ class TtsPronunciationPlayer(
                     playNeuralWav(seq, key, wavFile, onNotice)
                 }.onFailure {
                     // 网络异常或接口不可用时无缝回退到高质量系统本地语音（保留古文多音字修正）
-                    onNotice?.invoke("AI 真人语音暂不可用，已自动切换系统朗读")
+                    onNotice?.invoke("真人一样的声音暂不可用，已自动改用系统自带的声音")
                     speakWithSystemTts(key, spokenText, lang, slow)
                 }
             }
@@ -181,7 +181,7 @@ class TtsPronunciationPlayer(
                     mainHandler.post {
                         if (seq == requestSeq && activeKey == key) {
                             releaseMediaPlayer()
-                            onNotice?.invoke("音频播放异常，已切换系统朗读")
+                            onNotice?.invoke("音频播放异常，已改用系统自带的声音")
                             speakWithSystemTts(key, activeSpokenText, activeLang, activeSlow)
                         }
                     }
@@ -196,7 +196,7 @@ class TtsPronunciationPlayer(
             onStateChanged?.invoke(key, false)
         } catch (_: Exception) {
             releaseMediaPlayer()
-            onNotice?.invoke("音频解码异常，已切换系统朗读")
+            onNotice?.invoke("音频解码异常，已改用系统自带的声音")
             speakWithSystemTts(key, activeSpokenText, activeLang, activeSlow)
         }
     }

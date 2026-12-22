@@ -1,31 +1,50 @@
-/* Arco Design Tokens for uni-app x */
-$arco-primary-6: #165DFF;
-$arco-primary-5: #4080FF;
-$arco-primary-7: #0E42D2;
-$arco-primary-1: #E8F3FF;
-$arco-primary-2: #BEDAFF;
+/* 读伴 v1.4 设计色板（「书桌 + 课本」）。变量名沿用 Arco* 是为了和老代码对得上，色值已换成暖色。
+   页面里目前直接写色值（uni-app x 的样式按页面隔离），这里是唯一的取色参照。 */
 
-$arco-success-6: #00B42A;
-$arco-success-1: #E8FFEA;
-$arco-warning-6: #FF7D00;
-$arco-warning-1: #FFF7E8;
-$arco-danger-6: #F53F3F;
-$arco-danger-1: #FFECE8;
-$arco-cyan-6: #14C9C9;
-$arco-cyan-1: #E8FFFB;
+/* 主色：朱砂橙 */
+$arco-primary-6: #E2551B;   // 主按钮、选中态
+$arco-primary-5: #F07A3A;   // 渐变起点
+$arco-primary-7: #C9480F;   // 深一档：浅橙底上的文字
+$arco-primary-1: #FCE7D8;   // 浅橙底
+$arco-primary-2: #F5C4A8;   // 浅橙描边
 
-$color-bg-white: #FFFFFF;
-$color-fill-1: #F7F8FA;
-$color-fill-2: #F2F3F5;
-$color-fill-3: #E5E6EB;
-$color-border-1: #F2F3F5;
-$color-border-2: #E5E6EB;
-$color-border-3: #C9CDD4;
+/* 过关绿 */
+$arco-success-6: #2E9E4F;
+$arco-success-1: #E3F3E7;
 
-$color-text-1: #1D2129;
-$color-text-2: #4E5969;
-$color-text-3: #86909C;
+/* 警示 / 提醒：琥珀 */
+$arco-warning-6: #D97706;
+$arco-warning-1: #FFF1DB;
 
-$radius-sm: 4px;
-$radius-md: 8px;
-$radius-lg: 12px;
+/* 危险：删除 */
+$arco-danger-6: #D93A3A;
+$arco-danger-1: #FBE3E1;
+
+/* 多读：青 */
+$arco-cyan-6: #0F8B8B;
+$arco-cyan-1: #DDF3F1;
+
+/* 复习蓝 */
+$arco-review-6: #3D6FD6;
+$arco-review-1: #E5EDFC;
+
+/* 荧光笔 */
+$arco-highlight: #FFE066;
+
+/* 纸与墨 */
+$color-bg-white: #FFFDF8;     // 卡片
+$color-bg-page: #F4EEE3;      // 暖纸底色
+$color-fill-1: #F8F2E8;       // 浅填充
+$color-fill-2: #F4EEE3;
+$color-border-1: #EADFCF;
+$color-border-2: #EADFCF;
+$color-border-3: #D6C9B6;
+
+$color-text-1: #2B2520;       // 墨色
+$color-text-2: #6E645B;       // 次级
+$color-text-3: #7D7368;       // 说明
+$color-text-4: #A59B90;       // 占位、未选中
+
+$radius-sm: 8px;
+$radius-md: 12px;
+$radius-lg: 18px;

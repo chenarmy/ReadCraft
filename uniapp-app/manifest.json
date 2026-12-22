@@ -1,9 +1,9 @@
 {
   "name": "读伴 ReadCraft",
   "appid": "__UNI__READCRAFT",
-  "description": "个人阅读训练与作业检查学习助手（DeepSeek / 智谱 GLM Coding Plan · 100% 本地存储）",
-  "versionName": "1.3.0",
-  "versionCode": 130,
+  "description": "读伴 ReadCraft：孩子对着手机背课文，哪里读错当场标出来；拍一张照片就能批改作业。数据只存在本机",
+  "versionName": "1.4.0",
+  "versionCode": 140,
   "uni-app-x": {},
   "app-android": {
     "distribute": {

@@ -1,0 +1,99 @@
+import { RecitationPack, RecitationItem, RecitationAttribution } from '@/types/models.uts'
+import { readStaticText } from '@/utils/platform.uts'
+
+/**
+ * 内置背诵库数据包（static/recitation/recitation_pack.json，与 content/ 下的源文件逐字节一致）。
+ * 首次打开背诵库时读一次，之后放在内存里；约 0.7MB、1234 篇。
+ */
+
+export const PACK_RELATIVE_PATH = 'static/recitation/recitation_pack.json'
+
+let cachedPack: RecitationPack | null = null
+let loadingPromise: Promise<RecitationPack> | null = null
+
+export function getLoadedPack(): RecitationPack | null {
+  return cachedPack
+}
+
+export function loadRecitationPack(): Promise<RecitationPack> {
+  if (cachedPack != null) {
+    return Promise.resolve(cachedPack!)
+  }
+  if (loadingPromise != null) {
+    return loadingPromise!
+  }
+  loadingPromise = readStaticText(PACK_RELATIVE_PATH).then((text: string): RecitationPack => {
+    const pack = parseRecitationPack(text)
+    cachedPack = pack
+    loadingPromise = null
+    return pack
+  }).catch((err: Error): Promise<RecitationPack> => {
+    loadingPromise = null
+    throw err
+  })
+  return loadingPromise!
+}
+
+function stringList(v: any | null): Array<string> {
+  const out: Array<string> = []
+  if (v == null || !Array.isArray(v)) return out
+  const arr = v as Array<any>
+  for (let i = 0; i < arr.length; i++) {
+    if (typeof arr[i] == 'string') {
+      const s = arr[i] as string
+      if (s.length > 0) out.push(s)
+    }
+  }
+  return out
+}
+
+export function parseRecitationItem(o: UTSJSONObject): RecitationItem {
+  return {
+    id: o.getString('id') ?? '',
+    lang: o.getString('lang') ?? 'ZH',
+    stage: o.getString('stage') ?? '',
+    level: o.getNumber('level') ?? 0,
+    category: o.getString('category') ?? '',
+    title: o.getString('title') ?? '',
+    author: o.getString('author') ?? '',
+    dynasty: o.getString('dynasty') ?? '',
+    volume: o.getString('volume') ?? '',
+    recite: o.getString('recite') ?? 'full',
+    text: o.getString('text') ?? '',
+    keyLines: stringList(o.getArray('keyLines'))
+  }
+}
+
+export function parseRecitationPack(text: string): RecitationPack {
+  const parsed = JSON.parse(text)
+  if (!(parsed instanceof UTSJSONObject)) {
+    throw new Error('背诵库数据格式不对')
+  }
+  const root = parsed as UTSJSONObject
+  const attributionObj = root.getJSON('attribution')
+  const attribution: RecitationAttribution = {
+    zh: attributionObj != null ? attributionObj.getString('zh') ?? '' : '',
+    en: attributionObj != null ? attributionObj.getString('en') ?? '' : ''
+  }
+  const counts = root.getJSON('counts')
+  const items: Array<RecitationItem> = []
+  const rawItems = root.getArray('items')
+  if (rawItems != null) {
+    for (let i = 0; i < rawItems.length; i++) {
+      const el = rawItems[i]
+      if (el instanceof UTSJSONObject) {
+        items.push(parseRecitationItem(el as UTSJSONObject))
+      }
+    }
+  }
+  if (items.length == 0) {
+    throw new Error('背诵库数据格式不对')
+  }
+  return {
+    schemaVersion: root.getNumber('schemaVersion') ?? 1,
+    packVersion: root.getString('packVersion') ?? '',
+    attribution,
+    counts: counts != null ? counts : {} as UTSJSONObject,
+    items
+  }
+}

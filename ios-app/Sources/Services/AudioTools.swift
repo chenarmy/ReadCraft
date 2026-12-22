@@ -406,7 +406,7 @@ final class TtsPronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate, AVAud
                 } catch {
                     await MainActor.run {
                         guard let self = self, self.requestSeq == seq, self.activeKey == key else { return }
-                        onNotice?("AI 真人语音暂不可用，已自动切换系统朗读")
+                        onNotice?("真人一样的声音暂不可用，已自动改用系统自带的声音")
                         self.speakWithSystem(key: key, spokenText: spoken, lang: lang, slow: slow)
                     }
                 }
@@ -431,7 +431,7 @@ final class TtsPronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate, AVAud
             onStateChanged?(key, false)
         } catch {
             releaseAudioPlayer()
-            onNotice?("音频播放异常，已切换系统朗读")
+            onNotice?("音频播放异常，已改用系统自带的声音")
             speakWithSystem(key: key, spokenText: activeSpokenText, lang: activeLang, slow: activeSlow)
         }
     }

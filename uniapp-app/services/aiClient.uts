@@ -14,6 +14,18 @@ import {
   extractJsonStringField,
   formatReadableHomeworkFallback
 } from '@/utils/jsonHelper.uts'
+import { friendlyHttpError, NETWORK_ERROR } from '@/utils/friendlyError.uts'
+import { hashText } from '@/utils/hashUtils.uts'
+import {
+  readFileAsBase64 as platformReadFileAsBase64,
+  readFileBytes,
+  writeTempFile,
+  fileExists,
+  deleteFileQuietly,
+  appFilePath,
+  guessImageMime
+} from '@/utils/platform.uts'
+import { splitWavByPause, decodeWavTo16k, parseWavHeader, SAMPLE_RATE, WAV_HEADER_BYTES } from '@/utils/wavChunker.uts'
 
 export type AsrResult = {
   text: string
@@ -41,6 +53,8 @@ export type HomeworkGradeResult = {
   items: Array<HomeworkQuestionItem>
 }
 
+const KEY_HINT = '请先在右上角「家长中心」里填好识别服务的 API Key'
+
 export function resolveProfile(settings: AppSettings, routeKey: string): LlmProfile {
   if (routeKey == 'zhipu') {
     return settings.zhipu
@@ -51,47 +65,26 @@ export function resolveProfile(settings: AppSettings, routeKey: string): LlmProf
   return settings.deepseek
 }
 
-function guessImageMime(filePath: string): string {
-  const lower = filePath.toLowerCase()
-  if (lower.endsWith('.png')) return 'image/png'
-  if (lower.endsWith('.webp')) return 'image/webp'
-  if (lower.endsWith('.gif')) return 'image/gif'
-  return 'image/jpeg'
-}
-
+/** 兼容旧调用：读成本地图片的 base64 */
 export function readFileAsBase64(filePath: string): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const fs = uni.getFileSystemManager()
-    fs.readFile({
-      filePath: filePath,
-      encoding: 'base64',
-      success: (res) => {
-        const b64 = res.data as string
-        resolve(b64)
-      },
-      fail: (err) => {
-        reject(new Error(`读取本地文件失败：${err.errMsg}`))
-      }
-    })
-  })
+  return platformReadFileAsBase64(filePath)
 }
 
-/**
- * DeepSeek 专用语音识别接口：POST https://api.deepseek.com/v1/tools/asr
- */
-export function transcribeAudioWithDeepSeek(
-  profile: LlmProfile,
-  wavFilePath: string
-): Promise<AsrResult> {
-  return new Promise<AsrResult>((resolve, reject) => {
-    if (profile.apiKey.trim().length == 0) {
-      reject(new Error('请先在「模型设置」中配置 DeepSeek API Key'))
-      return
-    }
-    const url = buildDeepSeekToolUrl(profile.baseUrl, '/tools/asr')
+// ---------------------------------------------------------------------------
+// 语音识别
+// ---------------------------------------------------------------------------
+
+function parseAsrReply(raw: string): string {
+  const obj = JSON.parse(raw.trim()) as UTSJSONObject
+  return (obj.getString('text') ?? '').trim()
+}
+
+function uploadWavChunk(profile: LlmProfile, chunkPath: string): Promise<string> {
+  const url = buildDeepSeekToolUrl(profile.baseUrl, '/tools/asr')
+  return new Promise<string>((resolve, reject) => {
     uni.uploadFile({
       url: url,
-      filePath: wavFilePath,
+      filePath: chunkPath,
       name: 'file',
       timeout: 120000,
       header: {
@@ -99,32 +92,160 @@ export function transcribeAudioWithDeepSeek(
       } as UTSJSONObject,
       success: (res) => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          reject(new Error(`ASR 请求失败 (${res.statusCode}): ${res.data}`))
+          reject(new Error(friendlyHttpError('识别服务', res.statusCode)))
           return
         }
         try {
-          const rawStr = (res.data as string).trim()
-          const obj = JSON.parse(rawStr) as UTSJSONObject
-          const text = obj.getString('text') ?? ''
-          const durNum = obj.getNumber('duration_ms') ?? 0
-          resolve({
-            text: text.trim(),
-            durationMs: durNum
-          })
+          resolve(parseAsrReply(res.data as string))
         } catch (e) {
-          reject(new Error(`ASR 返回解析失败：${res.data}`))
+          reject(new Error('识别服务返回的内容看不懂，请再试一次'))
         }
       },
-      fail: (err) => {
-        reject(new Error(`ASR 网络请求异常：${err.errMsg}`))
+      fail: () => {
+        reject(new Error(NETWORK_ERROR))
       }
     })
   })
 }
 
+/** 录音文件统一成 16k 单声道；已经符合条件的原样返回，省去重采样 */
+function normalizeWav(raw: ArrayBuffer): ArrayBuffer {
+  const info = parseWavHeader(raw)
+  if (info != null && info.format == 1 && info.channels == 1 && info.sampleRate == SAMPLE_RATE &&
+    info.bitsPerSample == 16 && info.dataOffset == WAV_HEADER_BYTES) {
+    return raw
+  }
+  const decoded = decodeWavTo16k(raw)
+  return decoded != null ? decoded.wav : raw
+}
+
 /**
- * DeepSeek 专用文档/图片 OCR 接口：POST https://api.deepseek.com/v1/tools/ocr
- * 支持图片（JPEG/PNG/WebP/GIF）以及 PDF / Word / PPT，按页返回
+ * 录音转文字：超长录音自动在停顿处切成几段依次上传，再把文字拼起来。
+ * onProgress 在上传每一段之前回调（当前段序号从 1 开始，总段数），用于显示「正在转写 i/n 段」。
+ */
+export function transcribeAudioWithDeepSeek(
+  profile: LlmProfile,
+  wavFilePath: string,
+  onProgress: ((done: number, total: number) => void) | null = null
+): Promise<AsrResult> {
+  if (profile.apiKey.trim().length == 0) {
+    return Promise.reject(new Error(KEY_HINT))
+  }
+  return readFileBytes(wavFilePath).then((raw: ArrayBuffer): Array<ArrayBuffer> => {
+    return splitWavByPause(normalizeWav(raw))
+  }).then((chunks: Array<ArrayBuffer>): Promise<string> => {
+    let chain: Promise<string> = Promise.resolve('')
+    const stamp = Date.now()
+    chunks.forEach((chunk: ArrayBuffer, idx: number) => {
+      chain = chain.then((acc: string): Promise<string> => {
+        if (onProgress != null) {
+          onProgress!(idx + 1, chunks.length)
+        }
+        return writeTempFile(chunk, `asr_chunk_${stamp}_${idx}.wav`).then((chunkPath: string): Promise<string> => {
+          return uploadWavChunk(profile, chunkPath).then((text: string): string => {
+            // 分段文件用完即删；原录音文件由调用方决定去留
+            if (chunkPath != wavFilePath) deleteFileQuietly(chunkPath)
+            if (text.length == 0) return acc
+            return acc.length == 0 ? text : `${acc} ${text}`
+          }).catch((err: Error): string => {
+            if (chunkPath != wavFilePath) deleteFileQuietly(chunkPath)
+            throw err
+          })
+        })
+      })
+    })
+    return chain
+  }).then((text: string): AsrResult => {
+    return { text: text.trim(), durationMs: 0 }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// 示范读音（AI 真人语音）
+// ---------------------------------------------------------------------------
+
+// #ifdef WEB
+const webTtsCache = new Map<string, string>()
+// #endif
+
+/** 合成示范读音，返回可以直接播放的本地音频路径（App 端落在缓存文件里，同样的话第二次秒开） */
+export function synthesizeSpeechWithDeepSeek(profile: LlmProfile, text: string, voiceId: string): Promise<string> {
+  if (profile.apiKey.trim().length == 0) {
+    return Promise.reject(new Error(KEY_HINT))
+  }
+  const clean = text.trim()
+  if (clean.length == 0) {
+    return Promise.reject(new Error('没有要朗读的内容'))
+  }
+  const voice = voiceId == 'tide' ? 'tide' : 'stella'
+  const key = hashText(`${voice}|${clean}`)
+  // #ifdef WEB
+  const cachedUrl = webTtsCache.get(key)
+  if (cachedUrl != null) {
+    return Promise.resolve(cachedUrl)
+  }
+  // #endif
+  // #ifdef APP-ANDROID
+  const cachePath = appFilePath(`tts_${key}.wav`)
+  if (cachePath.length > 0 && fileExists(cachePath)) {
+    return Promise.resolve(cachePath)
+  }
+  // #endif
+  const url = buildDeepSeekToolUrl(profile.baseUrl, '/tools/tts')
+  return new Promise<string>((resolve, reject) => {
+    uni.request({
+      url: url,
+      method: 'POST',
+      timeout: 60000,
+      responseType: 'arraybuffer',
+      header: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${profile.apiKey.trim()}`
+      } as UTSJSONObject,
+      data: {
+        text: clean.length > 4000 ? clean.substring(0, 4000) : clean,
+        voice_id: voice,
+        format: 'wav',
+        filter_markdown: true
+      } as UTSJSONObject,
+      success: (res) => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          reject(new Error(friendlyHttpError('示范读音服务', res.statusCode)))
+          return
+        }
+        if (!(res.data instanceof ArrayBuffer)) {
+          reject(new Error('示范读音暂时用不了'))
+          return
+        }
+        const buf = res.data
+        const bytes = new Uint8Array(buf)
+        const isJson = buf.byteLength > 0 && (bytes[0] == '{'.charCodeAt(0) || bytes[0] == '['.charCodeAt(0))
+        if (buf.byteLength <= WAV_HEADER_BYTES || isJson) {
+          reject(new Error('示范读音暂时用不了'))
+          return
+        }
+        writeTempFile(buf, `tts_${key}.wav`).then((path: string) => {
+          // #ifdef WEB
+          webTtsCache.set(key, path)
+          // #endif
+          resolve(path)
+        }).catch((err: Error) => {
+          reject(err)
+        })
+      },
+      fail: () => {
+        reject(new Error(NETWORK_ERROR))
+      }
+    })
+  })
+}
+
+// ---------------------------------------------------------------------------
+// 图片与文档识别
+// ---------------------------------------------------------------------------
+
+/**
+ * 文档/图片识别：支持图片（JPEG/PNG/WebP/GIF）以及 PDF / Word / PPT，按页返回
  */
 export function recognizeFileWithDeepSeekOcr(
   profile: LlmProfile,
@@ -133,7 +254,7 @@ export function recognizeFileWithDeepSeekOcr(
 ): Promise<OcrResult> {
   return new Promise<OcrResult>((resolve, reject) => {
     if (profile.apiKey.trim().length == 0) {
-      reject(new Error('请先在「模型设置」中配置 DeepSeek API Key'))
+      reject(new Error(KEY_HINT))
       return
     }
     const url = buildDeepSeekToolUrl(profile.baseUrl, '/tools/ocr')
@@ -154,7 +275,7 @@ export function recognizeFileWithDeepSeekOcr(
       } as UTSJSONObject,
       success: (res) => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          reject(new Error(`OCR 请求失败 (${res.statusCode}): ${res.data}`))
+          reject(new Error(friendlyHttpError('认字服务', res.statusCode)))
           return
         }
         try {
@@ -182,15 +303,19 @@ export function recognizeFileWithDeepSeekOcr(
             pageCount: pages.length
           })
         } catch (e) {
-          reject(new Error(`OCR 返回解析失败：${res.data}`))
+          reject(new Error('认字服务返回的内容看不懂，请再试一次'))
         }
       },
-      fail: (err) => {
-        reject(new Error(`OCR 网络请求异常：${err.errMsg}`))
+      fail: () => {
+        reject(new Error(NETWORK_ERROR))
       }
     })
   })
 }
+
+// ---------------------------------------------------------------------------
+// 对话模型调用
+// ---------------------------------------------------------------------------
 
 /**
  * 通用 OpenAI Chat Completions 文本调用（兼容 DeepSeek 与智谱 GLM Coding Plan）
@@ -203,7 +328,7 @@ export function callChatText(
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     if (profile.apiKey.trim().length == 0) {
-      reject(new Error(`请先在「模型设置」中配置 ${profile.name} API Key`))
+      reject(new Error(`请先在「家长中心」里填好 ${profile.name} 的 API Key`))
       return
     }
     const url = buildChatCompletionsUrl(profile.baseUrl)
@@ -229,7 +354,7 @@ export function callChatText(
       data: payload,
       success: (res) => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          reject(new Error(`模型调用失败 (${res.statusCode}): ${JSON.stringify(res.data)}`))
+          reject(new Error(friendlyHttpError(profile.name, res.statusCode)))
           return
         }
         try {
@@ -237,18 +362,18 @@ export function callChatText(
           const content = dataObj.getString('choices[0].message.content') ?? ''
           resolve(content.trim())
         } catch (e) {
-          reject(new Error('模型返回格式解析失败'))
+          reject(new Error(`${profile.name}返回的内容看不懂，请再试一次`))
         }
       },
-      fail: (err) => {
-        reject(new Error(`请求失败：${err.errMsg}`))
+      fail: () => {
+        reject(new Error(NETWORK_ERROR))
       }
     })
   })
 }
 
 /**
- * 通用多模态视觉 Chat Completions 调用（支持 deepseek-flash 与智谱 glm-4.6v）
+ * 通用多模态视觉 Chat Completions 调用
  */
 export function callChatVision(
   profile: LlmProfile,
@@ -259,10 +384,10 @@ export function callChatVision(
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     if (profile.apiKey.trim().length == 0) {
-      reject(new Error(`请先在「模型设置」中配置 ${profile.name} API Key`))
+      reject(new Error(`请先在「家长中心」里填好 ${profile.name} 的 API Key`))
       return
     }
-    readFileAsBase64(imageFilePath).then((b64: string) => {
+    platformReadFileAsBase64(imageFilePath).then((b64: string) => {
       const mime = guessImageMime(imageFilePath)
       const dataUrl = `data:${mime};base64,${b64}`
       const url = buildChatCompletionsUrl(profile.baseUrl)
@@ -300,7 +425,7 @@ export function callChatVision(
         data: payload,
         success: (res) => {
           if (res.statusCode < 200 || res.statusCode >= 300) {
-            reject(new Error(`视觉模型调用失败 (${res.statusCode}): ${JSON.stringify(res.data)}`))
+            reject(new Error(friendlyHttpError(profile.name, res.statusCode)))
             return
           }
           try {
@@ -308,11 +433,11 @@ export function callChatVision(
             const content = dataObj.getString('choices[0].message.content') ?? ''
             resolve(content.trim())
           } catch (e) {
-            reject(new Error('视觉模型返回格式解析失败'))
+            reject(new Error(`${profile.name}返回的内容看不懂，请再试一次`))
           }
         },
-        fail: (err) => {
-          reject(new Error(`视觉请求失败：${err.errMsg}`))
+        fail: () => {
+          reject(new Error(NETWORK_ERROR))
         }
       })
     }).catch((err) => {
@@ -349,7 +474,7 @@ export function extractArticleWithVision(
 }
 
 /**
- * 朗读错误 AI 深度点评（区分同音识别偏差与真实读错）
+ * 朗读 AI 点评（区分同音识别偏差与真实读错）
  */
 export function analyzeReadingErrorsWithAi(
   profile: LlmProfile,
@@ -357,7 +482,7 @@ export function analyzeReadingErrorsWithAi(
   recognizedText: string,
   accuracy: number
 ): Promise<string> {
-  const sys = '你是严谨温和的中英文阅读教练。请对比原文与语音转写文本，区分「可能是同音字/语音识别偏差」与「真实漏读、错读、多读」，用 3 条以内简明要点给出纠错与记忆建议。'
+  const sys = '你是严谨温和的中英文阅读教练。请对比原文与录音转写文本，区分「可能是同音字/语音识别偏差」与「真实漏读、错读、多读」，用 3 条以内简明要点给出纠错与记忆建议。'
   const user = `【原文】\n${expectedText}\n\n【录音转写】\n${recognizedText}\n\n【本地比对准确率】${accuracy}%\n请输出简洁点评：`
   return callChatText(profile, sys, user, 800)
 }
@@ -660,7 +785,7 @@ export function rescueHomeworkRecordIfNeeded(record: HomeworkRecord): HomeworkRe
 }
 
 /**
- * 拍照检查作业：支持「多模态视觉直批」与「DeepSeek OCR + 文本推理批改」双通道
+ * 拍照检查作业：「看图批改」或「先认字再批改」
  */
 export function gradeHomework(
   settings: AppSettings,
@@ -677,9 +802,9 @@ export function gradeHomework(
     return recognizeFileWithDeepSeekOcr(ocrProfile, imageFilePath, 'rich_layout_recognition')
       .then((ocrRes: OcrResult) => {
         const sys = `你是严谨耐心的全科作业批改老师。当前学科提示：${subjectHint}。`
-        const user = `以下是作业图片通过 OCR 识别出的内容，请逐题批改并指出错误原因。\n\n${ocrRes.fullText}\n\n${schemaPrompt}`
+        const user = `以下是作业图片通过文字识别得到的内容，请逐题批改并指出错误原因。\n\n${ocrRes.fullText}\n\n${schemaPrompt}`
         return callChatText(textProfile, sys, user, 4096).then((raw: string): HomeworkGradeResult => {
-          const used = `DeepSeek OCR + ${textProfile.name}(${textProfile.textModel})`
+          const used = `先认字 · ${textProfile.name}`
           return parseHomeworkGradeJson(raw, effectiveSubject, ocrRes.fullText, used)
         })
       })
@@ -689,13 +814,13 @@ export function gradeHomework(
   const sys = `你是严谨耐心的全科作业批改老师。请仔细查看作业图片中的印刷题干与学生手写答案，逐题判断对错。当前学科提示：${subjectHint}。`
   const user = `请逐题批改图片中的作业，给出正确答案与分步解析。${schemaPrompt}`
   return callChatVision(visionProfile, imageFilePath, sys, user, 4096).then((raw: string): HomeworkGradeResult => {
-    const used = `${visionProfile.name}(${visionProfile.visionModel})`
+    const used = `看图批改 · ${visionProfile.name}`
     return parseHomeworkGradeJson(raw, effectiveSubject, '', used)
   })
 }
 
 /**
- * 一键测试模型配置连通性与延迟
+ * 一键测试服务配置连通性与延迟
  */
 export function testProfileConnection(profile: LlmProfile): Promise<number> {
   const startMs = Date.now()

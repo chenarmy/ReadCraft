@@ -3,9 +3,16 @@ import {
   ArticlePageBlock,
   SegmentProgress,
   ReadingSession,
-  PendingReadingError
+  PendingReadingError,
+  ArticleItem,
+  ArticleStatus
 } from '@/types/models.uts'
-import { splitSentences } from '@/utils/readingDiff.uts'
+import {
+  splitSentences,
+  readingCounts,
+  tokenNormCounts,
+  detectLanguage
+} from '@/utils/readingDiff.uts'
 
 /**
  * 通用本地列表分页工具（支持下拉累加或标准页码切片）
@@ -43,38 +50,47 @@ export function paginateList<T>(
 }
 
 /**
- * 将长文章或多页 OCR 文档切分为分页训练块：
- * 1) 若文章保存了来自 DeepSeek OCR 的多页原文（explicitPages.length > 1），优先按原页分页；
- * 2) 否则按每页句数（默认 5 句/页）智能分页，便于集中背诵并天然适配 DeepSeek ASR 120s 限制。
+ * 朗读负荷估算：汉字按 3.2 字/秒、英文按 2.2 词/秒（中小学生朗读偏慢，取保守值）。
+ * 1 个英文词折算 1.5 个负荷单位，单个朗读段不超过 MAX_BLOCK_UNITS（约 70 秒），
+ * 这样正常语速下一段录音不会触及识别服务单段 120 秒的上限。
+ */
+export const MAX_BLOCK_UNITS = 220
+
+export function readingLoadUnits(text: string): number {
+  const counts = readingCounts(text)
+  return counts.cjk + Math.round(counts.en * 1.5)
+}
+
+/** 读完这段话大约要几秒；至少 1 秒，没有任何可读内容时为 0 */
+export function estimateReadingSeconds(text: string): number {
+  const counts = readingCounts(text)
+  if (counts.cjk == 0 && counts.en == 0) return 0
+  const seconds = Math.round(counts.cjk / 3.2 + counts.en / 2.2)
+  return seconds < 1 ? 1 : seconds
+}
+
+/**
+ * 把文章切分成朗读段：
+ * - 多页录入 / 背诵库导入 / 编辑过的文章以保存的原段为边界，原段内再按「每段句数」和朗读负荷上限继续切分，
+ *   避免一整页书（300~700 字）成为一段、录音超过单段上限；只需一个朗读段的原段保留原文（包括诗行换行）。
+ * - 单段/粘贴文本直接按句子切分，句子用空格连接。
+ * sentenceStartIndex 始终是句子在全文中的全局序号，分段方式变化后仍可据此重新归位。
  */
 export function buildArticlePages(
   content: string,
   explicitPages: Array<string>,
   sentencesPerPage: number
 ): Array<ArticlePageBlock> {
-  const blocks: Array<ArticlePageBlock> = []
-  const perPage = sentencesPerPage > 0 ? sentencesPerPage : 5
+  const perPage = sentencesPerPage > 0 ? sentencesPerPage : 1
 
-  if (explicitPages.length > 1) {
-    let sentenceCursor = 0
+  if (explicitPages.length > 0) {
+    const groups: Array<string> = []
     for (let i = 0; i < explicitPages.length; i++) {
-      const pageText = explicitPages[i].trim()
-      if (pageText.length == 0) {
-        continue
-      }
-      const sents = splitSentences(pageText)
-      blocks.push({
-        pageIndex: blocks.length,
-        pageNumber: blocks.length + 1,
-        text: pageText,
-        sentences: sents,
-        sentenceStartIndex: sentenceCursor
-      })
-      sentenceCursor = sentenceCursor + sents.length
+      const g = explicitPages[i].trim()
+      if (g.length > 0) groups.push(g)
     }
-    if (blocks.length > 0) {
-      return blocks
-    }
+    const blocks = packSentenceGroups(groups, perPage, true)
+    if (blocks.length > 0) return blocks
   }
 
   const allSentences = splitSentences(content)
@@ -88,55 +104,387 @@ export function buildArticlePages(
     }]
   }
 
-  let idx = 0
-  let pIdx = 0
-  while (idx < allSentences.length) {
-    const chunk: Array<string> = []
-    let joined = ''
-    const startIdx = idx
-    for (let c = 0; c < perPage && idx < allSentences.length; c++) {
-      const s = allSentences[idx]
-      chunk.push(s)
-      joined = joined.length == 0 ? s : joined + ' ' + s
-      idx++
-    }
-    blocks.push({
-      pageIndex: pIdx,
-      pageNumber: pIdx + 1,
-      text: joined,
-      sentences: chunk,
-      sentenceStartIndex: startIdx
-    })
-    pIdx++
-  }
-
-  return blocks
+  const single: Array<string> = [content]
+  return packSentenceGroups(single, perPage, false)
 }
 
 /**
- * 本地艾宾浩斯复习到期判断（1 / 3 / 7 / 15 天）
+ * 每个分组内部再按「每段句数」和朗读负荷切分。
+ * keepRawTextWhenSingle 为 true 时，只需一个朗读段的分组保留原文（包括诗行换行）。
  */
-export function isDueForEbbinghausReview(lastPassedAt: number, reviewStage: number, nowMs: number): boolean {
-  if (lastPassedAt <= 0) {
-    return false
+function packSentenceGroups(
+  groups: Array<string>,
+  perPage: number,
+  keepRawTextWhenSingle: boolean
+): Array<ArticlePageBlock> {
+  const blocks: Array<ArticlePageBlock> = []
+  let cursor = 0
+  for (let g = 0; g < groups.length; g++) {
+    const raw = groups[g]
+    const sents = splitSentences(raw)
+    if (sents.length == 0) continue
+    const chunks = chunkSentencesByLoad(sents, perPage)
+    for (let c = 0; c < chunks.length; c++) {
+      const chunk = chunks[c]
+      let text = ''
+      if (keepRawTextWhenSingle && chunks.length == 1) {
+        text = raw.trim()
+      } else {
+        for (let s = 0; s < chunk.length; s++) {
+          text = text + (s > 0 ? ' ' : '') + chunk[s]
+        }
+      }
+      blocks.push({
+        pageIndex: blocks.length,
+        pageNumber: blocks.length + 1,
+        text,
+        sentences: chunk,
+        sentenceStartIndex: cursor
+      })
+      cursor = cursor + chunk.length
+    }
   }
-  const intervals: Array<number> = [1, 3, 7, 15, 30]
-  const safeStage = reviewStage >= 0 && reviewStage < intervals.length ? reviewStage : intervals.length - 1
-  const dayMs = 24 * 60 * 60 * 1000
-  return nowMs - lastPassedAt >= intervals[safeStage] * dayMs
+  return blocks
 }
 
-export function getEbbinghausLabel(lastPassedAt: number, reviewStage: number, nowMs: number): string {
-  if (lastPassedAt <= 0) {
-    return '待完成首次通关'
+function chunkSentencesByLoad(sents: Array<string>, perPage: number): Array<Array<string>> {
+  const chunks: Array<Array<string>> = []
+  let current: Array<string> = []
+  let currentUnits = 0
+  for (let i = 0; i < sents.length; i++) {
+    const u = readingLoadUnits(sents[i])
+    if (current.length > 0 && (current.length >= perPage || currentUnits + u > MAX_BLOCK_UNITS)) {
+      chunks.push(current)
+      current = []
+      currentUnits = 0
+    }
+    current.push(sents[i])
+    currentUnits += u
   }
-  const intervals: Array<number> = [1, 3, 7, 15, 30]
-  const safeStage = reviewStage >= 0 && reviewStage < intervals.length ? reviewStage : intervals.length - 1
-  const targetDays = intervals[safeStage]
-  if (isDueForEbbinghausReview(lastPassedAt, reviewStage, nowMs)) {
-    return `第 ${targetDays} 天复习到期`
+  if (current.length > 0) chunks.push(current)
+  return chunks
+}
+
+/**
+ * 本地艾宾浩斯复习到期判断（1 / 3 / 7 / 15 / 30 天）
+ */
+export const REVIEW_INTERVAL_DAYS: Array<number> = [1, 3, 7, 15, 30]
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** 完成全部 5 个复习阶段后不再安排复习 */
+export function isReviewGraduated(reviewStage: number): boolean {
+  return reviewStage >= REVIEW_INTERVAL_DAYS.length
+}
+
+function reviewIntervalDays(reviewStage: number): number {
+  let idx = reviewStage
+  if (idx < 0) idx = 0
+  if (idx > REVIEW_INTERVAL_DAYS.length - 1) idx = REVIEW_INTERVAL_DAYS.length - 1
+  return REVIEW_INTERVAL_DAYS[idx]
+}
+
+export function isDueForReview(lastPassedAt: number, reviewStage: number, nowMs: number): boolean {
+  if (lastPassedAt <= 0) return false
+  if (isReviewGraduated(reviewStage)) return false
+  return nowMs - lastPassedAt >= reviewIntervalDays(reviewStage) * DAY_MS
+}
+
+/** 兼容旧名字 */
+export function isDueForEbbinghausReview(lastPassedAt: number, reviewStage: number, nowMs: number): boolean {
+  return isDueForReview(lastPassedAt, reviewStage, nowMs)
+}
+
+export function reviewLabel(lastPassedAt: number, reviewStage: number, nowMs: number): string {
+  if (lastPassedAt <= 0) return '待完成首次通关'
+  if (isReviewGraduated(reviewStage)) return '已通关 · 复习计划已完成'
+  const days = reviewIntervalDays(reviewStage)
+  return isDueForReview(lastPassedAt, reviewStage, nowMs)
+    ? `第 ${days} 天复习到期`
+    : `已通关 · ${days}天后复测`
+}
+
+export type PassStateUpdate = {
+  status: string
+  lastPassedAt: number
+  reviewStage: number
+}
+
+/**
+ * 统一计算一次朗读/验证之后的通关与复习状态（三条路径共用，避免各自加一轮复习周期）：
+ * - 未全部通过：回到练习中，复习计划不动；
+ * - 首次通关：从今天起算第 1 阶段（1 天后复习）；
+ * - 已通关且「到期复习」再次通过：进入下一阶段；
+ * - 已通关但未到期的重复朗读（如同日重测）：不改变复习计划。
+ */
+export function applyPassResult(article: ArticleItem, allPassed: boolean, nowMs: number): PassStateUpdate {
+  if (!allPassed) return { status: 'PRACTICING', lastPassedAt: article.lastPassedAt, reviewStage: article.reviewStage }
+  if (article.lastPassedAt <= 0) return { status: 'PASSED', lastPassedAt: nowMs, reviewStage: 0 }
+  if (isDueForReview(article.lastPassedAt, article.reviewStage, nowMs)) {
+    return { status: 'PASSED', lastPassedAt: nowMs, reviewStage: article.reviewStage + 1 }
   }
-  return `已通关 · ${targetDays}天后复测`
+  return { status: 'PASSED', lastPassedAt: article.lastPassedAt, reviewStage: article.reviewStage }
+}
+
+/** 全局句子序号落在哪个朗读段；不在任何段内返回 -1 */
+export function pageIndexOfSentence(pages: Array<ArticlePageBlock>, sentenceIndex: number): number {
+  if (sentenceIndex < 0) return -1
+  for (let i = 0; i < pages.length; i++) {
+    const b = pages[i]
+    if (sentenceIndex >= b.sentenceStartIndex && sentenceIndex < b.sentenceStartIndex + b.sentences.length) {
+      return b.pageIndex
+    }
+  }
+  return -1
+}
+
+/**
+ * 没有句序号信息的历史朗读记录：按转写文本与各段原文的 token 重合度（覆盖率）推断它属于哪一段。
+ * 最佳覆盖率不足 50% 时返回 -1，交回调用方沿用原记录的页码。
+ */
+export function guessPageIndexFromTranscript(pages: Array<ArticlePageBlock>, recognizedText: string): number {
+  const recCounts = tokenNormCounts(recognizedText)
+  if (recCounts.length == 0) return -1
+  let bestPage = -1
+  let bestScore = 0.0
+  for (let i = 0; i < pages.length; i++) {
+    const blockCounts = tokenNormCounts(pages[i].text)
+    let total = 0
+    for (let k = 0; k < blockCounts.length; k++) total += blockCounts[k].count
+    if (total == 0) continue
+    let hit = 0
+    for (let k = 0; k < blockCounts.length; k++) {
+      let recCount = 0
+      for (let r = 0; r < recCounts.length; r++) {
+        if (recCounts[r].norm == blockCounts[k].norm) {
+          recCount = recCounts[r].count
+          break
+        }
+      }
+      hit += blockCounts[k].count < recCount ? blockCounts[k].count : recCount
+    }
+    const score = hit / total
+    if (score > bestScore) {
+      bestScore = score
+      bestPage = pages[i].pageIndex
+    }
+  }
+  return bestScore >= 0.5 ? bestPage : -1
+}
+
+function cloneSession(s: ReadingSession): ReadingSession {
+  return {
+    id: s.id,
+    articleId: s.articleId,
+    createdAt: s.createdAt,
+    createdAtLabel: s.createdAtLabel,
+    mode: s.mode,
+    pageIndex: s.pageIndex,
+    audioPath: s.audioPath,
+    durationSec: s.durationSec,
+    wpm: s.wpm,
+    recognizedText: s.recognizedText,
+    accuracy: s.accuracy,
+    errorCount: s.errorCount,
+    aiFeedback: s.aiFeedback,
+    sentenceStartIndex: s.sentenceStartIndex,
+    sentenceCount: s.sentenceCount
+  }
+}
+
+function clonePendingError(e: PendingReadingError): PendingReadingError {
+  return {
+    sentenceIndex: e.sentenceIndex,
+    pageIndex: e.pageIndex,
+    text: e.text,
+    summary: e.summary,
+    resolved: e.resolved,
+    lastVerifyAccuracy: e.lastVerifyAccuracy,
+    lastRecognizedText: e.lastRecognizedText,
+    lastAudioPath: e.lastAudioPath
+  }
+}
+
+/** 深拷贝一篇 article（含朗读记录与错句），避免改动内存里缓存的对象 */
+export function cloneArticle(a: ArticleItem): ArticleItem {
+  const sessions: Array<ReadingSession> = []
+  for (let i = 0; i < a.sessions.length; i++) sessions.push(cloneSession(a.sessions[i]))
+  const errors: Array<PendingReadingError> = []
+  for (let i = 0; i < a.pendingErrors.length; i++) errors.push(clonePendingError(a.pendingErrors[i]))
+  const pages: Array<string> = []
+  for (let i = 0; i < a.pages.length; i++) pages.push(a.pages[i])
+  return {
+    id: a.id,
+    title: a.title,
+    lang: a.lang,
+    tag: a.tag,
+    sourceType: a.sourceType,
+    sourceImagePath: a.sourceImagePath,
+    content: a.content,
+    pages,
+    status: a.status,
+    archived: a.archived,
+    createdAt: a.createdAt,
+    updatedAt: a.updatedAt,
+    lastPassedAt: a.lastPassedAt,
+    reviewStage: a.reviewStage,
+    sessions,
+    pendingErrors: errors
+  }
+}
+
+function coercePage(target: number, pageCount: number): number {
+  if (target < 0) return 0
+  if (target > pageCount - 1) return pageCount - 1
+  return target
+}
+
+function reconcileSession(session: ReadingSession, pages: Array<ArticlePageBlock>): number {
+  let total = 0
+  for (let i = 0; i < pages.length; i++) total += pages[i].sentences.length
+  let derived = -1
+  if (session.sentenceStartIndex >= 0 && session.sentenceStartIndex < total) {
+    derived = pageIndexOfSentence(pages, session.sentenceStartIndex)
+  } else {
+    derived = guessPageIndexFromTranscript(pages, session.recognizedText)
+  }
+  return derived >= 0 ? derived : coercePage(session.pageIndex, pages.length)
+}
+
+/**
+ * 分段方式变化（每段句数调整、长页再切分、内容修改）后，把依赖页码的数据重新归位：
+ * 错句按全局句序号归位；朗读记录优先按句序号、否则按转写文本归位。
+ * 返回新的 article 对象（没有变化时返回 null）。
+ */
+export function reconcileArticle(article: ArticleItem, pages: Array<ArticlePageBlock>): ArticleItem | null {
+  if (pages.length == 0) return null
+  let total = 0
+  for (let i = 0; i < pages.length; i++) total += pages[i].sentences.length
+  let changed = false
+
+  const errors: Array<PendingReadingError> = []
+  for (let i = 0; i < article.pendingErrors.length; i++) {
+    const e = article.pendingErrors[i]
+    const derived = e.sentenceIndex >= 0 && e.sentenceIndex < total
+      ? pageIndexOfSentence(pages, e.sentenceIndex)
+      : -1
+    const target = derived >= 0 ? derived : coercePage(e.pageIndex, pages.length)
+    if (target != e.pageIndex) {
+      changed = true
+      const copy = clonePendingError(e)
+      copy.pageIndex = target
+      errors.push(copy)
+    } else {
+      errors.push(e)
+    }
+  }
+
+  const sessions: Array<ReadingSession> = []
+  for (let i = 0; i < article.sessions.length; i++) {
+    const s = article.sessions[i]
+    const target = reconcileSession(s, pages)
+    if (target != s.pageIndex) {
+      changed = true
+      const copy = cloneSession(s)
+      copy.pageIndex = target
+      sessions.push(copy)
+    } else {
+      sessions.push(s)
+    }
+  }
+
+  if (!changed) return null
+  const next = cloneArticle(article)
+  next.pendingErrors = errors
+  next.sessions = sessions
+  return next
+}
+
+/**
+ * 文章内容被人工修改后，同步修正依赖句子序号的数据：
+ * - 错句：按原句文字重新定位全局句序号；原句被改写或删除的错句一并移除；
+ * - 朗读记录：保留，但清除句序号标记，由 reconcileArticle 按转写文本重新归位；
+ * - 通关/复习状态：按新的分段进度重新计算（未到期的重复通关不改动复习计划）。
+ *
+ * @return 没有任何有效段落时返回 null
+ */
+export function applyEditedContent(
+  article: ArticleItem,
+  segments: Array<string>,
+  sentencesPerPage: number,
+  passThreshold: number,
+  newTitle: string,
+  nowMs: number
+): ArticleItem | null {
+  const cleanSegs: Array<string> = []
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i].trim()
+    if (s.length > 0) cleanSegs.push(s)
+  }
+  if (cleanSegs.length == 0) return null
+  const content = mergeSegmentsContent(cleanSegs)
+  // 始终保存分段：与 buildArticlePages 的规则一致，单段文章也按原文保留诗行换行
+  const pages = buildArticlePages(content, cleanSegs, sentencesPerPage)
+  const allSentences: Array<string> = []
+  for (let i = 0; i < pages.length; i++) {
+    for (let j = 0; j < pages[i].sentences.length; j++) allSentences.push(pages[i].sentences[j])
+  }
+
+  const used: Array<boolean> = []
+  for (let i = 0; i < allSentences.length; i++) used.push(false)
+  const keptErrors: Array<PendingReadingError> = []
+  for (let i = 0; i < article.pendingErrors.length; i++) {
+    const e = article.pendingErrors[i]
+    let found = -1
+    for (let s = 0; s < allSentences.length; s++) {
+      if (!used[s] && allSentences[s] == e.text) {
+        found = s
+        break
+      }
+    }
+    if (found < 0) continue
+    used[found] = true
+    let page = pageIndexOfSentence(pages, found)
+    if (page < 0) page = 0
+    if (found == e.sentenceIndex && page == e.pageIndex) {
+      keptErrors.push(e)
+    } else {
+      const copy = clonePendingError(e)
+      copy.sentenceIndex = found
+      copy.pageIndex = page
+      keptErrors.push(copy)
+    }
+  }
+
+  const sessions: Array<ReadingSession> = []
+  for (let i = 0; i < article.sessions.length; i++) {
+    const s = cloneSession(article.sessions[i])
+    s.sentenceStartIndex = -1
+    s.sentenceCount = 0
+    s.pageIndex = reconcileSession(s, pages)
+    sessions.push(s)
+  }
+  const segProgress = computeSegmentProgressList(pages.length, sessions, keptErrors, passThreshold)
+  let allPassed = segProgress.length > 0
+  for (let i = 0; i < segProgress.length; i++) {
+    if (!segProgress[i].passed) allPassed = false
+  }
+  const pass = applyPassResult(article, allPassed, nowMs)
+
+  const base = cloneArticle(article)
+  base.title = newTitle.trim().length > 0 ? newTitle.trim() : article.title
+  base.content = content
+  base.pages = cleanSegs
+  base.lang = detectLanguage(content)
+  base.sessions = sessions
+  base.pendingErrors = keptErrors
+  let nextStatus: ArticleStatus = 'PRACTICING'
+  if (pass.status == 'PASSED') nextStatus = 'PASSED'
+  base.status = nextStatus
+  base.lastPassedAt = pass.lastPassedAt
+  base.reviewStage = pass.reviewStage
+  base.updatedAt = nowMs
+  const reconciled = reconcileArticle(base, pages)
+  return reconciled == null ? base : reconciled
 }
 
 /**
@@ -197,7 +545,7 @@ export function reorderSegments(segments: Array<string>, index: number, directio
 }
 
 /**
- * 计算长文章每一段的朗读掌握进度（最佳准确度、练习次数、未消项错句数、是否通过）
+ * 计算长文章每一段的朗读掌握进度（最佳准确度、练习次数、未解决错句数、是否通过）
  */
 export function computeSegmentProgressList(
   pageCount: number,

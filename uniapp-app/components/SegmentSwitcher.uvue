@@ -1,0 +1,144 @@
+<template>
+  <view class="seg">
+    <view class="seg-row">
+      <view class="seg-arrow" @click="prev">
+        <ArcoIcon name="back" :tone="current > 1 ? 'ink' : 'muted'" :size="20" />
+      </view>
+      <scroll-view v-if="showDots" class="seg-dots" direction="horizontal" :show-scrollbar="false">
+        <view class="seg-dots-row">
+          <view
+            v-for="seg in progress"
+            :key="seg.pageIndex"
+            class="seg-dot-hit"
+            @click="emitChange(seg.pageNumber)"
+          >
+            <view class="seg-dot" :class="dotClass(seg)" />
+          </view>
+        </view>
+      </scroll-view>
+      <view v-else class="seg-label-wrap">
+        <text class="seg-label">第 {{ current }} / {{ total }} 段</text>
+      </view>
+      <view class="seg-arrow" @click="next">
+        <ArcoIcon name="chevron-right" :tone="current < total ? 'ink' : 'muted'" :size="20" />
+      </view>
+    </view>
+    <text v-if="showDots" class="seg-caption">第 {{ current }} / {{ total }} 段</text>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { computed } from 'vue'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+import { SegmentProgress } from '@/types/models.uts'
+
+/**
+ * 段切换：「‹」圆点「›」+「第 i / n 段」。
+ * 段数不多（2–12）时画圆点，圆点放在可横向滚动的容器里，不会挤到两边的箭头；段数很多时只留文字。
+ */
+const props = withDefaults(defineProps<{
+  current: number
+  total: number
+  progress: Array<SegmentProgress>
+}>(), {
+  current: 1,
+  total: 1,
+  progress: () => [] as Array<SegmentProgress>
+})
+
+const emit = defineEmits<{
+  (e: 'change', nextPage: number): void
+}>()
+
+const showDots = computed((): boolean => {
+  return props.total >= 2 && props.total <= 12
+})
+
+function dotClass(seg: SegmentProgress): string {
+  if (props.current == seg.pageNumber) return 'seg-dot-active'
+  return seg.passed ? 'seg-dot-passed' : 'seg-dot-todo'
+}
+
+function emitChange(nextPage: number): void {
+  if (nextPage >= 1 && nextPage <= props.total && nextPage != props.current) {
+    emit('change', nextPage)
+  }
+}
+
+function prev(): void {
+  emitChange(props.current - 1)
+}
+
+function next(): void {
+  emitChange(props.current + 1)
+}
+</script>
+
+<style>
+.seg {
+  align-items: center;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+.seg-row {
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+}
+.seg-arrow {
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+}
+.seg-dots {
+  flex: 1;
+  height: 44px;
+}
+.seg-dots-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+}
+.seg-dot-hit {
+  width: 20px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+}
+.seg-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+}
+.seg-dot-active {
+  width: 22px;
+  border-radius: 5px;
+  background-color: #E2551B;
+}
+.seg-dot-passed {
+  background-color: #2E9E4F;
+}
+.seg-dot-todo {
+  background-color: #D6C9B6;
+}
+.seg-label-wrap {
+  flex: 1;
+  align-items: center;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.seg-label {
+  font-size: 15px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.4;
+}
+.seg-caption {
+  font-size: 13px;
+  color: #7D7368;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+</style>

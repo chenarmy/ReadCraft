@@ -2,8 +2,8 @@
   <view v-if="visible" class="crop-overlay">
     <!-- Top Toolbar -->
     <view class="crop-header">
-      <text class="crop-title">框选识别区域</text>
-      <text class="crop-sub">拖动四角自由缩放，或使用下方快捷区域</text>
+      <text class="crop-title">框出要认字的那一块</text>
+      <text class="crop-sub">拖动四个角调整大小，或者点下面的快捷区域</text>
     </view>
 
     <!-- Interactive Crop Stage -->
@@ -77,7 +77,7 @@
     <!-- Quick Presets -->
     <view class="preset-row">
       <view class="preset-btn" @click="applyPreset('free')">
-        <text class="preset-text">默认框选</text>
+        <text class="preset-text">默认范围</text>
       </view>
       <view class="preset-btn" @click="applyPreset('topHalf')">
         <text class="preset-text">上半页</text>
@@ -99,11 +99,11 @@
         <text class="footer-btn-cancel-text">取消</text>
       </view>
       <view class="footer-btn-skip" @click="onSkipFull">
-        <text class="footer-btn-skip-text">整图识别</text>
+        <text class="footer-btn-skip-text">整张图都认</text>
       </view>
       <view class="footer-btn-confirm" @click="onConfirmCrop">
         <ArcoIcon name="check" tone="white" :size="15" />
-        <text class="footer-btn-confirm-text">{{ isExporting ? '裁剪中…' : '裁剪并识别' }}</text>
+        <text class="footer-btn-confirm-text">{{ isExporting ? '处理中…' : '框好了，开始认字' }}</text>
       </view>
     </view>
 
@@ -325,7 +325,7 @@ function onConfirmCrop(): void {
   color: #FFFFFF;
 }
 .crop-sub {
-  font-size: 11px;
+  font-size: 13px;
   color: #C9CDD4;
   margin-top: 3px;
 }
@@ -352,13 +352,13 @@ function onConfirmCrop(): void {
   position: absolute;
   border-width: 2px;
   border-style: solid;
-  border-color: #165DFF;
+  border-color: #E2551B;
 }
 .corner-handle {
   position: absolute;
   width: 22px;
   height: 22px;
-  background-color: #165DFF;
+  background-color: #E2551B;
   border-width: 2px;
   border-style: solid;
   border-color: #FFFFFF;
@@ -386,7 +386,7 @@ function onConfirmCrop(): void {
   margin-right: 6px;
 }
 .preset-text {
-  font-size: 11px;
+  font-size: 13px;
   color: #FFFFFF;
 }
 .crop-footer {
@@ -416,12 +416,12 @@ function onConfirmCrop(): void {
   padding-left: 14px;
   padding-right: 14px;
   border-radius: 8px;
-  background-color: rgba(22, 93, 255, 0.22);
+  background-color: rgba(226, 85, 27, 0.22);
   margin-right: 8px;
 }
 .footer-btn-skip-text {
   font-size: 13px;
-  color: #94BFFF;
+  color: #F5C4A8;
   font-weight: 600;
 }
 .footer-btn-confirm {
@@ -429,7 +429,7 @@ function onConfirmCrop(): void {
   padding-top: 11px;
   padding-bottom: 11px;
   border-radius: 8px;
-  background-color: #165DFF;
+  background-color: #E2551B;
   flex-direction: row;
   align-items: center;
   justify-content: center;

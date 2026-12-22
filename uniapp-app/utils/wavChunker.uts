@@ -1,0 +1,350 @@
+/**
+ * WAV（16kHz / 16bit / 单声道）工具：文件头、按停顿切分、重采样、任意 WAV 转成识别服务要的格式。
+ * 纯函数，只依赖 ArrayBuffer / TypedArray，Web 与 App 都能用，也方便单元测试。
+ * 逻辑与 Android 端 audio/WavRecorder.kt（WavHeaderUtils）、audio/AudioFileDecoder.kt（PcmResampler）一致。
+ */
+
+export const SAMPLE_RATE = 16000
+export const CHANNELS = 1
+export const BITS_PER_SAMPLE = 16
+export const BYTES_PER_SECOND = SAMPLE_RATE * CHANNELS * (BITS_PER_SAMPLE / 8) // 32000 B/s
+export const WAV_HEADER_BYTES = 44
+
+/** 单段录音的时长上限（秒），超过就按停顿切分后分段上传 */
+export const MAX_CHUNK_SECONDS = 110
+/** 单个文件的大小上限（字节），识别服务限制 8 MiB，这里留出余量 */
+export const MAX_CHUNK_BYTES = 7500000
+/** 20ms 一帧（16kHz / 16bit / 单声道） */
+const FRAME_BYTES = BYTES_PER_SECOND / 50
+/** 在理想切点之前回溯搜索停顿的范围（10 秒） */
+const QUIET_SEARCH_BYTES = 10 * BYTES_PER_SECOND
+
+/** 导入音频单个文件的最长转写时长 */
+export const MAX_IMPORT_SECONDS = 30 * 60
+
+export type WavInfo = {
+  /** 1 = PCM 整数，3 = IEEE float */
+  format: number
+  channels: number
+  sampleRate: number
+  bitsPerSample: number
+  dataOffset: number
+  dataLength: number
+}
+
+export function writeUint32LE(buf: Uint8Array, offset: number, value: number): void {
+  buf[offset] = value & 0xFF
+  buf[offset + 1] = (value >> 8) & 0xFF
+  buf[offset + 2] = (value >> 16) & 0xFF
+  buf[offset + 3] = (value >> 24) & 0xFF
+}
+
+export function writeUint16LE(buf: Uint8Array, offset: number, value: number): void {
+  buf[offset] = value & 0xFF
+  buf[offset + 1] = (value >> 8) & 0xFF
+}
+
+export function readUint32LE(buf: Uint8Array, offset: number): number {
+  return buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24)
+}
+
+export function readUint16LE(buf: Uint8Array, offset: number): number {
+  return buf[offset] | (buf[offset + 1] << 8)
+}
+
+function writeAscii(buf: Uint8Array, offset: number, s: string): void {
+  for (let i = 0; i < s.length; i++) {
+    buf[offset + i] = s.charCodeAt(i)
+  }
+}
+
+/** 44 字节的 WAV 文件头（16kHz 单声道 16bit） */
+export function buildWavHeader(pcmDataSize: number): ArrayBuffer {
+  const out = new ArrayBuffer(WAV_HEADER_BYTES)
+  const buf = new Uint8Array(out)
+  writeAscii(buf, 0, 'RIFF')
+  writeUint32LE(buf, 4, pcmDataSize + 36)
+  writeAscii(buf, 8, 'WAVE')
+  writeAscii(buf, 12, 'fmt ')
+  writeUint32LE(buf, 16, 16)
+  writeUint16LE(buf, 20, 1)
+  writeUint16LE(buf, 22, CHANNELS)
+  writeUint32LE(buf, 24, SAMPLE_RATE)
+  writeUint32LE(buf, 28, BYTES_PER_SECOND)
+  writeUint16LE(buf, 32, CHANNELS * (BITS_PER_SAMPLE / 8))
+  writeUint16LE(buf, 34, BITS_PER_SAMPLE)
+  writeAscii(buf, 36, 'data')
+  writeUint32LE(buf, 40, pcmDataSize)
+  return out
+}
+
+/** 把一段 PCM 采样包成完整的 WAV 文件 */
+export function encodeWav(samples: Int16Array, sampleRate: number): ArrayBuffer {
+  const pcmBytes = samples.length * 2
+  const out = new ArrayBuffer(WAV_HEADER_BYTES + pcmBytes)
+  const buf = new Uint8Array(out)
+  buf.set(new Uint8Array(buildWavHeader(pcmBytes)), 0)
+  const pcmView = new Int16Array(out, WAV_HEADER_BYTES, samples.length)
+  pcmView.set(samples, 0)
+  if (sampleRate != SAMPLE_RATE) {
+    writeUint32LE(buf, 24, sampleRate)
+    writeUint32LE(buf, 28, sampleRate * CHANNELS * (BITS_PER_SAMPLE / 8))
+  }
+  return out
+}
+
+function asciiAt(buf: Uint8Array, offset: number, s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    if (offset + i >= buf.length || buf[offset + i] != s.charCodeAt(i)) return false
+  }
+  return true
+}
+
+/** 解析 WAV 文件头：找到 fmt 与 data 块。不是 WAV 时返回 null */
+export function parseWavHeader(wav: ArrayBuffer): WavInfo | null {
+  if (wav.byteLength < WAV_HEADER_BYTES) return null
+  const buf = new Uint8Array(wav)
+  if (!asciiAt(buf, 0, 'RIFF') || !asciiAt(buf, 8, 'WAVE')) return null
+  let pos = 12
+  let info: WavInfo | null = null
+  while (pos + 8 <= buf.length) {
+    const chunkSize = readUint32LE(buf, pos + 4)
+    if (asciiAt(buf, pos, 'fmt ')) {
+      if (pos + 8 + 16 > buf.length) return null
+      info = {
+        format: readUint16LE(buf, pos + 8),
+        channels: readUint16LE(buf, pos + 10),
+        sampleRate: readUint32LE(buf, pos + 12),
+        bitsPerSample: readUint16LE(buf, pos + 22),
+        dataOffset: 0,
+        dataLength: 0
+      }
+    } else if (asciiAt(buf, pos, 'data')) {
+      if (info == null) return null
+      info.dataOffset = pos + 8
+      let len = chunkSize
+      if (info.dataOffset + len > buf.length) len = buf.length - info.dataOffset
+      info.dataLength = len
+      return info
+    }
+    pos = pos + 8 + chunkSize + (chunkSize % 2)
+  }
+  return null
+}
+
+function sampleToInt16(buf: Uint8Array, byteOffset: number, bits: number, format: number): number {
+  if (format == 3 && bits == 32) {
+    // IEEE float32 → int16
+    const view = new DataView(buf.buffer, buf.byteOffset + byteOffset, 4)
+    const f = view.getFloat32(0, true)
+    const v = Math.round(f * 32767)
+    if (v > 32767) return 32767
+    if (v < -32768) return -32768
+    return v
+  }
+  if (bits == 8) {
+    return (buf[byteOffset] - 128) * 256
+  }
+  if (bits == 16) {
+    const raw = buf[byteOffset] | (buf[byteOffset + 1] << 8)
+    return raw >= 32768 ? raw - 65536 : raw
+  }
+  if (bits == 24) {
+    const b0 = buf[byteOffset]
+    const b1 = buf[byteOffset + 1]
+    const b2 = buf[byteOffset + 2]
+    let raw = b0 | (b1 << 8) | (b2 << 16)
+    if (raw >= 0x800000) raw = raw - 0x1000000
+    return Math.round(raw / 256)
+  }
+  if (bits == 32) {
+    const view = new DataView(buf.buffer, buf.byteOffset + byteOffset, 4)
+    const raw = view.getInt32(0, true)
+    return Math.round(raw / 65536)
+  }
+  return 0
+}
+
+/**
+ * 把任意采样率 / 声道数 / 位深的 WAV 变成单声道 Int16 采样（多声道取平均），采样率不变。
+ * 支持不支持的编码时返回 null。
+ */
+export function wavToMonoPcm(wav: ArrayBuffer): Int16Array | null {
+  const info = parseWavHeader(wav)
+  if (info == null) return null
+  const supported = (info.format == 1 && (info.bitsPerSample == 8 || info.bitsPerSample == 16 || info.bitsPerSample == 24 || info.bitsPerSample == 32)) ||
+    (info.format == 3 && info.bitsPerSample == 32)
+  if (!supported) return null
+  const buf = new Uint8Array(wav)
+  const bytesPerSample = info.bitsPerSample / 8
+  const frames = Math.floor(info.dataLength / (bytesPerSample * info.channels))
+  const out = new Int16Array(frames)
+  for (let i = 0; i < frames; i++) {
+    let sum = 0
+    for (let c = 0; c < info.channels; c++) {
+      sum += sampleToInt16(buf, info.dataOffset + (i * info.channels + c) * bytesPerSample, info.bitsPerSample, info.format)    }
+    out[i] = Math.round(sum / info.channels)
+  }
+  return out
+}
+
+function roundClamped(v: number): number {
+  const r = v >= 0 ? Math.floor(v + 0.5) : Math.ceil(v - 0.5)
+  if (r > 32767) return 32767
+  if (r < -32768) return -32768
+  return r
+}
+
+/**
+ * 线性插值重采样（单声道）：输出采样落在两个输入采样之间时按比例取值，首尾不爬升、不衰减。
+ */
+export function resamplePcm(src: Int16Array, srcRate: number, dstRate: number): Int16Array {
+  if (srcRate == dstRate) return src.slice(0, src.length)
+  if (src.length == 0) return src.slice(0, 0)
+  const step = srcRate / dstRate
+  const outArr: Array<number> = []
+  let nextOutPos = 0.0
+  let prevMono = 0
+  const frames = src.length
+  for (let i = 0; i < frames; i++) {
+    const mono = src[i]
+    const g = i
+    if (g == 0) {
+      prevMono = mono
+      outArr.push(mono)
+      nextOutPos = step
+    } else {
+      while (nextOutPos < g) {
+        const frac = nextOutPos - (g - 1)
+        outArr.push(roundClamped(prevMono + (mono - prevMono) * frac))
+        nextOutPos += step
+      }
+      prevMono = mono
+    }
+  }
+  while (nextOutPos < frames) {
+    outArr.push(prevMono)
+    nextOutPos += step
+  }
+  const out = new Int16Array(outArr.length)
+  for (let i = 0; i < outArr.length; i++) out[i] = outArr[i]
+  return out
+}
+
+/**
+ * 把任意 WAV 文件转成识别服务需要的 16kHz / 16bit / 单声道 WAV。
+ * 不是 WAV、编码不支持或没有数据时返回 null。超过 maxSeconds 的部分会被截掉（isTruncated 为 true）。
+ */
+export type DecodeResult = {
+  wav: ArrayBuffer
+  durationMs: number
+  truncated: boolean
+  sourceRate: number
+  sourceChannels: number
+}
+
+export function decodeWavTo16k(wav: ArrayBuffer, maxSeconds: number = MAX_IMPORT_SECONDS): DecodeResult | null {
+  const mono = wavToMonoPcm(wav)
+  if (mono == null) return null
+  const info = parseWavHeader(wav)
+  const srcRate = info != null ? info.sampleRate : SAMPLE_RATE
+  const srcChannels = info != null ? info.channels : 1
+  const resampled = resamplePcm(mono, srcRate, SAMPLE_RATE)
+  if (resampled.length == 0) return null
+  const maxSamples = maxSeconds * SAMPLE_RATE
+  let truncated = false
+  let samples = resampled
+  if (resampled.length > maxSamples) {
+    samples = resampled.slice(0, maxSamples)
+    truncated = true
+  }
+  return {
+    wav: encodeWav(samples, SAMPLE_RATE),
+    durationMs: Math.floor((samples.length * 1000) / SAMPLE_RATE),
+    truncated,
+    sourceRate: srcRate,
+    sourceChannels: srcChannels
+  }
+}
+
+// ------------------------------ 按停顿切分 ------------------------------
+
+function frameEnergy(raw: Uint8Array, offset: number): number {
+  let sum = 0
+  const end = offset + FRAME_BYTES
+  let i = offset
+  while (i < end) {
+    const u = raw[i] | (raw[i + 1] << 8)
+    const s = u >= 32768 ? u - 65536 : u
+    sum += s * s
+    i += 2
+  }
+  return sum
+}
+
+/**
+ * 在 [idealEnd - 10 秒, idealEnd) 内返回能量最低的 20ms 帧的起始偏移（PCM 文件内偏移，偶数对齐）。
+ * 该帧将作为下一段录音的开头，当前段在它之前结束。
+ */
+export function findQuietCutOffset(raw: Uint8Array, chunkStart: number, idealEnd: number): number {
+  let hardEnd = idealEnd
+  if (hardEnd > raw.length) hardEnd = raw.length
+  let searchStart = hardEnd - QUIET_SEARCH_BYTES
+  if (searchStart < chunkStart) searchStart = chunkStart
+  if (hardEnd - searchStart < FRAME_BYTES) return hardEnd - (hardEnd % 2)
+
+  let minEnergy = -1
+  let minOffset = -1
+  let offset = searchStart - (searchStart % 2)
+  while (offset + FRAME_BYTES <= hardEnd) {
+    const energy = frameEnergy(raw, offset)
+    if (minEnergy < 0 || energy < minEnergy) {
+      minEnergy = energy
+      minOffset = offset
+    }
+    offset += FRAME_BYTES
+  }
+  return minOffset >= 0 ? minOffset : hardEnd - (hardEnd % 2)
+}
+
+/**
+ * 识别服务限制单段 <= 120s 且 <= 8 MiB，超长 WAV 自动按 110s 安全分段。
+ * 切点不取固定的 110s，而是在其前 10 秒范围内找最安静的一帧（词句间的停顿），
+ * 避免把一个字切进两段录音导致两端都识别出错。
+ * 输入必须是 16kHz / 16bit / 单声道的 WAV。
+ */
+export function splitWavByPause(wav: ArrayBuffer): Array<ArrayBuffer> {
+  const raw = new Uint8Array(wav)
+  if (raw.length <= WAV_HEADER_BYTES) return [wav]
+  const pcmLen = raw.length - WAV_HEADER_BYTES
+  const maxPcmBytes = MAX_CHUNK_SECONDS * BYTES_PER_SECOND
+  if (pcmLen <= maxPcmBytes && raw.length <= MAX_CHUNK_BYTES) return [wav]
+
+  const chunks: Array<ArrayBuffer> = []
+  let offset = WAV_HEADER_BYTES
+  while (offset < raw.length) {
+    const remaining = raw.length - offset
+    let len = remaining
+    if (remaining > maxPcmBytes) {
+      len = findQuietCutOffset(raw, offset, offset + maxPcmBytes) - offset
+    }
+    const alignedLen = len - (len % 2)
+    if (alignedLen <= 0) break
+    const chunk = new ArrayBuffer(WAV_HEADER_BYTES + alignedLen)
+    const chunkView = new Uint8Array(chunk)
+    chunkView.set(new Uint8Array(buildWavHeader(alignedLen)), 0)
+    chunkView.set(raw.subarray(offset, offset + alignedLen), WAV_HEADER_BYTES)
+    chunks.push(chunk)
+    offset += alignedLen
+  }
+  return chunks.length == 0 ? [wav] : chunks
+}
+
+/** 这段 WAV 的时长（秒，向下取整）；不是 16kHz 单声道时按文件头计算 */
+export function wavDurationSeconds(wav: ArrayBuffer): number {
+  const info = parseWavHeader(wav)
+  if (info == null) return 0
+  const byteRate = info.sampleRate * info.channels * (info.bitsPerSample / 8)
+  if (byteRate <= 0) return 0
+  return Math.floor(info.dataLength / byteRate)
+}

@@ -3,77 +3,112 @@
     {
       "path": "pages/reading/index",
       "style": {
-        "navigationBarTitleText": "阅读训练",
-        "navigationBarBackgroundColor": "#FFFFFF",
-        "navigationBarTextStyle": "black"
-      }
-    },
-    {
-      "path": "pages/reading/capture",
-      "style": {
-        "navigationBarTitleText": "拍照 / 文档录文",
-        "navigationBarBackgroundColor": "#FFFFFF",
-        "navigationBarTextStyle": "black"
-      }
-    },
-    {
-      "path": "pages/reading/practice",
-      "style": {
-        "navigationBarTitleText": "阅读训练台",
-        "navigationBarBackgroundColor": "#FFFFFF",
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "",
+        "navigationBarBackgroundColor": "#F4EEE3",
         "navigationBarTextStyle": "black"
       }
     },
     {
       "path": "pages/homework/index",
       "style": {
-        "navigationBarTitleText": "作业检查",
-        "navigationBarBackgroundColor": "#FFFFFF",
-        "navigationBarTextStyle": "black"
-      }
-    },
-    {
-      "path": "pages/homework/detail",
-      "style": {
-        "navigationBarTitleText": "作业批改解析",
-        "navigationBarBackgroundColor": "#FFFFFF",
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "",
+        "navigationBarBackgroundColor": "#F4EEE3",
         "navigationBarTextStyle": "black"
       }
     },
     {
       "path": "pages/review/index",
       "style": {
-        "navigationBarTitleText": "复习本",
-        "navigationBarBackgroundColor": "#FFFFFF",
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "",
+        "navigationBarBackgroundColor": "#F4EEE3",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
+      "path": "pages/onboarding/index",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "",
+        "navigationBarBackgroundColor": "#F4EEE3",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
+      "path": "pages/reading/capture",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "",
+        "navigationBarBackgroundColor": "#F4EEE3",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
+      "path": "pages/reading/practice",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "",
+        "navigationBarBackgroundColor": "#F4EEE3",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
+      "path": "pages/reading/library",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "",
+        "navigationBarBackgroundColor": "#F4EEE3",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
+      "path": "pages/reading/edit",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "",
+        "navigationBarBackgroundColor": "#F4EEE3",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
+      "path": "pages/homework/detail",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "",
+        "navigationBarBackgroundColor": "#F4EEE3",
         "navigationBarTextStyle": "black"
       }
     },
     {
       "path": "pages/settings/index",
       "style": {
-        "navigationBarTitleText": "模型与本地设置",
-        "navigationBarBackgroundColor": "#FFFFFF",
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "",
+        "navigationBarBackgroundColor": "#F4EEE3",
         "navigationBarTextStyle": "black"
       }
     }
   ],
   "globalStyle": {
+    "navigationStyle": "custom",
     "navigationBarTextStyle": "black",
-    "navigationBarTitleText": "读伴 ReadCraft",
-    "navigationBarBackgroundColor": "#FFFFFF",
-    "backgroundColor": "#F2F3F5"
+    "navigationBarTitleText": "",
+    "navigationBarBackgroundColor": "#F4EEE3",
+    "backgroundColor": "#F4EEE3"
   },
   "tabBar": {
-    "color": "#86909C",
-    "selectedColor": "#165DFF",
-    "borderStyle": "black",
-    "backgroundColor": "#FFFFFF",
+    "color": "#A59B90",
+    "selectedColor": "#E2551B",
+    "borderStyle": "white",
+    "backgroundColor": "#FFFDF8",
     "list": [
       {
         "pagePath": "pages/reading/index",
-        "text": "阅读训练",
-        "iconPath": "static/tabbar/reading.png",
-        "selectedIconPath": "static/tabbar/reading-active.png"
+        "text": "今日",
+        "iconPath": "static/tabbar/today.png",
+        "selectedIconPath": "static/tabbar/today-active.png"
       },
       {
         "pagePath": "pages/homework/index",
@@ -86,12 +121,6 @@
         "text": "复习本",
         "iconPath": "static/tabbar/review.png",
         "selectedIconPath": "static/tabbar/review-active.png"
-      },
-      {
-        "pagePath": "pages/settings/index",
-        "text": "模型设置",
-        "iconPath": "static/tabbar/settings.png",
-        "selectedIconPath": "static/tabbar/settings-active.png"
       }
     ]
   }

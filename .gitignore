@@ -5,6 +5,7 @@ node_modules/
 release-artifacts/
 uniapp-app/node_modules/
 uniapp-app/unpackage/
+/unpackage/
 uniapp-app/.hbuilderx/
 android-app/.gradle/
 android-app/build/

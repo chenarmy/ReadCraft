@@ -1,0 +1,293 @@
+/**
+ * 跨平台文件与系统工具：把「读文件 / 写临时文件 / 删文件 / 屏幕常亮」在各平台的差异收在这里。
+ * - App（Android）：uni.getFileSystemManager + uni.env.USER_DATA_PATH
+ * - Web：fetch / Blob / URL.createObjectURL（浏览器没有文件系统）
+ */
+
+export const READCRAFT_DIR = 'readcraft'
+
+// ---------------------------------------------------------------------------
+// 路径
+// ---------------------------------------------------------------------------
+
+/** App 端可写目录下的文件路径（自动建目录）；Web 端没有目录概念，返回空串 */
+export function appFilePath(fileName: string): string {
+  // #ifdef APP-ANDROID
+  const base = uni.env.USER_DATA_PATH
+  const dir = `${base}/${READCRAFT_DIR}`
+  try {
+    uni.getFileSystemManager().mkdirSync(dir, true)
+  } catch (e) {}
+  return `${dir}/${fileName}`
+  // #endif
+  // #ifdef WEB
+  return ''
+  // #endif
+}
+
+// ---------------------------------------------------------------------------
+// 读文件
+// ---------------------------------------------------------------------------
+
+/** 把本地文件整个读成字节；Web 端 path 可以是 blob: / data: / 相对静态路径 */
+export function readFileBytes(path: string): Promise<ArrayBuffer> {
+  // #ifdef WEB
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    fetch(path).then((resp) => {
+      if (!resp.ok) {
+        reject(new Error(`读取文件失败 (${resp.status})`))
+        return
+      }
+      return resp.arrayBuffer()
+    }).then((buf) => {
+      if (buf == null) {
+        reject(new Error('读取文件失败'))
+      } else {
+        resolve(buf)
+      }
+    }).catch((err) => {
+      reject(new Error(`读取文件失败：${err}`))
+    })
+  })
+  // #endif
+  // #ifdef APP-ANDROID
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    uni.getFileSystemManager().readFile({
+      filePath: path,
+      success: (res) => {
+        if (res.data instanceof ArrayBuffer) {
+          resolve(res.data)
+        } else {
+          reject(new Error('读取文件失败：内容不是二进制'))
+        }
+      },
+      fail: (err) => {
+        reject(new Error(`读取文件失败：${err.errMsg}`))
+      }
+    })
+  })
+  // #endif
+}
+
+/** 读取 static 目录下的文本文件（内置背诵库） */
+export function readStaticText(relativePath: string): Promise<string> {
+  // #ifdef WEB
+  return new Promise<string>((resolve, reject) => {
+    const loc = window.location
+    const origin = loc.protocol + '//' + loc.host
+    const dirEnd = loc.pathname.lastIndexOf('/')
+    const base = origin + (dirEnd >= 0 ? loc.pathname.substring(0, dirEnd + 1) : '/')
+    fetch(base + relativePath).then((resp) => {
+      if (!resp.ok) {
+        reject(new Error(`加载失败 (${resp.status})`))
+        return
+      }
+      return resp.text()
+    }).then((text) => {
+      if (text == null) {
+        reject(new Error('加载失败'))
+      } else {
+        resolve(text)
+      }
+    }).catch((err) => {
+      reject(new Error(`加载失败：${err}`))
+    })
+  })
+  // #endif
+  // #ifdef APP-ANDROID
+  const readOnce = (p: string): Promise<string> => {
+    return new Promise<string>((resolve, reject) => {
+      uni.getFileSystemManager().readFile({
+        filePath: p,
+        encoding: 'utf-8',
+        success: (res) => {
+          const text = `${res.data}`
+          if (text.length > 0) {
+            resolve(text)
+          } else {
+            reject(new Error('文件为空'))
+          }
+        },
+        fail: (err) => {
+          reject(new Error(`${err.errMsg}`))
+        }
+      })
+    })
+  }
+  // 两种写法都试：绝对路径 / 相对路径（不同版本的运行时对 static 目录的写法不一致）
+  return readOnce(`/${relativePath}`).catch(() => readOnce(relativePath)).catch(() => {
+    throw new Error('找不到内置数据文件')
+  })
+  // #endif
+}
+
+/** 把文件读成 base64（不带 data: 前缀） */
+export function readFileAsBase64(path: string): Promise<string> {
+  // #ifdef WEB
+  return new Promise<string>((resolve, reject) => {
+    fetch(path).then((resp) => resp.blob()).then((blob) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        const result = `${reader.result}`
+        const comma = result.indexOf(',')
+        resolve(comma >= 0 ? result.substring(comma + 1) : result)
+      }
+      reader.onerror = () => {
+        reject(new Error('读取文件失败'))
+      }
+      reader.readAsDataURL(blob)
+    }).catch((err) => {
+      reject(new Error(`读取文件失败：${err}`))
+    })
+  })
+  // #endif
+  // #ifdef APP-ANDROID
+  return new Promise<string>((resolve, reject) => {
+    uni.getFileSystemManager().readFile({
+      filePath: path,
+      encoding: 'base64',
+      success: (res) => {
+        resolve(`${res.data}`)
+      },
+      fail: (err) => {
+        reject(new Error(`读取文件失败：${err.errMsg}`))
+      }
+    })
+  })
+  // #endif
+}
+
+/** 读取用户选的文件显示名（去掉扩展名），取不到时返回空串 */
+export function fileBaseName(name: string): string {
+  const dot = name.lastIndexOf('.')
+  const cut = dot > 0 ? name.substring(0, dot) : name
+  return cut.trim()
+}
+
+/** 猜测图片的 MIME 类型 */
+export function guessImageMime(filePath: string): string {
+  const lower = filePath.toLowerCase()
+  if (lower.indexOf('.png') >= 0) return 'image/png'
+  if (lower.indexOf('.webp') >= 0) return 'image/webp'
+  if (lower.indexOf('.gif') >= 0) return 'image/gif'
+  return 'image/jpeg'
+}
+
+// ---------------------------------------------------------------------------
+// 写文件 / 删文件
+// ---------------------------------------------------------------------------
+
+/**
+ * 把字节写成一个可以上传 / 播放的本地文件，返回路径。
+ * App 端写进用户目录（同名覆盖）；Web 端生成 blob: 地址。
+ */
+export function writeTempFile(bytes: ArrayBuffer, fileName: string): Promise<string> {
+  // #ifdef WEB
+  return new Promise<string>((resolve) => {
+    const blob = new Blob([bytes], { type: 'audio/wav' })
+    resolve(URL.createObjectURL(blob))
+  })
+  // #endif
+  // #ifdef APP-ANDROID
+  return new Promise<string>((resolve, reject) => {
+    const path = appFilePath(fileName)
+    uni.getFileSystemManager().writeFile({
+      filePath: path,
+      data: bytes,
+      success: () => {
+        resolve(path)
+      },
+      fail: (err) => {
+        reject(new Error(`写入文件失败：${err.errMsg}`))
+      }
+    })
+  })
+  // #endif
+}
+
+/** 文件是否已经存在（App 端用于缓存命中；Web 端总是 false） */
+export function fileExists(path: string): boolean {
+  // #ifdef APP-ANDROID
+  try {
+    uni.getFileSystemManager().accessSync(path)
+    return true
+  } catch (e) {
+    return false
+  }
+  // #endif
+  // #ifdef WEB
+  return false
+  // #endif
+}
+
+export function deleteFileQuietly(path: string): void {
+  if (path.length == 0) return
+  // #ifdef APP-ANDROID
+  try {
+    uni.getFileSystemManager().unlink({
+      filePath: path,
+      success: () => {},
+      fail: () => {}
+    })
+  } catch (e) {}
+  // #endif
+  // #ifdef WEB
+  if (path.startsWith('blob:')) {
+    try {
+      URL.revokeObjectURL(path)
+    } catch (e) {}
+  }
+  // #endif
+}
+
+// ---------------------------------------------------------------------------
+// 屏幕
+// ---------------------------------------------------------------------------
+
+/** 朗读和录音时屏幕常亮，离开页面时恢复 */
+export function setScreenAwake(awake: boolean): void {
+  // #ifdef APP-ANDROID
+  try {
+    uni.setKeepScreenOn({ keepScreenOn: awake })
+  } catch (e) {}
+  // #endif
+  // #ifdef WEB
+  try {
+    if (awake) {
+      const nav = navigator as any
+      if (nav.wakeLock != null && nav.wakeLock.request != null) {
+        nav.wakeLock.request('screen').then((lock) => {
+          webWakeLock = lock
+        }).catch(() => {})
+      }
+    } else if (webWakeLock != null) {
+      webWakeLock.release().catch(() => {})
+      webWakeLock = null
+    }
+  } catch (e) {}
+  // #endif
+}
+
+// #ifdef WEB
+let webWakeLock: any = null
+// #endif
+
+export function isWebPlatform(): boolean {
+  let web = false
+  // #ifdef WEB
+  web = true
+  // #endif
+  return web
+}
+
+/** 去掉文件名里不能用的字符 */
+export function safeFileName(name: string): string {
+  let out = ''
+  for (let i = 0; i < name.length && i < 60; i++) {
+    const ch = name.charAt(i)
+    const code = name.charCodeAt(i)
+    const ok = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code >= 0x4E00
+    out = out + (ok ? ch : '_')
+  }
+  return out
+}

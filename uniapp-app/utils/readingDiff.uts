@@ -1,5 +1,6 @@
 import {
   DiffToken,
+  DiffOpType,
   ReadingDiffResult,
   PendingReadingError,
   ArticleLang
@@ -9,6 +10,11 @@ type BilingualToken = {
   raw: string
   norm: string
   isEn: boolean
+}
+
+export type ReadingCounts = {
+  cjk: number
+  en: number
 }
 
 export function isCjkChar(ch: string): boolean {
@@ -92,20 +98,39 @@ export function splitSentences(text: string): Array<string> {
   return result
 }
 
+function replaceAllText(src: string, from: string, to: string): string {
+  if (src.indexOf(from) < 0) return src
+  return src.split(from).join(to)
+}
+
+/**
+ * 课本文本常用弯引号（it’s、‘hello’）和不换行连字符：先统一成直引号和普通连字符，
+ * 否则会被判成读错（规格第 6 节第 1 条）。
+ */
+export function normalizeQuoteChars(text: string): string {
+  let out = replaceAllText(text, String.fromCharCode(0x2019), "'")
+  out = replaceAllText(out, String.fromCharCode(0x2018), "'")
+  out = replaceAllText(out, String.fromCharCode(0x201B), "'")
+  out = replaceAllText(out, String.fromCharCode(0x2011), '-')
+  out = replaceAllText(out, String.fromCharCode(0x2010), '-')
+  return out
+}
+
 export function tokenizeBilingual(text: string): Array<BilingualToken> {
+  const normalized = normalizeQuoteChars(text)
   const tokens: Array<BilingualToken> = []
   let i = 0
-  while (i < text.length) {
-    const ch = text.charAt(i)
+  while (i < normalized.length) {
+    const ch = normalized.charAt(i)
     if (isCjkChar(ch)) {
       tokens.push({ raw: ch, norm: ch, isEn: false })
       i++
     } else if (isWordChar(ch) && ch != '-') {
       let j = i
-      while (j < text.length && isWordChar(text.charAt(j))) {
+      while (j < normalized.length && isWordChar(normalized.charAt(j))) {
         j++
       }
-      let word = text.substring(i, j)
+      let word = normalized.substring(i, j)
       while (word.startsWith("'") || word.startsWith('-')) {
         word = word.substring(1)
       }
@@ -123,7 +148,222 @@ export function tokenizeBilingual(text: string): Array<BilingualToken> {
   return tokens
 }
 
-export function computeReadingDiff(expectedText: string, actualText: string): ReadingDiffResult {
+export function countTokens(text: string): number {
+  return tokenizeBilingual(text).length
+}
+
+/** @returns 汉字数与英文/数字词数，用于估算朗读负荷 */
+export function readingCounts(text: string): ReadingCounts {
+  let cjk = 0
+  let en = 0
+  const toks = tokenizeBilingual(text)
+  for (let i = 0; i < toks.length; i++) {
+    if (toks[i].isEn) {
+      en++
+    } else {
+      cjk++
+    }
+  }
+  return { cjk, en }
+}
+
+/** 一个归一化 token 及其出现次数 */
+export type TokenCountEntry = {
+  norm: string
+  count: number
+}
+
+/** 归一化 token -> 出现次数（按首次出现的顺序），用于把一段转写文本归位到最匹配的朗读段 */
+export function tokenNormCounts(text: string): Array<TokenCountEntry> {
+  const counts: Array<TokenCountEntry> = []
+  const toks = tokenizeBilingual(text)
+  for (let i = 0; i < toks.length; i++) {
+    const key = toks[i].norm
+    let found = false
+    for (let k = 0; k < counts.length; k++) {
+      if (counts[k].norm == key) {
+        counts[k].count++
+        found = true
+        break
+      }
+    }
+    if (!found) counts.push({ norm: key, count: 1 })
+  }
+  return counts
+}
+
+// ------------------------------ 同音字容错 ------------------------------
+
+/**
+ * 古诗文多音字与常见易混同音字的读音表（无声调小写音节）。
+ * Android/iOS 端还能调用系统 ICU 覆盖全部汉字；uni-app x 没有可用的汉字转拼音能力，
+ * 所以这里只收录内置表里的字（含《岳阳楼记》等古文多音字与高频 ASR 混淆组）。
+ */
+function buildExtraReadings(): Map<string, Array<string>> {
+  const m = new Map<string, Array<string>>()
+  addReading(m, '雹', ['bao'])
+  addReading(m, '暴', ['bao', 'pu'])
+  addReading(m, '薄', ['bao', 'bo'])
+  addReading(m, '包', ['bao'])
+  addReading(m, '宝', ['bao'])
+  addReading(m, '保', ['bao'])
+  addReading(m, '报', ['bao'])
+  addReading(m, '抱', ['bao'])
+  addReading(m, '爆', ['bao'])
+  addReading(m, '饱', ['bao'])
+  addReading(m, '胞', ['bao'])
+  addReading(m, '褒', ['bao'])
+  addReading(m, '瀑', ['pu', 'bao'])
+  addReading(m, '汤', ['tang', 'shang'])
+  addReading(m, '商', ['shang'])
+  addReading(m, '殇', ['shang'])
+  addReading(m, '伤', ['shang'])
+  addReading(m, '予', ['yu'])
+  addReading(m, '于', ['yu'])
+  addReading(m, '余', ['yu'])
+  addReading(m, '与', ['yu'])
+  addReading(m, '雨', ['yu'])
+  addReading(m, '语', ['yu'])
+  addReading(m, '夫', ['fu'])
+  addReading(m, '扶', ['fu'])
+  addReading(m, '朝', ['zhao', 'chao'])
+  addReading(m, '招', ['zhao'])
+  addReading(m, '晖', ['hui'])
+  addReading(m, '辉', ['hui'])
+  addReading(m, '挥', ['hui'])
+  addReading(m, '阴', ['yin'])
+  addReading(m, '音', ['yin'])
+  addReading(m, '因', ['yin'])
+  addReading(m, '阳', ['yang'])
+  addReading(m, '荡', ['dang'])
+  addReading(m, '说', ['shuo', 'yue'])
+  addReading(m, '悦', ['yue'])
+  addReading(m, '乐', ['le', 'yue', 'yao'])
+  addReading(m, '要', ['yao'])
+  addReading(m, '重', ['zhong', 'chong'])
+  addReading(m, '崇', ['chong'])
+  addReading(m, '长', ['chang', 'zhang'])
+  addReading(m, '掌', ['zhang'])
+  addReading(m, '少', ['shao'])
+  addReading(m, '邵', ['shao'])
+  addReading(m, '扁', ['bian', 'pian'])
+  addReading(m, '篇', ['pian'])
+  addReading(m, '偏', ['pian'])
+  addReading(m, '属', ['shu', 'zhu'])
+  addReading(m, '嘱', ['zhu'])
+  addReading(m, '数', ['shu', 'shuo'])
+  addReading(m, '见', ['jian', 'xian'])
+  addReading(m, '现', ['xian'])
+  addReading(m, '衔', ['xian'])
+  addReading(m, '咸', ['xian'])
+  addReading(m, '龟', ['gui', 'jun'])
+  addReading(m, '军', ['jun'])
+  addReading(m, '行', ['xing', 'hang'])
+  addReading(m, '还', ['hai', 'huan'])
+  addReading(m, '藏', ['cang', 'zang'])
+  addReading(m, '传', ['chuan', 'zhuan'])
+  addReading(m, '转', ['zhuan'])
+  addReading(m, '间', ['jian'])
+  addReading(m, '好', ['hao'])
+  addReading(m, '冠', ['guan'])
+  addReading(m, '观', ['guan'])
+  addReading(m, '官', ['guan'])
+  addReading(m, '关', ['guan'])
+  addReading(m, '涯', ['ya'])
+  addReading(m, '崖', ['ya'])
+  addReading(m, '备', ['bei'])
+  addReading(m, '倍', ['bei'])
+  addReading(m, '背', ['bei'])
+  addReading(m, '被', ['bei'])
+  addReading(m, '矣', ['yi'])
+  addReading(m, '以', ['yi'])
+  addReading(m, '已', ['yi'])
+  addReading(m, '意', ['yi'])
+  addReading(m, '义', ['yi'])
+  addReading(m, '亦', ['yi'])
+  addReading(m, '易', ['yi'])
+  addReading(m, '述', ['shu'])
+  addReading(m, '树', ['shu'])
+  addReading(m, '书', ['shu'])
+  addReading(m, '胜', ['sheng'])
+  addReading(m, '盛', ['sheng', 'cheng'])
+  addReading(m, '圣', ['sheng'])
+  addReading(m, '状', ['zhuang'])
+  addReading(m, '壮', ['zhuang'])
+  addReading(m, '撞', ['zhuang'])
+  addReading(m, '庭', ['ting'])
+  addReading(m, '亭', ['ting'])
+  addReading(m, '停', ['ting'])
+  addReading(m, '的', ['de', 'di'])
+  addReading(m, '地', ['di', 'de'])
+  addReading(m, '得', ['de', 'dei'])
+  addReading(m, '着', ['zhe', 'zhuo', 'zhao'])
+  addReading(m, '了', ['le', 'liao'])
+  addReading(m, '在', ['zai'])
+  addReading(m, '再', ['zai'])
+  addReading(m, '做', ['zuo'])
+  addReading(m, '作', ['zuo'])
+  addReading(m, '座', ['zuo'])
+  addReading(m, '坐', ['zuo'])
+  addReading(m, '像', ['xiang'])
+  addReading(m, '象', ['xiang'])
+  addReading(m, '向', ['xiang'])
+  addReading(m, '相', ['xiang'])
+  addReading(m, '它', ['ta'])
+  addReading(m, '他', ['ta'])
+  addReading(m, '她', ['ta'])
+  addReading(m, '哪', ['na'])
+  addReading(m, '那', ['na'])
+  return m
+}
+
+function addReading(m: Map<string, Array<string>>, ch: string, readings: Array<string>): void {
+  m.set(ch, readings)
+}
+
+let extraReadings: Map<string, Array<string>> | null = null
+
+function readingsOf(ch: string): Array<string> {
+  if (extraReadings == null) {
+    extraReadings = buildExtraReadings()
+  }
+  const got = extraReadings!.get(ch)
+  return got == null ? [] : got
+}
+
+/** 两个单字汉字是否共享同一拼音音节（忽略声调），用于容错识别服务的同音字偏差 */
+export function isHomophoneChar(a: string, b: string): boolean {
+  if (a == b) return true
+  if (!isCjkChar(a) || !isCjkChar(b)) return false
+  const sa = readingsOf(a)
+  if (sa.length == 0) return false
+  const sb = readingsOf(b)
+  if (sb.length == 0) return false
+  for (let i = 0; i < sa.length; i++) {
+    for (let j = 0; j < sb.length; j++) {
+      if (sa[i] == sb[j]) return true
+    }
+  }
+  return false
+}
+
+function isHomophoneToken(expTok: BilingualToken, actTok: BilingualToken): boolean {
+  if (expTok.isEn || actTok.isEn) return false
+  if (expTok.norm.length != 1 || actTok.norm.length != 1) return false
+  return isHomophoneChar(expTok.norm, actTok.norm)
+}
+
+// ------------------------------ 比对 ------------------------------
+
+/**
+ * 中英文混合比对（最长公共子序列）。
+ * 精确字匹配权重 100、同音字容错匹配权重 99，确保精确匹配始终优先于同音匹配。
+ */
+export function computeReadingDiff(
+  expectedText: string,
+  actualText: string,
+  homophoneTolerance: boolean = false
+): ReadingDiffResult {
   const exp = tokenizeBilingual(expectedText)
   const act = tokenizeBilingual(actualText)
   const m = exp.length
@@ -140,11 +380,16 @@ export function computeReadingDiff(expectedText: string, actualText: string): Re
 
   for (let i = m - 1; i >= 0; i--) {
     for (let j = n - 1; j >= 0; j--) {
+      const skipBest = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1]
+      let best = skipBest
       if (exp[i].norm == act[j].norm) {
-        dp[i][j] = dp[i + 1][j + 1] + 1
-      } else {
-        dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1]
+        const candidate = dp[i + 1][j + 1] + 100
+        if (candidate > best) best = candidate
+      } else if (homophoneTolerance && isHomophoneToken(exp[i], act[j])) {
+        const candidate = dp[i + 1][j + 1] + 99
+        if (candidate > best) best = candidate
       }
+      dp[i][j] = best
     }
   }
 
@@ -152,8 +397,14 @@ export function computeReadingDiff(expectedText: string, actualText: string): Re
   let i = 0
   let j = 0
   while (i < m && j < n) {
-    if (exp[i].norm == act[j].norm) {
+    const isExact = exp[i].norm == act[j].norm
+    const isHomo = !isExact && homophoneTolerance && isHomophoneToken(exp[i], act[j])
+    if (isExact && dp[i][j] == dp[i + 1][j + 1] + 100) {
       rawOps.push({ type: 'OK', expected: exp[i].raw, actual: act[j].raw, isEn: exp[i].isEn })
+      i++
+      j++
+    } else if (isHomo && dp[i][j] == dp[i + 1][j + 1] + 99) {
+      rawOps.push({ type: 'HOMOPHONE', expected: exp[i].raw, actual: act[j].raw, isEn: exp[i].isEn })
       i++
       j++
     } else if (dp[i + 1][j] >= dp[i][j + 1]) {
@@ -173,18 +424,18 @@ export function computeReadingDiff(expectedText: string, actualText: string): Re
     j++
   }
 
-  // Pair contiguous MISS / EXTRA runs between OK anchors cleanly into SUB tokens
+  // 把夹在正确字之间的「漏读 / 多读」成对归并为「读错」，其余保留
   const ops: Array<DiffToken> = []
   let k = 0
   while (k < rawOps.length) {
-    if (rawOps[k].type == 'OK') {
+    if (rawOps[k].type == 'OK' || rawOps[k].type == 'HOMOPHONE') {
       ops.push(rawOps[k])
       k++
       continue
     }
     const misses: Array<DiffToken> = []
     const extras: Array<DiffToken> = []
-    while (k < rawOps.length && rawOps[k].type != 'OK') {
+    while (k < rawOps.length && rawOps[k].type != 'OK' && rawOps[k].type != 'HOMOPHONE') {
       if (rawOps[k].type == 'MISS') {
         misses.push(rawOps[k])
       } else {
@@ -210,13 +461,17 @@ export function computeReadingDiff(expectedText: string, actualText: string): Re
   }
 
   let ok = 0
+  let homophone = 0
   let miss = 0
   let sub = 0
   let extra = 0
   for (let idx = 0; idx < ops.length; idx++) {
     const t = ops[idx].type
     if (t == 'OK') ok++
-    else if (t == 'MISS') miss++
+    else if (t == 'HOMOPHONE') {
+      ok++
+      homophone++
+    } else if (t == 'MISS') miss++
     else if (t == 'SUB') sub++
     else extra++
   }
@@ -226,7 +481,8 @@ export function computeReadingDiff(expectedText: string, actualText: string): Re
   if (accuracy < 0) accuracy = 0
   if (accuracy > 100) accuracy = 100
 
-  const completeness = m == 0 ? 100 : Math.round(((ok + sub) * 100) / m)
+  let completeness = m == 0 ? 100 : Math.round(((ok + sub) * 100) / m)
+  if (completeness > 100) completeness = 100
 
   return {
     ops,
@@ -236,7 +492,8 @@ export function computeReadingDiff(expectedText: string, actualText: string): Re
     extra,
     totalExpected: m,
     accuracy,
-    completeness
+    completeness,
+    homophone
   }
 }
 
@@ -266,18 +523,67 @@ export function summarizeDiffErrors(diff: ReadingDiffResult, maxItems: number): 
   return head
 }
 
+export type DiffRun = {
+  text: string
+  /** ok | homo | miss | sub | extra | plain（从原文抄回来的标点、空格、换行） */
+  kind: string
+}
+
+/**
+ * 逐字对照的片段序列。分词时标点和换行被丢掉了，直接把词拼起来会变成「床前明月光疑是地上霜」，
+ * 所以传入 sourceText（原文）时，按顺序把每个词前面的标点、空格、换行原样抄回来，读起来和原文一样；
+ * 没有原文可抄时保持原来的做法：英文词之间补一个空格，汉字之间不加。
+ * 与 Android 的 buildDiffAnnotatedString(diff, sourceText)、iOS 的 RcText.diffAttributed(_:source:) 同一条规则。
+ * 界面层把片段按 kind 套样式依次输出；换行就留在片段文字里，由 text 组件原样显示。
+ */
+export function buildDiffRuns(diff: ReadingDiffResult, sourceText: string | null = null): Array<DiffRun> {
+  const src = sourceText == null ? '' : sourceText
+  const out: Array<DiffRun> = []
+  let cursor = 0
+  for (let i = 0; i < diff.ops.length; i++) {
+    const op = diff.ops[i]
+    if (src.length > 0 && op.expected.length > 0) {
+      const idx = src.indexOf(op.expected, cursor)
+      if (idx >= 0) {
+        if (idx > cursor) {
+          out.push({ text: src.substring(cursor, idx), kind: 'plain' })
+        }
+        cursor = idx + op.expected.length
+      }
+    }
+    const sp = op.isEn && src.length == 0 ? ' ' : ''
+    if (op.type == 'OK') {
+      out.push({ text: op.expected + sp, kind: 'ok' })
+    } else if (op.type == 'HOMOPHONE') {
+      out.push({ text: `${op.expected}(≈${op.actual})${sp}`, kind: 'homo' })
+    } else if (op.type == 'MISS') {
+      out.push({ text: op.expected + sp, kind: 'miss' })
+    } else if (op.type == 'SUB') {
+      out.push({ text: `${op.expected}→${op.actual}${sp}`, kind: 'sub' })
+    } else {
+      out.push({ text: `+${op.actual}${sp}`, kind: 'extra' })
+    }
+  }
+  // 最后一个词后面的标点、换行也原样保留
+  if (cursor < src.length) {
+    out.push({ text: src.substring(cursor), kind: 'plain' })
+  }
+  return out
+}
+
 export function detectErrorSentences(
   expectedText: string,
   actualText: string,
   pageIndex: number,
-  sentenceOffset: number
+  sentenceOffset: number,
+  homophoneTolerance: boolean = false
 ): Array<PendingReadingError> {
   const sentences = splitSentences(expectedText)
   if (sentences.length == 0) {
     return []
   }
 
-  const diff = computeReadingDiff(expectedText, actualText)
+  const diff = computeReadingDiff(expectedText, actualText, homophoneTolerance)
   const tokenSentMap: Array<number> = []
   for (let sIdx = 0; sIdx < sentences.length; sIdx++) {
     const toks = tokenizeBilingual(sentences[sIdx])
@@ -297,7 +603,7 @@ export function detectErrorSentences(
     const op = diff.ops[idx]
     const safeCursor = expCursor <= maxCursor ? expCursor : maxCursor
     const sIdx = tokenSentMap.length > 0 ? tokenSentMap[safeCursor] : 0
-    if (op.type == 'OK') {
+    if (op.type == 'OK' || op.type == 'HOMOPHONE') {
       expCursor++
     } else if (op.type == 'MISS') {
       errDetails[sIdx].push(`漏读「${op.expected}」`)
@@ -329,7 +635,8 @@ export function detectErrorSentences(
         summary,
         resolved: false,
         lastVerifyAccuracy: 0,
-        lastRecognizedText: ''
+        lastRecognizedText: '',
+        lastAudioPath: ''
       })
     }
   }

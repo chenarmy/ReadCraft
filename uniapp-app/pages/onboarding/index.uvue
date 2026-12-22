@@ -1,0 +1,216 @@
+<template>
+  <view class="page" :style="{ paddingTop: statusBarHeight + 'px' }">
+    <view class="content">
+      <view class="top-space" />
+
+      <!-- 步骤圆点 -->
+      <view class="dots">
+        <view v-for="i in 3" :key="i" class="dot" :class="step >= i - 1 ? 'dot-on' : ''" />
+      </view>
+
+      <!-- 插画：一本翻开的书 + 一道荧光笔（用色块拼出来，与文字保持 36 的距离） -->
+      <view class="art">
+        <view class="art-cover">
+          <view class="art-pages">
+            <view class="art-page">
+              <view class="art-line art-hl" />
+              <view class="art-line" />
+              <view class="art-line" />
+              <view class="art-line" />
+            </view>
+            <view class="art-page">
+              <view class="art-line" />
+              <view class="art-line" />
+              <view class="art-line" />
+              <view class="art-line" />
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <text class="title">{{ titleText }}</text>
+      <text class="body-text">{{ bodyText }}</text>
+
+      <view class="bottom-space" />
+
+      <!-- 步骤 0 -->
+      <template v-if="step == 0">
+        <AppButton label="我是家长，先设置" kind="primary" size="17" @click="step = 1" />
+        <view class="btn-gap" />
+        <AppButton label="直接开始" kind="outline" size="17" @click="finish" />
+      </template>
+      <!-- 步骤 1 -->
+      <template v-else-if="step == 1">
+        <AppButton label="去配置" kind="primary" size="17" @click="goSettings" />
+        <view class="btn-gap" />
+        <AppButton label="先跳过" kind="outline" size="17" @click="step = 2" />
+      </template>
+      <!-- 步骤 2 -->
+      <template v-else>
+        <AppButton label="去背诵库选一篇" kind="primary" size="17" @click="goLibrary" />
+        <view class="btn-gap" />
+        <AppButton label="完成" kind="outline" size="17" @click="finish" />
+      </template>
+    </view>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed } from 'vue'
+import { onShow, onUnload, onBackPress } from '@dcloudio/uni-app'
+import AppButton from '@/components/AppButton.uvue'
+import { markOnboardingDone } from '@/services/storage.uts'
+import { markOnboardingSettingsVisited, consumeOnboardingSettingsVisited } from '@/services/appState.uts'
+
+/**
+ * 首次启动引导（只在全新安装时出现）：
+ * ① 这是什么 → ②（家长）配好识别服务，可跳过 → ③ 去背诵库选第一篇。
+ * 任一出口都把 onboardingDone 置为 true。
+ */
+const step = ref<number>(0)
+const statusBarHeight = ref<number>(0)
+try {
+  const info = uni.getSystemInfoSync()
+  statusBarHeight.value = info.statusBarHeight > 0 ? info.statusBarHeight : 0
+} catch (e) {}
+
+const titleText = computed((): string => {
+  if (step.value == 1) return '先配好识别服务'
+  if (step.value == 2) return '选一篇试试'
+  return '读伴'
+})
+
+const bodyText = computed((): string => {
+  if (step.value == 1) return '听录音挑错、认照片里的字，要用 DeepSeek 的识别服务，需要一个 API Key。现在配，或者以后在右上角的「家长中心」里配。'
+  if (step.value == 2) return '背诵库里有小学到高中的古诗文和英语名篇。选一篇，孩子就可以开始背了。'
+  return '孩子对着手机背，哪里读错当场标出来，家长看一眼结果就行。'
+})
+
+onShow(() => {
+  // 从家长中心回来：从第 2 步继续
+  if (step.value == 1 && consumeOnboardingSettingsVisited()) {
+    step.value = 2
+  }
+})
+
+onUnload(() => {
+  markOnboardingDone()
+})
+
+onBackPress(() => {
+  markOnboardingDone()
+  return false
+})
+
+function finish(): void {
+  markOnboardingDone()
+  uni.navigateBack({
+    fail: () => {
+      uni.switchTab({ url: '/pages/reading/index' })
+    }
+  })
+}
+
+function goSettings(): void {
+  markOnboardingSettingsVisited()
+  uni.navigateTo({ url: '/pages/settings/index?from=onboarding' })
+}
+
+function goLibrary(): void {
+  markOnboardingDone()
+  uni.redirectTo({ url: '/pages/reading/library?pick=1' })
+}
+</script>
+
+<style>
+.page {
+  flex: 1;
+  background-color: #F4EEE3;
+}
+.content {
+  flex: 1;
+  padding-left: 28px;
+  padding-right: 28px;
+  padding-bottom: 32px;
+}
+.top-space {
+  flex: 1;
+}
+.bottom-space {
+  flex: 1;
+}
+.dots {
+  flex-direction: row;
+  align-items: center;
+}
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  background-color: #D6C9B6;
+  margin-right: 6px;
+}
+.dot-on {
+  width: 24px;
+  background-color: #E2551B;
+}
+
+/* 插画 */
+.art {
+  align-items: center;
+  margin-top: 36px;
+  margin-bottom: 36px;
+}
+.art-cover {
+  width: 200px;
+  height: 150px;
+  border-radius: 16px;
+  background-color: #E2551B;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 18px;
+  padding-bottom: 18px;
+  justify-content: center;
+}
+.art-pages {
+  flex-direction: row;
+}
+.art-page {
+  flex: 1;
+  background-color: #FFFDF8;
+  border-radius: 6px;
+  padding-left: 10px;
+  padding-right: 10px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  margin-left: 4px;
+  margin-right: 4px;
+}
+.art-line {
+  height: 6px;
+  border-radius: 3px;
+  background-color: #D6C9B6;
+  margin-top: 10px;
+  margin-bottom: 10px;
+}
+.art-hl {
+  background-color: #FFE066;
+}
+
+.title {
+  font-size: 30px;
+  font-weight: 700;
+  color: #2B2520;
+  line-height: 40px;
+  font-family: 'Kaiti SC', 'STKaiti', 'KaiTi', '楷体', 'Songti SC', 'SimSun', serif;
+}
+.body-text {
+  font-size: 17px;
+  color: #6E645B;
+  line-height: 28px;
+  margin-top: 16px;
+}
+.btn-gap {
+  height: 12px;
+}
+</style>

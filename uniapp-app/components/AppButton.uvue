@@ -1,0 +1,118 @@
+<template>
+  <view
+    class="btn"
+    :class="[kindClass, block ? 'btn-block' : '']"
+    @click="handleClick"
+  >
+    <ArcoIcon v-if="icon.length > 0" :name="icon" :tone="iconTone" :size="iconSize" />
+    <text
+      v-if="label.length > 0"
+      class="btn-text"
+      :class="kindTextClass"
+      :style="{ fontSize: size + 'px', marginLeft: icon.length > 0 ? '6px' : '0px' }"
+    >{{ label }}</text>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { computed } from 'vue'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+
+/**
+ * 统一按钮：primary（朱砂橙实心）/ soft（浅橙底）/ outline（描边）/ ghost（无底色）
+ * 文字左右留 16 以上、上下 12 以上，可点区域不小于 44（规格 7.1）
+ */
+const props = withDefaults(defineProps<{
+  label?: string
+  kind?: string
+  size?: number
+  icon?: string
+  disabled?: boolean
+  block?: boolean
+}>(), {
+  label: '',
+  kind: 'primary',
+  size: 15,
+  icon: '',
+  disabled: false,
+  block: true
+})
+
+const emit = defineEmits<{
+  (e: 'click'): void
+}>()
+
+const kindClass = computed((): string => {
+  const base = props.kind == 'soft' ? 'btn-soft' : (props.kind == 'outline' ? 'btn-outline' : (props.kind == 'ghost' ? 'btn-ghost' : 'btn-primary'))
+  return props.disabled ? base + ' btn-disabled' : base
+})
+
+const kindTextClass = computed((): string => {
+  if (props.kind == 'soft') return 'text-accent'
+  if (props.kind == 'outline') return 'text-ink'
+  if (props.kind == 'ghost') return 'text-ink2'
+  return 'text-white'
+})
+
+const iconTone = computed((): string => {
+  if (props.kind == 'soft') return 'accent'
+  if (props.kind == 'outline') return 'ink'
+  if (props.kind == 'ghost') return 'ink2'
+  return 'white'
+})
+
+const iconSize = computed((): number => {
+  // 模板里写成 size="15" 时传进来是字符串，直接 + 3 会变成 "153"（图标被放大到 153px），必须先转成数字
+  const base = Number(props.size)
+  return Math.round((Number.isFinite(base) ? base : 15) + 3)
+})
+
+function handleClick(): void {
+  if (props.disabled) return
+  emit('click')
+}
+</script>
+
+<style>
+.btn {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  min-height: 44px;
+  box-sizing: border-box;
+}
+.btn-primary {
+  background-color: #E2551B;
+}
+.btn-soft {
+  background-color: #FCE7D8;
+}
+.btn-outline {
+  background-color: #FFFDF8;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #D6C9B6;
+}
+.btn-ghost {
+  background-color: rgba(255, 253, 248, 0);
+}
+.btn-disabled {
+  opacity: 0.5;
+}
+.btn-block {
+  align-self: stretch;
+}
+.btn-text {
+  font-weight: 600;
+  line-height: 1.3;
+}
+.text-white { color: #FFFFFF; }
+.text-accent { color: #C9480F; }
+.text-ink { color: #2B2520; }
+.text-ink2 { color: #6E645B; }
+</style>

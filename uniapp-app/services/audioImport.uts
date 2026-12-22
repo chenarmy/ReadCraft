@@ -1,0 +1,111 @@
+import { decodeWavTo16k, resamplePcm, encodeWav, SAMPLE_RATE, MAX_IMPORT_SECONDS } from '@/utils/wavChunker.uts'
+import { readFileBytes, writeTempFile, deleteFileQuietly, safeFileName } from '@/utils/platform.uts'
+
+/**
+ * 音频文件导入：把用户选的音频（wav / mp3 / m4a / aac …）转成识别服务需要的 16kHz 单声道 WAV。
+ * - WAV：两端都能直接解析（纯 UTS 读文件头 + 重采样，见 utils/wavChunker.uts）
+ * - 压缩格式：Web 端用浏览器的 Web Audio（decodeAudioData）解码；
+ *   App 端需要原生解码能力，见下方 decodeCompressedAudioNative 的说明。
+ */
+
+export type DecodedAudio = {
+  /** 可以直接上传的 WAV 路径 */
+  path: string
+  durationSec: number
+  truncated: boolean
+}
+
+export const NATIVE_DECODE_UNSUPPORTED = 'App 端暂时只能导入 WAV 格式的音频；mp3、m4a 等请先在手机上转成 WAV，或者用网页版转写'
+
+export function decodeAudioFileToWav(filePath: string, fileName: string): Promise<DecodedAudio> {
+  const stamp = Date.now()
+  const baseName = safeFileName(fileName.length > 0 ? fileName : 'audio')
+  return readFileBytes(filePath).then((raw: ArrayBuffer): Promise<DecodedAudio> => {
+    const fromWav = decodeWavTo16k(raw, MAX_IMPORT_SECONDS)
+    if (fromWav != null) {
+      return writeTempFile(fromWav.wav, `import_${baseName}_${stamp}.wav`).then((path: string): DecodedAudio => {
+        return {
+          path,
+          durationSec: Math.round(fromWav.durationMs / 1000),
+          truncated: fromWav.truncated
+        }
+      })
+    }
+    // #ifdef WEB
+    return decodeCompressedAudioWeb(raw, `import_${baseName}_${stamp}.wav`)
+    // #endif
+    // #ifdef APP-ANDROID
+    return decodeCompressedAudioNative(filePath, `import_${baseName}_${stamp}.wav`)
+    // #endif
+  })
+}
+
+// #ifdef WEB
+/** 网页端：用 Web Audio 解码任意浏览器支持的音频格式，再混成单声道并重采样到 16k */
+function decodeCompressedAudioWeb(raw: ArrayBuffer, outName: string): Promise<DecodedAudio> {
+  return new Promise<DecodedAudio>((resolve, reject) => {
+    const ctx = new AudioContext()
+    ctx.decodeAudioData(raw).then((audio: AudioBuffer) => {
+      const frames = audio.length
+      const channels = audio.numberOfChannels
+      const srcRate = audio.sampleRate
+      const mono = new Int16Array(frames)
+      for (let i = 0; i < frames; i++) {
+        let sum = 0
+        for (let ch = 0; ch < channels; ch++) {
+          const v = Math.round(audio.getChannelData(ch)[i] * 32767)
+          sum += v > 32767 ? 32767 : (v < -32768 ? -32768 : v)
+        }
+        mono[i] = Math.round(sum / channels)
+      }
+      ctx.close().catch(() => {})
+      const samples = resamplePcm(mono, srcRate, SAMPLE_RATE)
+      const maxSamples = MAX_IMPORT_SECONDS * SAMPLE_RATE
+      const truncated = samples.length > maxSamples
+      const finalSamples = truncated ? samples.slice(0, maxSamples) : samples
+      const wav = encodeWav(finalSamples, SAMPLE_RATE)
+      const url = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }))
+      resolve({
+        path: url,
+        durationSec: Math.round(finalSamples.length / SAMPLE_RATE),
+        truncated
+      })
+    }).catch(() => {
+      ctx.close().catch(() => {})
+      reject(new Error('这段音频放不出来，请换一个文件试试'))
+    })
+  })
+}
+// #endif
+
+// #ifdef APP-ANDROID
+/**
+ * 【占位函数】App 端解码压缩音频（mp3 / m4a / aac / amr / ogg）。
+ *
+ * 现状：uni-app x 没有跨平台的音频解码 API，WAV 之外的格式要靠原生能力：
+ *   Android：UTS 里调用 android.media.MediaExtractor + android.media.MediaCodec，
+ *            循环 dequeueInputBuffer / dequeueOutputBuffer 把 PCM 取出来，再交给
+ *            utils/wavChunker.uts 的 resamplePcm 重采样到 16k（Android 原生版的
+ *            AudioFileDecoder.kt / PcmResampler.kt 就是这套逻辑，可以直接照着翻译）；
+ *   iOS：AVAudioFile 读成 PCM 后同样交给 resamplePcm。
+ * 这次没有做的原因：命令行只能把工程编译到 Web 检查语法，编不了 App 端，
+ *   UTS 调用 MediaCodec 的 ByteBuffer / ShortBuffer 写法无法验证，贸然写进去
+ *   有让整个 App 编译失败的风险，所以先留一个明确报错的占位，不阻断其余流程。
+ * 需要补的：真机或云打包环境 + 在 UTS 里验证 MediaCodec 的缓冲区读写写法。
+ */
+function decodeCompressedAudioNative(filePath: string, outName: string): Promise<DecodedAudio> {
+  return new Promise<DecodedAudio>((resolve, reject) => {
+    // TODO(native-audio-decode): 用 MediaExtractor/MediaCodec 解码 filePath，
+    // 得到 Int16Array 单声道采样后：
+    //   const samples = resamplePcm(pcm, srcRate, SAMPLE_RATE)
+    //   const wav = encodeWav(samples, SAMPLE_RATE)
+    //   writeTempFile(wav, outName).then(path => resolve({ path, durationSec, truncated }))
+    reject(new Error(NATIVE_DECODE_UNSUPPORTED))
+  })
+}
+// #endif
+
+/** 转写完成后删掉中间文件 */
+export function discardDecodedAudio(path: string): void {
+  deleteFileQuietly(path)
+}

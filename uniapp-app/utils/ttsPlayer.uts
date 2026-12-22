@@ -1,7 +1,12 @@
 /**
- * 跨端 TTS 标准发音播放器（uni-app x）
- * 支持中英文自动切换、常速/慢速、单次或循环反复播放
+ * 示范读音播放器（uni-app x）
+ * 1) 优先用 DeepSeek 真人语音（settings.ttsMode != 'system' 且填了 API Key），慢速时用不变调的播放速度；
+ * 2) 没填 Key、网络不通时自动回退到系统朗读，并修正古文多音字（如「浩浩汤汤」读 shāng）。
+ * 支持中英文自动切换、常速/慢速、单次或循环播放。
  */
+
+import { AppSettings } from '@/types/models.uts'
+import { synthesizeSpeechWithDeepSeek } from '@/services/aiClient.uts'
 
 // #ifdef APP-ANDROID
 import TextToSpeech from 'android.speech.tts.TextToSpeech'
@@ -9,18 +14,66 @@ import UtteranceProgressListener from 'android.speech.tts.UtteranceProgressListe
 import Locale from 'java.util.Locale'
 // #endif
 
+export type TtsStateCallback = (activeKey: string, loading: boolean) => void
+
 let currentKey: string = ''
 let currentText: string = ''
 let currentLang: string = 'ZH'
 let currentSlow: boolean = false
 let currentLoop: boolean = false
 let replayTimerId: number = -1
-let stateCallback: ((key: string) => void) | null = null
+let stateCallback: TtsStateCallback | null = null
+let noticeCallback: ((message: string) => void) | null = null
+let requestSeq: number = 0
+let audioCtx: InnerAudioContext | null = null
+let audioPath: string = ''
 
 // #ifdef APP-ANDROID
 let androidTts: TextToSpeech | null = null
 let androidTtsReady: boolean = false
 // #endif
+
+/** 古诗文与常见多音字朗读发音修正（只改送给朗读引擎的文字，不改界面上的原文） */
+const POLYPHONE_REPLACEMENTS: Array<string> = [
+  '浩浩汤汤', '浩浩商商',
+  '汤汤洪水', '商商洪水',
+  '予观夫', '于观扶',
+  '属予作文', '嘱于作文',
+  '朝晖夕阴', '招晖夕阴',
+  '薄暮冥冥', '博暮冥冥',
+  '一叶扁舟', '一叶篇舟',
+  '不亦说乎', '不亦悦乎',
+  '重岩叠嶂', '崇岩叠嶂',
+  '重峦叠嶂', '崇峦叠嶂',
+  '重湖叠巘', '崇湖叠巘',
+  '数风流人物', '属风流人物',
+  '仁者乐山', '仁者要山',
+  '智者乐水', '智者要水',
+  '少长咸集', '邵掌咸集',
+  '风吹草低见牛羊', '风吹草低现牛羊',
+  '何时眼前突兀见此屋', '何时眼前突兀现此屋',
+  '才美不外见', '才美不外现',
+  '图穷匕见', '图穷匕现',
+  '一暴十寒', '一瀑十寒',
+  '悄怆幽邃', '巧怆幽邃',
+  '夫战，勇气也', '扶战，勇气也',
+  '朝晖', '招晖',
+  '若夫', '若扶',
+  '嗟夫', '嗟扶',
+  '扁舟', '篇舟',
+  '龟裂', '军裂'
+]
+
+export function normalizeForTts(text: string): string {
+  let result = text
+  for (let i = 0; i + 1 < POLYPHONE_REPLACEMENTS.length; i += 2) {
+    const origin = POLYPHONE_REPLACEMENTS[i]
+    if (result.indexOf(origin) >= 0) {
+      result = result.split(origin).join(POLYPHONE_REPLACEMENTS[i + 1])
+    }
+  }
+  return result
+}
 
 function clearReplayTimer(): void {
   if (replayTimerId != -1) {
@@ -29,17 +82,76 @@ function clearReplayTimer(): void {
   }
 }
 
-function notifyState(key: string): void {
+function notifyState(key: string, loading: boolean): void {
   if (stateCallback != null) {
-    stateCallback(key)
+    stateCallback!(key, loading)
+  }
+}
+
+function notifyNotice(message: string): void {
+  if (noticeCallback != null) {
+    noticeCallback!(message)
+  }
+}
+
+function releaseAudio(): void {
+  if (audioCtx != null) {
+    try {
+      audioCtx!.stop()
+      audioCtx!.destroy()
+    } catch (e) {}
+    audioCtx = null
+  }
+}
+
+function finishPlayback(): void {
+  releaseAudio()
+  currentKey = ''
+  notifyState('', false)
+}
+
+function playNeuralWav(seq: number, key: string, path: string): void {
+  releaseAudio()
+  try {
+    const ctx = uni.createInnerAudioContext()
+    audioCtx = ctx
+    audioPath = path
+    ctx.src = path
+    ctx.playbackRate = currentSlow ? 0.78 : 1.0
+    ctx.onEnded(() => {
+      if (seq != requestSeq || currentKey != key) return
+      if (currentLoop) {
+        scheduleReplay()
+      } else {
+        finishPlayback()
+      }
+    })
+    ctx.onError(() => {
+      if (seq != requestSeq || currentKey != key) return
+      notifyNotice('示范读音播放失败，已改用系统自带的声音')
+      speakWithSystem(key, currentText, currentLang, currentSlow)
+    })
+    ctx.play()
+    notifyState(key, false)
+  } catch (e) {
+    releaseAudio()
+    notifyNotice('示范读音播放失败，已改用系统朗读')
+    speakWithSystem(key, currentText, currentLang, currentSlow)
   }
 }
 
 function scheduleReplay(): void {
   clearReplayTimer()
+  const seq = requestSeq
+  const key = currentKey
+  const path = audioPath
   replayTimerId = setTimeout(() => {
     if (currentKey.length > 0 && currentLoop && currentText.length > 0) {
-      startInternalSpeak()
+      if (path.length > 0) {
+        playNeuralWav(seq, key, path)
+      } else {
+        startInternalSpeak()
+      }
     }
   }, 650)
 }
@@ -79,12 +191,12 @@ function startInternalSpeak(): void {
         scheduleReplay()
       } else {
         currentKey = ''
-        notifyState('')
+        notifyState('', false)
       }
     }
     u.onerror = () => {
       currentKey = ''
-      notifyState('')
+      notifyState('', false)
     }
     window.speechSynthesis.speak(u)
     return
@@ -98,48 +210,83 @@ function speakOnAndroid(): void {
   if (tts == null) return
   const locale = currentLang == 'EN' ? Locale.US : Locale.SIMPLIFIED_CHINESE
   tts.setLanguage(locale)
-  tts.setSpeechRate(currentSlow ? 0.72.toFloat() : 1.0.toFloat())
+  tts.setSpeechRate(currentSlow ? 0.72.toFloat() : 0.95.toFloat())
   const snapKey = currentKey
   tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-    override fun onStart(utteranceId: String?) {}
-    override fun onDone(utteranceId: String?) {
+    override fun onStart(utteranceId: string | null) {}
+    override fun onDone(utteranceId: string | null) {
       if (currentKey != snapKey) return
       if (currentLoop) {
         scheduleReplay()
       } else {
         currentKey = ''
-        notifyState('')
+        notifyState('', false)
       }
     }
-    override fun onError(utteranceId: String?) {
+    override fun onError(utteranceId: string | null) {
       currentKey = ''
-      notifyState('')
+      notifyState('', false)
     }
   })
   tts.speak(currentText, TextToSpeech.QUEUE_FLUSH, null, snapKey)
 }
 // #endif
 
+function speakWithSystem(key: string, spokenText: string, lang: string, slow: boolean): void {
+  releaseAudio()
+  audioPath = ''
+  currentKey = key
+  currentText = spokenText
+  currentLang = lang
+  currentSlow = slow
+  notifyState(key, false)
+  startInternalSpeak()
+}
+
+/**
+ * 朗读一段示范音。
+ * @param key 这一次朗读的标识，再点一次同一个 key 就是停止
+ * @param onState （正在播放的 key，是否还在加载真人语音）
+ */
 export function speakPronunciation(
   key: string,
   text: string,
   lang: string,
+  settings: AppSettings,
   slow: boolean,
   loop: boolean,
-  onState: (activeKey: string) => void
+  onState: TtsStateCallback,
+  onNotice: ((message: string) => void) | null
 ): void {
   const clean = text.trim()
   if (clean.length == 0) return
 
-  clearReplayTimer()
+  stopInternal(false)
+  const seq = requestSeq
+  const spokenText = normalizeForTts(clean)
+
   currentKey = key
-  currentText = clean
+  currentText = spokenText
   currentLang = lang
   currentSlow = slow
   currentLoop = loop
   stateCallback = onState
-  notifyState(key)
-  startInternalSpeak()
+  noticeCallback = onNotice
+
+  const useAiVoice = settings.ttsMode != 'system' && settings.deepseek.apiKey.trim().length > 0
+  if (useAiVoice) {
+    notifyState(key, true)
+    synthesizeSpeechWithDeepSeek(settings.deepseek, spokenText, settings.ttsVoice).then((path: string) => {
+      if (seq != requestSeq || currentKey != key) return
+      playNeuralWav(seq, key, path)
+    }).catch(() => {
+      if (seq != requestSeq || currentKey != key) return
+      notifyNotice('真人一样的声音暂时用不了，已改用系统自带的声音')
+      speakWithSystem(key, spokenText, lang, slow)
+    })
+  } else {
+    speakWithSystem(key, spokenText, lang, slow)
+  }
 }
 
 export function updatePronunciationLoop(loop: boolean): void {
@@ -149,13 +296,28 @@ export function updatePronunciationLoop(loop: boolean): void {
   }
 }
 
-export function stopPronunciation(): void {
+/** 播放中途切换快慢 */
+export function updatePronunciationSpeed(slow: boolean): void {
+  currentSlow = slow
+  if (audioCtx != null) {
+    try {
+      audioCtx!.playbackRate = slow ? 0.78 : 1.0
+    } catch (e) {}
+  }
+}
+
+function stopInternal(notify: boolean): void {
+  requestSeq++
   clearReplayTimer()
+  releaseAudio()
+  audioPath = ''
   currentKey = ''
   currentLoop = false
   // #ifdef APP-ANDROID
   if (androidTts != null) {
-    androidTts!.stop()
+    try {
+      androidTts!.stop()
+    } catch (e) {}
   }
   // #endif
   // #ifdef WEB
@@ -163,5 +325,16 @@ export function stopPronunciation(): void {
     window.speechSynthesis.cancel()
   }
   // #endif
-  notifyState('')
+  if (notify) {
+    notifyState('', false)
+  }
+}
+
+export function stopPronunciation(): void {
+  stopInternal(true)
+}
+
+/** 正在播放的 key（没有播放时为空串） */
+export function activePronunciationKey(): string {
+  return currentKey
 }

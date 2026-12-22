@@ -1,0 +1,417 @@
+import { ArticleItem, ArticleLang, LibraryItem, RecitationItem } from '@/types/models.uts'
+import { mergeSegmentsContent } from '@/utils/pagination.uts'
+
+/**
+ * 背诵库：内置包（古诗文 + 英语名篇）与自建文库共用同一套浏览、搜索与导入逻辑。
+ * 纯函数，不依赖平台 API，便于单元测试。规则与 Android/iOS 端的 RecitationLibrary 一致。
+ *
+ * 文本约定：段落/诗节之间空一行，诗节内的诗行用单个换行分隔。
+ */
+
+export const STAGE_PERSONAL = '我的文库'
+export const SOURCE_BUILT_IN = '背诵库'
+export const SOURCE_PERSONAL = '我的文库'
+export const SOURCE_AUDIO = '音频转写'
+
+export const BUILT_IN_STAGES: Array<string> = ['小学', '初中', '高中', '课外', '英语']
+const CN_NUM: Array<string> = ['一', '二', '三', '四', '五', '六', '七', '八', '九']
+
+export function stageLabel(stage: string): string {
+  return stage == '课外' ? '课外拓展' : stage
+}
+
+export function gradeOptions(stage: string): Array<number> {
+  const out: Array<number> = []
+  if (stage == '小学') {
+    for (let i = 1; i <= 6; i++) out.push(i)
+  } else if (stage == '初中') {
+    for (let i = 7; i <= 9; i++) out.push(i)
+  }
+  return out
+}
+
+export function gradeLabel(level: number): string {
+  if (level < 1 || level > CN_NUM.length) return ''
+  return `${CN_NUM[level - 1]}年级`
+}
+
+export function countChars(text: string): number {
+  let n = 0
+  for (let i = 0; i < text.length; i++) {
+    if (!isWhitespaceCode(text.charCodeAt(i))) n++
+  }
+  return n
+}
+
+/** 导入后文章的标签：学段 + 册次 / 英语难度 / 自建文库的分类 */
+export function tagOf(item: RecitationItem): string {
+  if (item.stage == STAGE_PERSONAL) {
+    return item.category.trim().length > 0 ? item.category : SOURCE_PERSONAL
+  }
+  if (item.stage == '课外') return '课外拓展'
+  if (item.stage == '英语') return '英语·' + (item.volume.trim().length > 0 ? item.volume : '名篇')
+  const parts: Array<string> = []
+  if (item.stage.trim().length > 0) parts.push(item.stage)
+  if (item.volume.trim().length > 0) parts.push(item.volume)
+  return parts.join('·')
+}
+
+/** 列表中显示的标题：中文篇目用《》并带作者，英语篇目为「标题 · 作者」，自建文库沿用用户填的标题 */
+export function displayTitle(item: RecitationItem, keyLinesOnly: boolean = false): string {
+  if (item.stage == STAGE_PERSONAL) return item.title
+  const hasAuthor = item.author.trim().length > 0
+  if (item.lang == 'EN') {
+    return item.title + (keyLinesOnly ? '（名句）' : '') + (hasAuthor ? ` · ${item.author}` : '')
+  }
+  return `《${item.title}》` + (keyLinesOnly ? '名句' : '') + (hasAuthor ? `·${item.author}` : '')
+}
+
+export function subtitleOf(item: RecitationItem): string {
+  const parts: Array<string> = []
+  if (item.author.trim().length > 0) parts.push(item.author)
+  if (item.dynasty.trim().length > 0) parts.push(item.dynasty)
+  const where = item.stage == STAGE_PERSONAL ? item.volume : (item.volume.trim().length > 0 ? item.volume : item.category)
+  if (where.trim().length > 0 && parts.indexOf(where) < 0) parts.push(where)
+  parts.push(`${countChars(item.text)}字`)
+  return parts.join(' · ')
+}
+
+// ------------------------------ 归一化与搜索 ------------------------------
+
+function isWhitespaceCode(code: number): boolean {
+  if (code <= 0x20) return true
+  if (code == 0x85 || code == 0xA0 || code == 0x1680) return true
+  if (code >= 0x2000 && code <= 0x200A) return true
+  if (code == 0x2028 || code == 0x2029 || code == 0x202F || code == 0x205F) return true
+  if (code == 0x3000 || code == 0xFEFF) return true
+  return false
+}
+
+/** 空白、各种标点、CJK 符号、全角符号（等价于 Android 端的 [\s\p{P}\u3000-\u303f\uff00-\uffef]） */
+function isStrippedCode(code: number): boolean {
+  if (isWhitespaceCode(code)) return true
+  if (code >= 0x21 && code <= 0x2F) return true
+  if (code >= 0x3A && code <= 0x40) return true
+  if (code >= 0x5B && code <= 0x60) return true
+  if (code >= 0x7B && code <= 0x7E) return true
+  if (code >= 0xA1 && code <= 0xBF) return true
+  if (code >= 0x2000 && code <= 0x206F) return true
+  if (code >= 0x2E00 && code <= 0x2E7F) return true
+  if (code >= 0x3000 && code <= 0x303F) return true
+  if (code >= 0xFE10 && code <= 0xFE1F) return true
+  if (code >= 0xFE30 && code <= 0xFE4F) return true
+  if (code >= 0xFF00 && code <= 0xFFEF) return true
+  return false
+}
+
+function plain(s: string): string {
+  let out = ''
+  const lower = s.toLowerCase()
+  for (let i = 0; i < lower.length; i++) {
+    const code = lower.charCodeAt(i)
+    if (!isStrippedCode(code)) out = out + lower.charAt(i)
+  }
+  return out
+}
+
+/** 把搜索词归一化（去空白、标点，忽略大小写），与 searchKey 的归一化规则一致 */
+export function normalizeQuery(query: string): string {
+  return plain(query)
+}
+
+/** 开头（用于「按开头搜索」）：取正文前 60 个字符，不含换行 */
+export function firstLine(item: RecitationItem): string {
+  const flat = item.text.trim().split('\n').join(' ')
+  return flat.length > 60 ? flat.substring(0, 60) : flat
+}
+
+/**
+ * 搜索索引键：标题、作者、朝代、册次、分类与首行拼接后再归一化（去空白、标点，忽略大小写）。
+ * 列表界面预先算好，避免每次输入都重新扫描全文。
+ */
+export function searchKey(item: RecitationItem): string {
+  return plain([item.title, item.author, item.dynasty, item.volume, item.category, firstLine(item)].join('|'))
+}
+
+export function matches(entryKey: string, normalizedQuery: string): boolean {
+  return normalizedQuery.length == 0 || entryKey.indexOf(normalizedQuery) >= 0
+}
+
+export function search(items: Array<RecitationItem>, query: string): Array<RecitationItem> {
+  const q = plain(query)
+  if (q.length == 0) return items
+  const out: Array<RecitationItem> = []
+  for (let i = 0; i < items.length; i++) {
+    if (matches(searchKey(items[i]), q)) out.push(items[i])
+  }
+  return out
+}
+
+// ------------------------------ 筛选 ------------------------------
+
+/** 高中册次、课外专题、英语难度的显示顺序（小学 / 初中的册次由 volumeRank 按年级与上下册推出） */
+const VOLUME_ORDER: Array<string> = [
+  '必修上册', '必修下册', '选择性必修上册', '选择性必修中册', '选择性必修下册', '选修（2026起默写）',
+  '诗经楚辞', '汉魏六朝', '唐诗', '宋词', '元曲', '明清诗文',
+  '基础', '进阶'
+]
+
+/** 册次的显示顺序：必修在选择性必修之前，上册在下册之前，课外诵读排在同学期教材之后 */
+export function volumeRank(volume: string): number {
+  const idx = VOLUME_ORDER.indexOf(volume)
+  if (idx >= 0) return idx
+  let semester = 3
+  if (volume.indexOf('上册') >= 0) semester = 0
+  else if (volume.indexOf('全册') >= 0) semester = 1
+  else if (volume.indexOf('下册') >= 0) semester = 2
+  const extra = volume.indexOf('课外') >= 0 ? 1 : 0
+  return VOLUME_ORDER.length + semester + extra
+}
+
+/**
+ * 学段内的二级筛选项：小学/初中按年级，高中/课外/英语按册次（或专题、难度），我的文库按标签。
+ * 只看属于该学段的条目，册次按教学顺序排列。
+ */
+export function subFilters(items: Array<RecitationItem>, stage: string): Array<string> {
+  if (stage == '小学' || stage == '初中') {
+    const grades = gradeOptions(stage)
+    const out: Array<string> = []
+    for (let i = 0; i < grades.length; i++) out.push(gradeLabel(grades[i]))
+    return out
+  }
+  const seen: Array<string> = []
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    if (item.stage != stage) continue
+    const key = stage == STAGE_PERSONAL
+      ? (item.category.trim().length > 0 ? item.category : SOURCE_PERSONAL)
+      : item.volume
+    if (key.trim().length > 0 && seen.indexOf(key) < 0) seen.push(key)
+  }
+  // 按教学顺序稳定排序
+  const out: Array<string> = []
+  const ranks: Array<number> = []
+  for (let i = 0; i < seen.length; i++) {
+    const r = volumeRank(seen[i])
+    let pos = out.length
+    for (let j = 0; j < out.length; j++) {
+      if (ranks[j] > r) {
+        pos = j
+        break
+      }
+    }
+    out.splice(pos, 0, seen[i])
+    ranks.splice(pos, 0, r)
+  }
+  return out
+}
+
+/**
+ * stage 为空串表示全部学段（保持数据包顺序）；sub 为空串表示不限制。
+ * 指定学段时结果按年级、册次排序（稳定排序，同册内保持数据包顺序）。
+ */
+export function filter(items: Array<RecitationItem>, stage: string, sub: string = ''): Array<RecitationItem> {
+  const matched: Array<RecitationItem> = []
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    const stageOk = stage.trim().length == 0 || item.stage == stage
+    let subOk = true
+    if (sub.trim().length > 0) {
+      if (item.stage == '小学' || item.stage == '初中') {
+        subOk = gradeLabel(item.level) == sub
+      } else if (item.stage == STAGE_PERSONAL) {
+        subOk = (item.category.trim().length > 0 ? item.category : SOURCE_PERSONAL) == sub
+      } else {
+        subOk = item.volume == sub
+      }
+    }
+    if (stageOk && subOk) matched.push(item)
+  }
+  if (stage.trim().length == 0) return matched
+  const out: Array<RecitationItem> = []
+  const ranks: Array<number> = []
+  for (let i = 0; i < matched.length; i++) {
+    const r = matched[i].level * 1000 + volumeRank(matched[i].volume)
+    let pos = out.length
+    for (let j = 0; j < out.length; j++) {
+      if (ranks[j] > r) {
+        pos = j
+        break
+      }
+    }
+    out.splice(pos, 0, matched[i])
+    ranks.splice(pos, 0, r)
+  }
+  return out
+}
+
+// ------------------------------ 分段与导入 ------------------------------
+
+/**
+ * 把正文按空行切成朗读段：一个诗节或一个自然段为一段；
+ * 单节超过 maxLines 行的（如 14 行的十四行诗、6 行诗节）均分成几段，
+ * 每段不超过 maxLines 行，保证朗读时整段显示、不被再切，也不会切出孤零零的一两行。
+ */
+export function toSegments(text: string, maxLines: number = 5): Array<string> {
+  let cap = maxLines
+  if (cap < 2) cap = 2
+  if (cap > 20) cap = 20
+  const normalized = text.split('\r\n').join('\n').split('\r').join('\n')
+  const rawBlocks = normalized.split(/\n[ \t]*\n/)
+  const blocks: Array<string> = []
+  for (let i = 0; i < rawBlocks.length; i++) {
+    const b = rawBlocks[i].trim()
+    if (b.length > 0) blocks.push(b)
+  }
+  const out: Array<string> = []
+  for (let bi = 0; bi < blocks.length; bi++) {
+    const rawLines = blocks[bi].split('\n')
+    const lines: Array<string> = []
+    for (let i = 0; i < rawLines.length; i++) {
+      const l = rawLines[i].trim()
+      if (l.length > 0) lines.push(l)
+    }
+    if (lines.length == 0) continue
+    if (lines.length <= cap) {
+      out.push(lines.join('\n'))
+      continue
+    }
+    const parts = Math.ceil(lines.length / cap)
+    const base = Math.floor(lines.length / parts)
+    const extra = lines.length % parts
+    let start = 0
+    for (let p = 0; p < parts; p++) {
+      const len = base + (p < extra ? 1 : 0)
+      out.push(lines.slice(start, start + len).join('\n'))
+      start += len
+    }
+  }
+  return out
+}
+
+/** 课标只要求背名句的文言文：仅导入名句，每个名句一段 */
+export function textForImport(item: RecitationItem, keyLinesOnly: boolean): string {
+  return keyLinesOnly && item.keyLines.length > 0 ? item.keyLines.join('\n\n') : item.text
+}
+
+export function toArticle(
+  item: RecitationItem,
+  now: number,
+  keyLinesOnly: boolean = false,
+  sourceType: string = SOURCE_BUILT_IN,
+  maxLines: number = 5
+): ArticleItem {
+  const useKeyLines = keyLinesOnly && item.keyLines.length > 0
+  const segments = toSegments(textForImport(item, keyLinesOnly), maxLines)
+  let lang: ArticleLang = 'ZH'
+  if (item.lang == 'EN') lang = 'EN'
+  else if (item.lang == 'MIXED') lang = 'MIXED'
+  return {
+    id: `art_${now}`,
+    title: displayTitle(item, useKeyLines),
+    lang,
+    tag: tagOf(item),
+    sourceType,
+    sourceImagePath: '',
+    content: mergeSegmentsContent(segments),
+    // 始终保存分段（哪怕只有一段）：朗读页按原文显示，保留诗行换行
+    pages: segments,
+    status: 'NEW',
+    archived: false,
+    createdAt: now,
+    updatedAt: now,
+    lastPassedAt: 0,
+    reviewStage: 0,
+    sessions: [],
+    pendingErrors: []
+  }
+}
+
+export function toRecitationItem(lib: LibraryItem): RecitationItem {
+  return {
+    id: `lib:${lib.id}`,
+    stage: STAGE_PERSONAL,
+    lang: lib.lang,
+    level: 0,
+    category: lib.tag,
+    title: lib.title,
+    author: '',
+    dynasty: '',
+    volume: lib.sourceType,
+    recite: 'full',
+    text: lib.text,
+    keyLines: []
+  }
+}
+
+export function toLibraryItem(
+  title: string,
+  lang: string,
+  tag: string,
+  text: string,
+  sourceType: string,
+  now: number,
+  id: string = `lib_${now}`
+): LibraryItem {
+  return {
+    id,
+    title: title.trim(),
+    lang,
+    tag: tag.trim().length > 0 ? tag.trim() : '日常精读',
+    text: normalizeText(text),
+    sourceType,
+    createdAt: now,
+    updatedAt: now
+  }
+}
+
+/** 统一文本格式：去掉行首行尾空格，连续空行压成一个空行 */
+export function normalizeText(text: string): string {
+  const normalized = text.split('\r\n').join('\n').split('\r').join('\n')
+  const rawLines = normalized.split('\n')
+  const out: Array<string> = []
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i].trim()
+    if (line.length == 0) {
+      if (out.length > 0 && out[out.length - 1] != '') out.push('')
+    } else {
+      out.push(line)
+    }
+  }
+  while (out.length > 0 && out[out.length - 1] == '') {
+    out.pop()
+  }
+  return out.join('\n')
+}
+
+function isCjkLikeCode(code: number): boolean {
+  return (code >= 0x3400 && code <= 0x9FFF) || (code >= 0x3000 && code <= 0x303F) || (code >= 0xFF00 && code <= 0xFFEF)
+}
+
+/**
+ * 整理语音转写结果：压缩多余空行；去掉汉字之间被识别服务插入的空格
+ * （超长音频按停顿分段上传后，各段转写之间会用空格拼接），英文单词之间的空格保留。
+ */
+export function cleanTranscript(text: string): string {
+  const base = normalizeText(text)
+  let out = ''
+  let i = 0
+  while (i < base.length) {
+    const ch = base.charAt(i)
+    if (ch == ' ' || ch == '\t') {
+      let j = i
+      while (j < base.length && (base.charAt(j) == ' ' || base.charAt(j) == '\t')) j++
+      const prevCode = out.length > 0 ? out.charCodeAt(out.length - 1) : 0
+      const nextCode = j < base.length ? base.charCodeAt(j) : 0
+      const betweenCjk = out.length > 0 && j < base.length && isCjkLikeCode(prevCode) && isCjkLikeCode(nextCode)
+      if (!betweenCjk) {
+        out = out + base.substring(i, j)
+      }
+      i = j
+    } else {
+      out = out + ch
+      i++
+    }
+  }
+  return out
+}

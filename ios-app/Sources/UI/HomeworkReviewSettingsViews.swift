@@ -771,16 +771,28 @@ struct ParentCenterView: View {
 
     private var routingSection: some View {
         Section {
-            Picker("拍照批改、看图识别", selection: $settings.routeVision) {
-                Text("DeepSeek（\(settings.deepseek.visionModel)）").tag("deepseek")
-                Text("智谱（\(settings.zhipu.visionModel)）").tag("zhipu")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("拍照批改、看图认字时用哪个")
+                    .font(.system(size: 13))
+                    .foregroundColor(Arco.textSecondary)
+                Picker("拍照批改、看图认字时用哪个", selection: $settings.routeVision) {
+                    Text("DeepSeek（\(settings.deepseek.visionModel)）").tag("deepseek")
+                    Text("智谱（\(settings.zhipu.visionModel)）").tag("zhipu")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
-            .pickerStyle(.segmented)
-            Picker("AI 点评、先认字再批改", selection: $settings.routeText) {
-                Text("DeepSeek（\(settings.deepseek.textModel)）").tag("deepseek")
-                Text("智谱（\(settings.zhipu.textModel)）").tag("zhipu")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("朗读点评、作业批改时用哪个")
+                    .font(.system(size: 13))
+                    .foregroundColor(Arco.textSecondary)
+                Picker("朗读点评、作业批改时用哪个", selection: $settings.routeText) {
+                    Text("DeepSeek（\(settings.deepseek.textModel)）").tag("deepseek")
+                    Text("智谱（\(settings.zhipu.textModel)）").tag("zhipu")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
-            .pickerStyle(.segmented)
         } header: {
             Text("哪些功能用哪个服务")
         }
@@ -789,18 +801,18 @@ struct ParentCenterView: View {
     private var voiceSection: some View {
         Section {
             Picker("示范读音", selection: $settings.ttsMode) {
-                Text("AI 真人语音").tag("deepseek")
-                Text("系统朗读").tag("system")
+                Text("真人一样的声音").tag("deepseek")
+                Text("系统自带的声音").tag("system")
             }
             .pickerStyle(.segmented)
             if settings.ttsMode != "system" {
                 Picker("声音", selection: $settings.ttsVoice) {
-                    Text("海星").tag("stella")
-                    Text("暗潮").tag("tide")
+                    Text("海星女声").tag("stella")
+                    Text("暗潮男声").tag("tide")
                 }
                 .pickerStyle(.segmented)
             }
-            Text("开了 AI 真人语音会先联网取示范音；离线或没填 Key 时自动改用系统朗读，并修正「浩浩汤汤」这类古文多音字。")
+            Text("读示范时用真人一样的声音，还可以放慢速度。没有联网或没填 Key 时，自动改用系统自带的声音。")
                 .font(.system(size: 13))
                 .lineSpacing(4)
                 .foregroundColor(Arco.textMuted)

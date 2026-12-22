@@ -1,0 +1,87 @@
+<template>
+  <view class="nav" :style="{ paddingTop: statusBarHeight + 'px' }">
+    <view class="nav-row">
+      <view v-if="showBack" class="nav-back" @click="handleBack">
+        <ArcoIcon name="back" tone="ink" :size="22" />
+      </view>
+      <view class="nav-title-wrap" :class="showBack ? '' : 'nav-title-wrap-pad'">
+        <text class="nav-title" :lines="1">{{ title }}</text>
+        <text v-if="subtitle.length > 0" class="nav-sub" :lines="1">{{ subtitle }}</text>
+      </view>
+      <slot name="right" />
+    </view>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref } from 'vue'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+
+/**
+ * 自定义导航栏（页面用 navigationStyle: custom）：
+ * 返回键 / 标题（单行省略）/ 右侧操作区。各占各的宽度，长标题不会压到图标上。
+ */
+const props = withDefaults(defineProps<{
+  title: string
+  subtitle?: string
+  showBack?: boolean
+}>(), {
+  subtitle: '',
+  showBack: true
+})
+
+const statusBarHeight = ref<number>(0)
+try {
+  const info = uni.getSystemInfoSync()
+  statusBarHeight.value = info.statusBarHeight > 0 ? info.statusBarHeight : 0
+} catch (e) {}
+
+function handleBack(): void {
+  uni.navigateBack({
+    fail: () => {
+      uni.switchTab({ url: '/pages/reading/index' })
+    }
+  })
+}
+</script>
+
+<style>
+.nav {
+  background-color: #FFFDF8;
+}
+.nav-row {
+  flex-direction: row;
+  align-items: center;
+  padding-left: 4px;
+  padding-right: 8px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  min-height: 52px;
+}
+.nav-back {
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+}
+.nav-title-wrap {
+  flex: 1;
+  padding-left: 6px;
+  padding-right: 8px;
+}
+.nav-title-wrap-pad {
+  padding-left: 16px;
+}
+.nav-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.3;
+}
+.nav-sub {
+  font-size: 13px;
+  color: #7D7368;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+</style>

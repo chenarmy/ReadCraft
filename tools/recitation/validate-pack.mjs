@@ -1,4 +1,4 @@
-// 校验「背诵库」数据包及两端副本。CI 的 Verify 任务会执行；也可在本地直接运行：
+// 校验「背诵库」数据包及各端副本。CI 的 Verify 任务会执行；也可在本地直接运行：
 //   node tools/recitation/validate-pack.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,6 +10,7 @@ const source = path.join(repoRoot, 'content', 'recitation', 'recitation_pack.jso
 const copies = {
   android: path.join(repoRoot, 'android-app', 'app', 'src', 'main', 'assets', 'recitation_pack.json'),
   ios: path.join(repoRoot, 'ios-app', 'Resources', 'recitation_pack.json'),
+  uniapp: path.join(repoRoot, 'uniapp-app', 'static', 'recitation', 'recitation_pack.json'),
 };
 
 const errors = [];
@@ -83,4 +84,4 @@ if (errors.length) {
   for (const e of errors) console.error('ERROR ' + e);
   process.exit(1);
 }
-console.log(`recitation_pack.json OK: ${pack.items.length} 篇（${STAGES.map((s) => `${s} ${counts[s] || 0}`).join('，')}），其中 ${keyLinePieces} 篇支持「仅背名句」，${raw.length} 字节，两端副本一致。`);
+console.log(`recitation_pack.json OK: ${pack.items.length} 篇（${STAGES.map((s) => `${s} ${counts[s] || 0}`).join('，')}），其中 ${keyLinePieces} 篇支持「仅背名句」，${raw.length} 字节，各端副本一致。`);

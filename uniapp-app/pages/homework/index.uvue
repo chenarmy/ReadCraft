@@ -1,21 +1,17 @@
 <template>
   <view class="page">
-    <view class="top-bar">
-      <text class="page-title">作业检查</text>
-      <text class="page-sub">拍照即批改 · 结构化解析 · 错题本地沉淀</text>
-    </view>
+    <AppNavBar title="作业检查" :show-back="false" subtitle="拍一张照片，逐题批改" />
 
     <scroll-view class="scroll-area" direction="vertical" @scrolltolower="loadMoreHomeworks">
-      <view class="body-pad">
-        <!-- Grade Action Card -->
-        <view class="arco-card">
-          <text class="section-title">批改引擎通道</text>
+      <view class="body">
+        <view class="card">
+          <text class="card-title">批改方式</text>
           <view class="seg-bar">
             <view class="seg-btn" :class="channel == 'vision' ? 'seg-btn-active' : ''" @click="channel = 'vision'">
-              <text class="seg-text" :class="channel == 'vision' ? 'seg-text-active' : ''">视觉直批 ({{ visionModelName }})</text>
+              <text class="seg-text" :class="channel == 'vision' ? 'seg-text-active' : ''">看图批改（推荐）</text>
             </view>
             <view class="seg-btn" :class="channel == 'ocr_reason' ? 'seg-btn-active' : ''" @click="channel = 'ocr_reason'">
-              <text class="seg-text" :class="channel == 'ocr_reason' ? 'seg-text-active' : ''">OCR + 推理</text>
+              <text class="seg-text" :class="channel == 'ocr_reason' ? 'seg-text-active' : ''">先认字再批改</text>
             </view>
           </view>
 
@@ -34,27 +30,26 @@
           </scroll-view>
 
           <view class="action-row">
-            <view class="btn-primary-half" @click="startHomeworkCheck('camera')">
+            <view class="btn-half btn-primary" @click="startHomeworkCheck('camera')">
               <ArcoIcon name="camera" tone="white" :size="16" />
-              <text class="btn-primary-text">拍照检查作业</text>
+              <text class="btn-primary-text">拍照批改</text>
             </view>
-            <view class="btn-soft-half" @click="startHomeworkCheck('album')">
-              <ArcoIcon name="image" tone="primary" :size="16" />
+            <view class="btn-half btn-half-last btn-soft" @click="startHomeworkCheck('album')">
+              <ArcoIcon name="image" tone="accent" :size="16" />
               <text class="btn-soft-text">相册选图</text>
             </view>
           </view>
 
-          <view v-if="isGrading" class="loading-box">
-            <text class="loading-text">正在智能批改作业，请稍候…</text>
+          <view v-if="isGrading" class="status-row">
+            <text class="status-text">正在批改，请稍候…</text>
           </view>
         </view>
 
-        <text class="list-heading">本地批改历史 ({{ allHomeworks.length }})</text>
+        <text class="list-heading">批改历史（{{ allHomeworks.length }}）</text>
 
         <view v-if="pagedHomeworks.list.length == 0" class="empty-card">
-          <ArcoIcon name="file" tone="muted" :size="30" />
-          <text class="empty-title">暂无作业批改记录</text>
-          <text class="empty-sub">点击上方「拍照检查作业」，结果与解析将自动保存在本机</text>
+          <text class="empty-title">还没有批改记录</text>
+          <text class="empty-sub">点上方「拍照批改」，结果和错题会自动留在这里</text>
         </view>
 
         <view
@@ -65,29 +60,25 @@
         >
           <view class="hw-top">
             <text class="hw-title">{{ hw.title }}</text>
-            <view :class="wrongCount(hw) == 0 ? 'tag-success' : 'tag-danger'">
-              <text :class="wrongCount(hw) == 0 ? 'tag-success-text' : 'tag-danger-text'">
-                {{ correctCount(hw) }}/{{ hw.items.length }} 正确
-              </text>
+            <view class="tag" :class="wrongCount(hw) == 0 ? 'tag-green' : 'tag-red'">
+              <text class="tag-text" :class="wrongCount(hw) == 0 ? 'tag-text-green' : 'tag-text-red'">{{ correctCount(hw) }}/{{ hw.items.length }} 正确</text>
             </view>
           </view>
           <view class="tag-row">
-            <view class="tag-primary">
-              <text class="tag-primary-text">{{ hw.subject }}</text>
-            </view>
-            <view class="tag-gray">
-              <text class="tag-gray-text">{{ hw.modelUsed }}</text>
-            </view>
+            <view class="tag tag-blue"><text class="tag-text-blue">{{ hw.subject }}</text></view>
+            <view class="tag"><text class="tag-text">{{ hw.modelUsed }}</text></view>
           </view>
-          <text class="hw-summary" :lines="2">{{ hw.summary }}</text>
+          <text class="hw-summary">{{ hw.summary }}</text>
           <view class="hw-footer">
             <text class="hw-time">{{ hw.createdAtLabel }}</text>
             <view class="hw-ops">
-              <view class="op-pill-danger" @click.stop="confirmDeleteHomework(hw)">
-                <ArcoIcon name="trash" tone="danger" :size="12" />
-                <text class="op-pill-danger-text">删除</text>
+              <view class="op" @click.stop="confirmDeleteHomework(hw)">
+                <ArcoIcon name="trash" tone="red" :size="14" />
+                <text class="op-text-danger">删除</text>
               </view>
-              <text class="hw-link">查看分题解析 →</text>
+              <view class="open-link" @click.stop="openDetail(hw.id)">
+                <text class="open-link-text">查看解析 →</text>
+              </view>
             </view>
           </view>
         </view>
@@ -119,12 +110,14 @@ import { ref, computed } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import ArcoIcon from '@/components/ArcoIcon.uvue'
 import PaginationBar from '@/components/PaginationBar.uvue'
+import AppNavBar from '@/components/AppNavBar.uvue'
 import ImageCropperModal from '@/components/ImageCropperModal.uvue'
 import { HomeworkRecord, PageResult } from '@/types/models.uts'
 import { loadHomeworks, loadSettings, upsertHomework, deleteHomeworkById } from '@/services/storage.uts'
-import { gradeHomework, resolveProfile, rescueHomeworkRecordIfNeeded, HomeworkGradeResult } from '@/services/aiClient.uts'
+import { gradeHomework, rescueHomeworkRecordIfNeeded, HomeworkGradeResult } from '@/services/aiClient.uts'
 import { paginateList } from '@/utils/pagination.uts'
 import { formatTimestampLabel } from '@/utils/jsonHelper.uts'
+import { friendlyErrorMessage } from '@/utils/friendlyError.uts'
 
 const subjects = ref<Array<string>>(['自动识别', '数学', '英语', '语文', '物理', '化学'])
 const selectedSubject = ref<string>('自动识别')
@@ -133,15 +126,12 @@ const isGrading = ref<boolean>(false)
 const allHomeworks = ref<Array<HomeworkRecord>>([])
 const currentPage = ref<number>(1)
 const pageSize = ref<number>(10)
-const visionModelName = ref<string>('deepseek-flash')
 const cropperVisible = ref<boolean>(false)
 const pendingCropImagePath = ref<string>('')
 
 function refreshList(): void {
   const settings = loadSettings()
   pageSize.value = settings.listPageSize > 0 ? settings.listPageSize : 10
-  const vp = resolveProfile(settings, settings.routeVision)
-  visionModelName.value = vp.visionModel.length > 0 ? vp.visionModel : 'deepseek-flash'
   const rawList = loadHomeworks()
   const cleaned: Array<HomeworkRecord> = []
   for (let i = 0; i < rawList.length; i++) {
@@ -197,6 +187,10 @@ function onHomeworkCropConfirmed(croppedPath: string): void {
 
 function runGrade(imgPath: string): void {
   const settings = loadSettings()
+  if (settings.deepseek.apiKey.trim().length == 0) {
+    uni.showModal({ title: '先配好识别服务', content: '批改作业要用 DeepSeek 的识别服务。请家长先在「家长中心」里填好 API Key。', showCancel: false })
+    return
+  }
   isGrading.value = true
   gradeHomework(settings, imgPath, channel.value, selectedSubject.value).then((res: HomeworkGradeResult) => {
     isGrading.value = false
@@ -220,7 +214,7 @@ function runGrade(imgPath: string): void {
     openDetail(record.id)
   }).catch((err: Error) => {
     isGrading.value = false
-    uni.showModal({ title: '批改失败', content: err.message, showCancel: false })
+    uni.showModal({ title: '批改没有成功', content: friendlyErrorMessage(err, '请检查网络后再试'), showCancel: false })
   })
 }
 
@@ -231,14 +225,15 @@ function openDetail(id: string): void {
 function confirmDeleteHomework(hw: HomeworkRecord): void {
   uni.showModal({
     title: '删除批改记录',
-    content: `确定删除「${hw.title}」吗？该作业关联的复习本错题也会一并移除，不可恢复。`,
-    confirmText: '确认删除',
-    confirmColor: '#F53F3F',
+    content: `确定删除「${hw.title}」吗？这份作业放进复习本的错题也会一起删掉。`,
+    confirmText: '删除',
+    cancelText: '取消',
+    confirmColor: '#D93A3A',
     success: (res) => {
       if (res.confirm) {
         deleteHomeworkById(hw.id)
         refreshList()
-        uni.showToast({ title: '已删除批改记录', icon: 'none' })
+        uni.showToast({ title: '已删除', icon: 'none' })
       }
     }
   })
@@ -246,98 +241,273 @@ function confirmDeleteHomework(hw: HomeworkRecord): void {
 </script>
 
 <style>
-.page { flex: 1; background-color: #F2F3F5; }
-.top-bar {
-  background-color: #FFFFFF;
-  padding-top: 10px; padding-bottom: 12px; padding-left: 16px; padding-right: 16px;
-  border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: #E5E6EB;
+.page {
+  flex: 1;
+  background-color: #F4EEE3;
 }
-.page-title { font-size: 18px; font-weight: 700; color: #1D2129; }
-.page-sub { font-size: 11px; color: #86909C; margin-top: 2px; }
-.scroll-area { flex: 1; }
-.body-pad { padding-top: 12px; padding-bottom: 24px; padding-left: 14px; padding-right: 14px; }
-.arco-card {
-  background-color: #FFFFFF; border-radius: 12px;
-  border-width: 1px; border-style: solid; border-color: #E5E6EB;
-  padding-top: 14px; padding-bottom: 14px; padding-left: 14px; padding-right: 14px;
-  margin-bottom: 12px;
+.scroll-area {
+  flex: 1;
 }
-.section-title { font-size: 13px; font-weight: 600; color: #1D2129; margin-bottom: 8px; }
+.body {
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 4px;
+  padding-bottom: 24px;
+}
+.card {
+  background-color: #FFFDF8;
+  border-radius: 18px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 16px;
+  padding-bottom: 16px;
+  margin-bottom: 14px;
+}
+.card-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #2B2520;
+  line-height: 1.4;
+}
 .seg-bar {
-  flex-direction: row; background-color: #F2F3F5; border-radius: 8px;
-  padding-top: 3px; padding-bottom: 3px; padding-left: 3px; padding-right: 3px;
-  margin-bottom: 10px;
+  flex-direction: row;
+  background-color: #F8F2E8;
+  border-radius: 12px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  padding-left: 3px;
+  padding-right: 3px;
+  margin-top: 10px;
 }
-.seg-btn { flex: 1; padding-top: 7px; padding-bottom: 7px; border-radius: 6px; align-items: center; }
-.seg-btn-active { background-color: #FFFFFF; }
-.seg-text { font-size: 12px; color: #4E5969; }
-.seg-text-active { color: #165DFF; font-weight: 600; }
-.chip-scroll { height: 34px; margin-bottom: 12px; }
-.chip-row { flex-direction: row; align-items: center; }
-.chip {
-  background-color: #F7F8FA; border-width: 1px; border-style: solid; border-color: #E5E6EB;
-  border-radius: 6px; padding-top: 5px; padding-bottom: 5px; padding-left: 11px; padding-right: 11px;
-  margin-right: 8px;
+.seg-btn {
+  flex: 1;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  border-radius: 9px;
+  align-items: center;
+  min-height: 44px;
+  justify-content: center;
 }
-.chip-active { background-color: #E8F3FF; border-color: #BEDAFF; }
-.chip-text { font-size: 12px; color: #4E5969; }
-.chip-text-active { color: #165DFF; font-weight: 600; }
-.action-row { flex-direction: row; }
-.btn-primary-half {
-  flex: 1; background-color: #165DFF; border-radius: 8px;
-  padding-top: 11px; padding-bottom: 11px; margin-right: 8px;
-  flex-direction: row; align-items: center; justify-content: center;
+.seg-btn-active {
+  background-color: #FFFDF8;
 }
-.btn-primary-text { font-size: 13px; font-weight: 600; color: #FFFFFF; margin-left: 6px; }
-.btn-soft-half {
-  flex: 1; background-color: #E8F3FF; border-radius: 8px;
-  padding-top: 11px; padding-bottom: 11px;
-  flex-direction: row; align-items: center; justify-content: center;
+.seg-text {
+  font-size: 14px;
+  color: #6E645B;
+  line-height: 1.3;
 }
-.btn-soft-text { font-size: 13px; font-weight: 600; color: #165DFF; margin-left: 6px; }
-.loading-box {
-  background-color: #E8F3FF; border-radius: 6px; padding-top: 8px; padding-bottom: 8px;
-  align-items: center; margin-top: 10px;
+.seg-text-active {
+  color: #C9480F;
+  font-weight: 600;
 }
-.loading-text { font-size: 12px; color: #165DFF; font-weight: 500; }
-.list-heading { font-size: 12px; font-weight: 600; color: #4E5969; margin-bottom: 8px; }
-.empty-card {
-  background-color: #FFFFFF; border-radius: 12px;
-  border-width: 1px; border-style: solid; border-color: #E5E6EB;
-  padding-top: 28px; padding-bottom: 28px; padding-left: 16px; padding-right: 16px;
+.chip-scroll {
+  height: 52px;
+  margin-top: 10px;
+  margin-bottom: 4px;
+}
+.chip-row {
+  flex-direction: row;
   align-items: center;
 }
-.empty-title { font-size: 14px; font-weight: 600; color: #1D2129; margin-top: 8px; }
-.empty-sub { font-size: 12px; color: #86909C; margin-top: 4px; }
+.chip {
+  background-color: #F8F2E8;
+  border-radius: 10px;
+  padding-left: 12px;
+  padding-right: 12px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  margin-right: 8px;
+  min-height: 44px;
+  justify-content: center;
+}
+.chip-active {
+  background-color: #FCE7D8;
+}
+.chip-text {
+  font-size: 14px;
+  color: #6E645B;
+  line-height: 1.3;
+}
+.chip-text-active {
+  color: #C9480F;
+  font-weight: 600;
+}
+.action-row {
+  flex-direction: row;
+  margin-top: 8px;
+}
+.btn-half {
+  flex: 1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  padding-left: 10px;
+  padding-right: 10px;
+  min-height: 48px;
+  margin-right: 10px;
+}
+.btn-half-last {
+  margin-right: 0px;
+}
+.btn-primary {
+  background-color: #E2551B;
+}
+.btn-soft {
+  background-color: #FCE7D8;
+}
+.btn-primary-text {
+  font-size: 14px;
+  font-weight: 600;
+  color: #FFFFFF;
+  margin-left: 6px;
+  line-height: 1.3;
+}
+.btn-soft-text {
+  font-size: 14px;
+  font-weight: 600;
+  color: #C9480F;
+  margin-left: 6px;
+  line-height: 1.3;
+}
+.status-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  margin-top: 12px;
+}
+.status-text {
+  font-size: 14px;
+  color: #E2551B;
+  line-height: 1.4;
+}
+.list-heading {
+  font-size: 15px;
+  font-weight: 600;
+  color: #2B2520;
+  margin-top: 8px;
+  margin-bottom: 8px;
+  padding-left: 4px;
+  line-height: 1.4;
+}
+.empty-card {
+  background-color: #FFFDF8;
+  border-radius: 18px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 24px;
+  padding-bottom: 24px;
+  align-items: center;
+}
+.empty-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.4;
+}
+.empty-sub {
+  font-size: 14px;
+  color: #6E645B;
+  line-height: 1.5;
+  margin-top: 6px;
+  text-align: center;
+}
 .hw-card {
-  background-color: #FFFFFF; border-radius: 12px;
-  border-width: 1px; border-style: solid; border-color: #E5E6EB;
-  padding-top: 13px; padding-bottom: 11px; padding-left: 14px; padding-right: 14px;
-  margin-bottom: 10px;
+  background-color: #FFFDF8;
+  border-radius: 18px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 14px;
+  padding-bottom: 8px;
+  margin-bottom: 12px;
 }
-.hw-top { flex-direction: row; align-items: flex-start; justify-content: space-between; }
-.hw-title { flex: 1; font-size: 14px; font-weight: 600; color: #1D2129; margin-right: 8px; }
-.tag-row { flex-direction: row; flex-wrap: wrap; margin-top: 6px; }
-.tag-primary { background-color: #E8F3FF; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; margin-right: 6px; }
-.tag-primary-text { font-size: 11px; color: #165DFF; font-weight: 500; }
-.tag-gray { background-color: #F2F3F5; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
-.tag-gray-text { font-size: 11px; color: #4E5969; }
-.tag-success { background-color: #E8FFEA; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
-.tag-success-text { font-size: 11px; color: #00B42A; font-weight: 600; }
-.tag-danger { background-color: #FFECE8; border-radius: 4px; padding-top: 2px; padding-bottom: 2px; padding-left: 7px; padding-right: 7px; }
-.tag-danger-text { font-size: 11px; color: #F53F3F; font-weight: 600; }
-.hw-summary { font-size: 12px; color: #4E5969; line-height: 1.6; margin-top: 6px; margin-bottom: 8px; }
+.hw-top {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.hw-title {
+  flex: 1;
+  font-size: 17px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.4;
+  margin-right: 12px;
+}
+.tag {
+  background-color: #F8F2E8;
+  border-radius: 6px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.tag-green { background-color: #E3F3E7; }
+.tag-red { background-color: #FBE3E1; }
+.tag-blue { background-color: #E5EDFC; }
+.tag-text {
+  font-size: 13px;
+  color: #6E645B;
+  line-height: 1.3;
+}
+.tag-text-green { font-size: 13px; color: #2E9E4F; font-weight: 600; line-height: 1.3; }
+.tag-text-red { font-size: 13px; color: #D93A3A; font-weight: 600; line-height: 1.3; }
+.tag-text-blue { font-size: 13px; color: #3D6FD6; font-weight: 600; line-height: 1.3; }
+.tag-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.hw-summary {
+  font-size: 14px;
+  color: #6E645B;
+  line-height: 1.6;
+  margin-top: 8px;
+}
 .hw-footer {
-  flex-direction: row; justify-content: space-between; align-items: center;
-  border-top-width: 1px; border-top-style: solid; border-top-color: #F2F3F5; padding-top: 8px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
 }
-.hw-time { font-size: 11px; color: #86909C; }
-.hw-link { font-size: 12px; font-weight: 600; color: #165DFF; }
-.hw-ops { flex-direction: row; align-items: center; }
-.op-pill-danger {
-  background-color: #FFECE8; border-radius: 4px;
-  padding-top: 3px; padding-bottom: 3px; padding-left: 7px; padding-right: 7px;
-  margin-right: 10px; flex-direction: row; align-items: center;
+.hw-time {
+  font-size: 13px;
+  color: #7D7368;
+  line-height: 1.4;
 }
-.op-pill-danger-text { font-size: 11px; color: #F53F3F; margin-left: 2px; }
+.hw-ops {
+  flex-direction: row;
+  align-items: center;
+}
+.op {
+  flex-direction: row;
+  align-items: center;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  min-height: 44px;
+}
+.op-text-danger {
+  font-size: 13px;
+  color: #D93A3A;
+  margin-left: 6px;
+  line-height: 1.3;
+}
+.open-link {
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  min-height: 44px;
+  justify-content: center;
+}
+.open-link-text {
+  font-size: 14px;
+  font-weight: 600;
+  color: #E2551B;
+  line-height: 1.3;
+}
 </style>
