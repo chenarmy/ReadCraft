@@ -35,6 +35,10 @@ object PdfImportQueue {
     /** 有待处理的任务就开始跑；已经在跑时只负责在当前任务结束后再检查一遍 */
     fun kick() {
         if (running.compareAndSet(false, true)) {
+            // 上次在「正在导入」途中被杀掉：已经导入的课文记上了 importedArticleId，剩下的回到 ready 让用户继续勾选
+            repo.state.value.pdfImports.filter { it.status == "importing" }.forEach { task ->
+                repo.updatePdfImportTask(task.id) { it.copy(status = "ready", stageLabel = "找到 ${it.lessons.size} 篇课文") }
+            }
             scope.launch {
                 try {
                     while (true) {

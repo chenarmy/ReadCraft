@@ -390,20 +390,6 @@ fun ArticleCaptureScreen(
         }
     }
 
-    val docLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            val name = queryDisplayName(context, uri)
-            if (appendToArticle == null && name.lowercase().endsWith(".pdf")) {
-                startPdfImport(uri, name)
-            } else {
-                val copied = ImageFileHelper.copyUriToFile(context, uri, File(context.cacheDir, "doc_${System.currentTimeMillis()}.pdf"))
-                if (copied != null) {
-                    recognizeFile(copied, isDoc = true)
-                }
-            }
-        }
-    }
-
     val notificationPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     /** 选了 PDF：不直接整本塞进编辑框，而是建一个后台任务，先识别文字再拆成一篇篇课文 */
@@ -440,6 +426,20 @@ fun ArticleCaptureScreen(
         }
         PdfImportQueue.kick()
         onOpenPdfImport(task.id)
+    }
+
+    val docLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            val name = queryDisplayName(context, uri)
+            if (appendToArticle == null && name.lowercase().endsWith(".pdf")) {
+                startPdfImport(uri, name)
+            } else {
+                val copied = ImageFileHelper.copyUriToFile(context, uri, File(context.cacheDir, "doc_${System.currentTimeMillis()}.pdf"))
+                if (copied != null) {
+                    recognizeFile(copied, isDoc = true)
+                }
+            }
+        }
     }
 
     val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->

@@ -22,12 +22,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -206,6 +208,7 @@ fun PdfImportScreen(
                             Checkbox(
                                 checked = lesson.selected || imported,
                                 enabled = !processing && !imported,
+                                colors = CheckboxDefaults.colors(checkedColor = ArcoColors.Primary, uncheckedColor = ArcoColors.TextMuted),
                                 onCheckedChange = { checked ->
                                     repo.updatePdfImportTask(task.id) { t ->
                                         t.copy(lessons = t.lessons.map { if (it.id == lesson.id) it.copy(selected = checked) else it })
@@ -259,7 +262,11 @@ fun PdfImportScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("同时存入我的文库", fontSize = 14.sp, color = ArcoColors.TextPrimary, modifier = Modifier.weight(1f))
-                    Switch(checked = saveToLibrary, onCheckedChange = { saveToLibrary = it })
+                    Switch(
+                        checked = saveToLibrary,
+                        onCheckedChange = { saveToLibrary = it },
+                        colors = SwitchDefaults.colors(checkedTrackColor = ArcoColors.Primary, uncheckedTrackColor = ArcoColors.Border)
+                    )
                 }
                 Button(
                     onClick = {
