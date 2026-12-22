@@ -70,16 +70,18 @@ object PdfImportEngine {
             val text = (obj["text"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             if (title.isBlank() || text.length < 8) return@forEach
             val author = (obj["author"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-            val start = (obj["startPage"] as? JsonPrimitive)?.intOrNull ?: 0
-            val end = (obj["endPage"] as? JsonPrimitive)?.intOrNull ?: start
+            val startRaw = (obj["startPage"] as? JsonPrimitive)?.intOrNull ?: 0
+            val endRaw = (obj["endPage"] as? JsonPrimitive)?.intOrNull ?: startRaw
+            val start = startRaw.coerceIn(0, pageCount)
+            val end = endRaw.coerceIn(start, pageCount)
             out.add(
                 PdfImportLesson(
                     id = "lesson_${start}_${title.hashCode()}",
                     title = title,
                     author = author,
                     text = text,
-                    startPage = start.coerceIn(0, pageCount),
-                    endPage = end.coerceIn(start.coerceAtLeast(0), pageCount)
+                    startPage = start,
+                    endPage = end
                 )
             )
         }
