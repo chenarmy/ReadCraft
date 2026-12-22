@@ -2,8 +2,8 @@
   "name": "读伴 ReadCraft",
   "appid": "__UNI__READCRAFT",
   "description": "读伴 ReadCraft：孩子对着手机背课文，哪里读错当场标出来；拍一张照片就能批改作业。数据只存在本机",
-  "versionName": "1.4.0",
-  "versionCode": 140,
+  "versionName": "1.4.1",
+  "versionCode": 141,
   "uni-app-x": {},
   "app-android": {
     "distribute": {
