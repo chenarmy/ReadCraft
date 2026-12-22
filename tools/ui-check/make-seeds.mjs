@@ -71,7 +71,25 @@ const result = {
     }
   ],
   homeworks: [],
-  libraryItems: []
+  libraryItems: [],
+  // PDF 识别任务：一条已经拆好课文、一条识别失败，用来截图检查任务卡片和详情页
+  pdfImports: [
+    {
+      id: 'pdf_seed_ready', fileName: '语文一年级上册.pdf', filePath: '/data/data/com.readcraft.app/files/pdf_imports/pdf_seed_ready.pdf',
+      tag: '语文·一年级上册', status: 'ready', stageLabel: '找到 3 篇课文', pageCount: 12, pages: [],
+      lessons: [
+        { id: 'l1', title: '秋天', author: '', text: '天气凉了，树叶黄了，一片片叶子从树上落下来。\n\n天空那么蓝，那么高。', startPage: 2, endPage: 3, selected: true, importedArticleId: '' },
+        { id: 'l2', title: '小小的船', author: '叶圣陶', text: '弯弯的月儿小小的船，小小的船儿两头尖。', startPage: 5, endPage: 5, selected: true, importedArticleId: '' },
+        { id: 'l3', title: '江南', author: '汉乐府', text: '江南可采莲，莲叶何田田。', startPage: 9, endPage: 9, selected: false, importedArticleId: '' }
+      ],
+      createdAt: '__NOW_MINUS_1H_MS__', updatedAt: '__NOW_MINUS_1H_MS__'
+    },
+    {
+      id: 'pdf_seed_failed', fileName: '数学练习册.pdf', filePath: '/data/data/com.readcraft.app/files/pdf_imports/pdf_seed_failed.pdf',
+      tag: '数学·一年级上册', status: 'failed', stageLabel: '识别失败', error: '没有找到课文。请确认这是语文教材，或者点「再试一次」。',
+      pageCount: 0, pages: [], lessons: [], createdAt: '__NOW_MINUS_2H_MS__', updatedAt: '__NOW_MINUS_2H_MS__'
+    }
+  ]
 };
 
 // 压力数据：超长标题、30 段、超长错句、英文长标题——最容易挤在一起的情况

@@ -210,6 +210,19 @@ tap_text "家长中心" 1 1 && {
 seed_db "$ROOT/tools/ui-check/seed-result.json"
 launch
 shot 20-today-with-errors 2
+
+# PDF 识别课文：任务卡片 → 已拆好的课文清单 → 识别失败
+tap_text "添加" 1 2
+tap_text "语文一年级上册.pdf" 1 3
+shot 20b-pdf-import-ready 2
+tap_text "返回" 1 2
+tap_text "数学练习册.pdf" 1 2
+shot 20c-pdf-import-failed 2
+tap_text "返回" 1 1
+adb shell input keyevent 4
+sleep 1
+tab_today
+
 tap_text "《静夜思》·李白" 1 3
 shot 21-practice-pending 2
 tap_text "去练一句" 1 1
