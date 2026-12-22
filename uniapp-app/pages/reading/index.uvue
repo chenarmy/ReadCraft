@@ -192,6 +192,9 @@ onShow(() => {
     return
   }
   refreshData()
+  // 每次回到首页（切回今日 Tab / 从其他页面返回 / 回到前台）时，「我的篇目」默认停在「全部」
+  activeFilter.value = 'all'
+  currentPage.value = 1
 })
 
 const rows = computed((): Array<ArticleRow> => {

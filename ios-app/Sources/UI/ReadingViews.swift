@@ -35,6 +35,8 @@ struct ReadingHomeView: View {
     let appUpdater: AppUpdater
     /// 打开添加篇目页的请求：首次引导结束时也能由外层发起
     @Binding var addRequest: AddArticleRequest?
+    /// 外层每次切回「今日」时加一：把筛选复位到「全部」
+    let resetToken: Int
 
     @State private var activeFilter: String = "all"
     @State private var currentPage: Int = 1
@@ -151,6 +153,22 @@ struct ReadingHomeView: View {
                 pendingOpenArticleId = nil
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     path.append(PracticeRoute(articleId: id))
+                }
+            }
+            .onAppear {
+                // 进入首页（冷启动 / 切回今日 Tab）时，「我的篇目」默认停在「全部」
+                activeFilter = "all"
+                currentPage = 1
+            }
+            .onChange(of: resetToken) { _ in
+                activeFilter = "all"
+                currentPage = 1
+            }
+            .onChange(of: path.count) { count in
+                // 从朗读页返回首页时也回到「全部」
+                if count == 0 {
+                    activeFilter = "all"
+                    currentPage = 1
                 }
             }
             .navigationDestination(for: PracticeRoute.self) { route in

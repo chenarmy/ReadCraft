@@ -74,6 +74,10 @@ struct MainTabView: View {
     @State private var phase: LaunchPhase = .undecided
     @State private var startupUpdate: AppUpdateInfo? = nil
     @State private var addRequest: AddArticleRequest? = nil
+    /// 底部 Tab：每次启动都从「今日」开始，不记住上次停在哪个 Tab
+    @State private var selectedTab: Int = 0
+    /// 每次切回「今日」时加一，让首页把「我的篇目」筛选复位到「全部」
+    @State private var homeResetToken: Int = 0
 
     private var reviewBadgeCount: Int {
         let r = store.snapshot.articles.filter { !$0.archived }.reduce(0) { $0 + $1.pendingErrors.filter { !$0.resolved }.count }
@@ -146,22 +150,28 @@ struct MainTabView: View {
     }
 
     private var tabs: some View {
-        TabView {
-            ReadingHomeView(aiClient: aiClient, appUpdater: appUpdater, addRequest: $addRequest)
+        TabView(selection: $selectedTab) {
+            ReadingHomeView(aiClient: aiClient, appUpdater: appUpdater, addRequest: $addRequest, resetToken: homeResetToken)
                 .tabItem {
                     Label("今日", systemImage: "sun.max")
                 }
+                .tag(0)
 
             HomeworkHomeView(aiClient: aiClient)
                 .tabItem {
                     Label("作业检查", systemImage: "checkmark.square")
                 }
+                .tag(1)
 
             ReviewBookView(aiClient: aiClient)
                 .tabItem {
                     Label("复习本", systemImage: "bookmark")
                 }
                 .badge(reviewBadgeCount)
+                .tag(2)
+        }
+        .onChange(of: selectedTab) { tab in
+            if tab == 0 { homeResetToken += 1 }
         }
     }
 
