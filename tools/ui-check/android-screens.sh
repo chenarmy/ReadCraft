@@ -92,6 +92,7 @@ has_text() {
 }
 
 # 当前屏没有这段文字时先往下滑几次再点（结果态的「展开」通常在错句卡片下面）
+# 滑动从屏幕中上部起手，避开底部的固定操作栏（从操作栏上起手滑不动页面）
 tap_text_scroll() {
   local want="$1" occ="${2:-1}" tries="${3:-3}"
   local i
@@ -100,7 +101,7 @@ tap_text_scroll() {
       tap_text "$want" "$occ" 1
       return 0
     fi
-    adb shell input swipe 540 1750 540 850 300
+    adb shell input swipe 540 1300 540 450 300
     sleep 1
   done
   tap_text "$want" "$occ" 1
@@ -199,8 +200,8 @@ tap_text "家长中心" 1 1 && {
   adb shell input swipe 540 1800 540 600 400
   shot 19-parent-center-scrolled
   adb shell input swipe 540 600 540 1800 400
-  tap_text "阅读设置" 1 1 || true
-  adb shell input swipe 540 1800 540 500 400
+  adb shell input swipe 540 1500 540 400 400
+  sleep 1
   shot 19b-parent-center-reading
   tap_text "返回" || adb shell input keyevent 4
 }
@@ -216,7 +217,7 @@ shot 22-result 2
 adb shell input swipe 540 1700 540 900 400
 shot 22b-result-errors
 tap_text_scroll "展开" 1 3 && shot 23-result-details 2
-adb shell input swipe 540 1800 540 700 400
+adb shell input swipe 540 1300 540 400 400
 shot 24-result-scrolled 1
 tap_text "更多" && { tap_text "朗读记录" 1 1; shot 26-history 2; tap_prefix "第 1 段" || true; shot 27-history-detail 2; tap_text "关闭" || adb shell input keyevent 4; tap_text "关闭" || adb shell input keyevent 4; }
 adb shell input keyevent 4
@@ -224,8 +225,8 @@ sleep 1
 tab_review && shot 25-review-with-errors
 tab_today
 
-# 读得很准的篇目：先筛选「已过关」让《悯农》出现在列表里，再从「更多」进结果态，看绿色结论卡
-tap_prefix "已过关"
+# 读得很准的篇目：先筛「今日复习」让到期的《悯农》出现在列表里，再从「更多」进结果态，看绿色结论卡
+tap_prefix "今日复习"
 tap_text "《悯农》·李绅" 1 2 || true
 tap_text "更多" && { tap_text "逐字对照" 1 1; shot 28-result-passed 2; }
 
