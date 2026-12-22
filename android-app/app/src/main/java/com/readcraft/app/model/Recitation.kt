@@ -24,7 +24,9 @@ data class RecitationItem(
     val volume: String = "", // 教材册次或难度档
     val recite: String = "full", // full 全文 | section 课标只要求背名句
     val text: String,
-    val keyLines: List<String> = emptyList()
+    val keyLines: List<String> = emptyList(),
+    /** 单篇来源标注（预览页「来源：」一行优先显示它，为空时退回数据包的 zh / en 署名） */
+    val source: String = ""
 )
 
 @Serializable

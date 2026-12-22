@@ -182,7 +182,7 @@ class LocalStoreRepository(private val context: Context) {
         update { snap -> snap.copy(settings = settings) }
     }
 
-    /** 读取内置背诵库（assets/recitation_pack.json，约 0.7MB，调用方应放在后台线程） */
+    /** 读取内置背诵库（assets/recitation_pack.json，约 1.0MB，调用方应放在后台线程） */
     fun loadRecitationPack(): RecitationPack {
         val text = context.assets.open("recitation_pack.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
         return json.decodeFromString<RecitationPack>(text)

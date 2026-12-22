@@ -3,7 +3,7 @@ import { readStaticText } from '@/utils/platform.uts'
 
 /**
  * 内置背诵库数据包（static/recitation/recitation_pack.json，与 content/ 下的源文件逐字节一致）。
- * 首次打开背诵库时读一次，之后放在内存里；约 0.7MB、1234 篇。
+ * 首次打开背诵库时读一次，之后放在内存里；约 1.0MB、1297 篇。
  */
 
 export const PACK_RELATIVE_PATH = 'static/recitation/recitation_pack.json'
@@ -60,7 +60,8 @@ export function parseRecitationItem(o: UTSJSONObject): RecitationItem {
     volume: o.getString('volume') ?? '',
     recite: o.getString('recite') ?? 'full',
     text: o.getString('text') ?? '',
-    keyLines: stringList(o.getArray('keyLines'))
+    keyLines: stringList(o.getArray('keyLines')),
+    source: o.getString('source') ?? ''
   }
 }
 

@@ -13,6 +13,12 @@
 //   ios-app/Resources/recitation_pack.json                    iOS 副本
 //   uniapp-app/static/recitation/recitation_pack.json         uni-app x 副本
 // 各端副本必须逐字节一致，CI 会校验（tools/recitation/validate-pack.mjs）。
+//
+// 数据来源：
+//   1. 古诗文（课内 + 课外）：chinese-language-k12 上游数据集（只取公有领域原文）
+//   2. 现代散文与名著选读（中文）：content/recitation/modern/zh_extra.json（维基文库公有领域文本，逐条记录作者卒年与首发年）
+//   3. 作文范文（中文）：content/recitation/essays/essays.json（读伴原创，CC0）
+//   4. 英语名篇：content/recitation/english/english.json（Project Gutenberg 公有领域文本）
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -24,6 +30,9 @@ const contentDir = path.join(repoRoot, 'content', 'recitation');
 const packFile = path.join(contentDir, 'recitation_pack.json');
 const lockFile = path.join(contentDir, 'upstream.lock.json');
 const englishFile = path.join(contentDir, 'english', 'english.json');
+const modernFile = path.join(contentDir, 'modern', 'zh_extra.json');
+const essaysFile = path.join(contentDir, 'essays', 'essays.json');
+const SHAKE_SOURCE = '古诗文原文属公有领域；篇目与文本整理自 chinese-language-k12 / 丢词大作战（CC BY 4.0）';
 const copies = [
   path.join(repoRoot, 'android-app', 'app', 'src', 'main', 'assets', 'recitation_pack.json'),
   path.join(repoRoot, 'ios-app', 'Resources', 'recitation_pack.json'),
@@ -130,8 +139,54 @@ for (const x of poems) {
     recite: x.recite === 'section' ? 'section' : 'full',
     text,
     keyLines,
+    source: SHAKE_SOURCE,
     _rank: gradeRank[x.id] == null ? Number.MAX_SAFE_INTEGER : gradeRank[x.id],
   });
+}
+
+// ---------- 1b. 现代散文、名著选读与作文范文（中文） ----------
+// 维基文库文本：作者逝世满 50 年（≤ 1975）且原作发表于 1930 年及以前（美国公有领域）才允许收录；
+// 作文范文必须是读伴原创（CC0）。任何一条不满足直接构建失败。
+const modern = fs.existsSync(modernFile) ? JSON.parse(fs.readFileSync(modernFile, 'utf8')) : [];
+const essays = fs.existsSync(essaysFile) ? JSON.parse(fs.readFileSync(essaysFile, 'utf8')) : [];
+const extraZh = [];
+for (const m of modern) {
+  const tag = m.id || '(no id)';
+  if (m.license !== 'public-domain') fail(`现代文 ${tag} 不是公有领域稿件：${m.license}`);
+  const prov = m.provenance || {};
+  if (!(prov.authorDiedYear > 0) || prov.authorDiedYear > 1975) fail(`现代文 ${tag} 作者卒年不符合公有领域条件：${prov.authorDiedYear}`);
+  if (!(prov.publishedYear > 0) || prov.publishedYear > 1930) fail(`现代文 ${tag} 首发年不符合公有领域条件：${prov.publishedYear}`);
+  if (!m.source || !prov.wikisourceUrl) fail(`现代文 ${tag} 缺少来源标注`);
+  extraZh.push({ m, prefix: 'zh:modern:', source: m.source });
+}
+for (const e of essays) {
+  const tag = e.id || '(no id)';
+  if (e.license !== 'CC0-1.0') fail(`作文范文 ${tag} 许可应为 CC0：${e.license}`);
+  if (e.author !== '读伴原创') fail(`作文范文 ${tag} 作者应为读伴原创：${e.author}`);
+  if (!e.source) fail(`作文范文 ${tag} 缺少来源标注`);
+  extraZh.push({ m: e, prefix: 'zh:essay:', source: e.source });
+}
+for (const { m, prefix, source } of extraZh) {
+  if (!m.text || !m.title) fail(`${prefix}${m.id}: 缺少标题或正文`);
+  const item = {
+    id: prefix + m.id,
+    lang: 'ZH',
+    stage: m.stage || '课外',
+    level: Number.isFinite(Number(m.level)) ? Number(m.level) : 11,
+    category: m.category,
+    title: m.title,
+    author: m.author,
+    dynasty: m.dynasty || '',
+    volume: m.volume,
+    recite: 'full',
+    text: String(m.text).trim(),
+    keyLines: [],
+    source,
+    _rank: Number.MAX_SAFE_INTEGER,
+  };
+  if (seenIds.has(item.id)) fail('重复 id: ' + item.id);
+  seenIds.add(item.id);
+  zhItems.push(item);
 }
 
 // ---------- 2. 英语名篇 ----------
@@ -159,6 +214,7 @@ for (const e of english) {
     recite: 'full',
     text,
     keyLines: [],
+    source: e.source + '（公有领域）',
     _rank: enItems.length,
   });
 }
@@ -179,7 +235,7 @@ const pack = {
   schemaVersion: 1,
   packVersion: new Date().toISOString().slice(0, 10).replace(/-/g, '.'),
   attribution: {
-    zh: `古诗文原文属公有领域；篇目与文本整理自 chinese-language-k12 / 丢词大作战（CC BY 4.0），上游版本 ${lock.contentVersion}。`,
+    zh: `古诗文属公有领域（篇目整理自 chinese-language-k12 / 丢词大作战，CC BY 4.0，上游版本 ${lock.contentVersion}）；现代散文与名著选读取自中文维基文库的公有领域文本；作文范文为读伴原创（CC0）。`,
     en: 'English texts are public-domain works taken from Project Gutenberg; the selection was curated for ReadCraft.',
   },
   counts: stageCounts,

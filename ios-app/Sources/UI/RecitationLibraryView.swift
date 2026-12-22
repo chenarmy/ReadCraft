@@ -109,7 +109,7 @@ struct RecitationLibraryView: View {
                     loadFailed = true
                     return
                 }
-                // 1234 条的搜索键在后台算好，避免打开时卡顿
+                // 1297 条的搜索键在后台算好，避免打开时卡顿
                 Task.detached(priority: .userInitiated) {
                     let entries = loaded.items.map { Entry(item: $0, key: RecitationLibrary.searchKey($0)) }
                     await MainActor.run {
@@ -315,7 +315,7 @@ struct RecitationLibraryView: View {
             explicitPages: fullSegments,
             sentencesPerPage: perPage
         ).count
-        let attribution = item.lang == "EN" ? pack.attribution.en : pack.attribution.zh
+        let attribution = item.source.isEmpty ? (item.lang == "EN" ? pack.attribution.en : pack.attribution.zh) : item.source
 
         return VStack(spacing: 0) {
             ScrollView {

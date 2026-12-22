@@ -607,7 +607,7 @@ struct ArticleCaptureView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            Text("背诵库里有小学到高中的古诗文和英语名篇。教材音频可以转成文字，存进「我的文库」反复用。内容只存在这台设备上。")
+            Text("背诵库里有古诗文、名著、散文、作文和英语名篇。教材音频可以转成文字，存进「我的文库」反复用。内容只存在这台设备上。")
                 .font(.system(size: 13))
                 .lineSpacing(5)
                 .foregroundColor(Arco.textMuted)

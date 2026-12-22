@@ -317,7 +317,7 @@ const previewItem = computed((): RecitationItem => {
   const p = preview.value
   if (p != null) return p
   const blank: RecitationItem = {
-    id: '', lang: 'ZH', stage: '', level: 0, category: '', title: '', author: '', dynasty: '', volume: '', recite: 'full', text: '', keyLines: []
+    id: '', lang: 'ZH', stage: '', level: 0, category: '', title: '', author: '', dynasty: '', volume: '', recite: 'full', text: '', keyLines: [], source: ''
   }
   return blank
 })
@@ -328,7 +328,7 @@ const previewSource = computed((): string => {
   const p = preview.value
   if (p == null) return ''
   if (p.stage == STAGE_PERSONAL) return '这是我自己保存的文库内容，只保存在本机。'
-  const attribution = p.lang == 'EN' ? pack.value!.attribution.en : pack.value!.attribution.zh
+  const attribution = p.source.trim().length > 0 ? p.source : (p.lang == 'EN' ? pack.value!.attribution.en : pack.value!.attribution.zh)
   return `来源：${attribution}`
 })
 

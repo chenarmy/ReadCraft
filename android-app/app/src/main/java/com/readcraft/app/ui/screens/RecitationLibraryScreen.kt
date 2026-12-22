@@ -95,7 +95,7 @@ fun RecitationLibraryDialog(
             .onFailure { loadError = it.message ?: "未知错误" }
     }
     val personal = remember(libraryItems) { libraryItems.map { RecitationLibrary.toRecitationItem(it) } }
-    // 搜索键（1234 条的归一化文本）在后台线程算好，避免打开背诵库时卡顿
+    // 搜索键（1297 条的归一化文本）在后台线程算好，避免打开背诵库时卡顿
     var entries by remember { mutableStateOf<List<LibraryEntry>>(emptyList()) }
     LaunchedEffect(pack, personal) {
         entries = withContext(Dispatchers.Default) {
@@ -426,7 +426,7 @@ private fun LibraryPreviewPane(
     val blockCount = remember(fullSegments, sentencesPerPage) {
         PaginationEngine.buildArticlePages(PaginationEngine.mergeSegments(fullSegments), fullSegments, sentencesPerPage).size
     }
-    val attribution = if (item.lang == "EN") pack.attribution.en else pack.attribution.zh
+    val attribution = item.source.ifBlank { if (item.lang == "EN") pack.attribution.en else pack.attribution.zh }
 
     Column(modifier = Modifier.fillMaxSize()) {
         LibraryHeader(

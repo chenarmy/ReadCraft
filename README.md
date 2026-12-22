@@ -51,9 +51,9 @@
    - **文章保存后可编辑**：可修改标题，逐段改字、调序、删除或新增段落，用于订正 OCR 识别错的字；原句被改写或删除的错句自动移除，进度按新内容重算。
    - 录制 16kHz 单声道 WAV 后直传 **DeepSeek 专用 ASR**（`POST https://api.deepseek.com/v1/tools/asr`），本地毫秒级中英文 LCS 逐字词比对，高亮标出 **读对 / 漏读 / 错读 / 多读**，支持录音回放与 AI 深度点评；转写失败或未识别到语音时保留录音，可直接重试转写。
    - **错句靶向复读验证**：自动提取错句队列，逐句重录验证，达标（默认 ≥95%）自动销项，全部清零即标记「已通关」并按本地艾宾浩斯周期提醒复习（首次通关 1 天后复习，到期复习通过后依次按 3 / 7 / 15 / 30 天推进，同日重复通关不改动计划，完成 30 天阶段后结束复习计划）。
-3. **内置背诵库（三端，v1.4.0 起；Android / iOS 自 v1.3.7）**
-   - 添加篇目页「背诵库」：内置 **小学 / 初中 / 高中课标古诗文 313 篇、课外拓展名篇 887 篇**（合计 1200 篇）与 **英语名篇 34 篇**（基础 22 篇 / 进阶 12 篇，取自 Project Gutenberg）。
-   - 按学段浏览，二级筛选：小学 / 初中按年级，高中、课外按册次或专题，英语按难度；支持按标题、作者、开头搜索（忽略标点与大小写）；预览全文后一键导入为普通可编辑文章，标签自动取「学段·册次」。
+3. **内置背诵库（三端；v1.4.0 起含现代散文、名著、作文范文，Android / iOS 自 v1.3.7）**
+   - 添加篇目页「背诵库」：内置 **小学 / 初中 / 高中课标古诗文 313 篇、课外拓展名篇 887 篇**（合计 1200 篇古诗文）、**现代散文 13 篇**（鲁迅、朱自清、徐志摩、许地山、郑振铎）、**名著选读 15 篇**（《西游记》《三国演义》《红楼梦》《水浒传》《儒林外史》节选，以及鲁迅《孔乙己》《一件小事》《阿Q正传》《狂人日记》）、**作文范文 25 篇**（读伴原创：写人、记事、写景、状物、想象、日记、书信、读后感、议论），与 **英语名篇 44 篇**（基础 28 篇 / 进阶 16 篇，含 10 篇名著开场 / 节选，全部取自 Project Gutenberg）。
+   - 按学段浏览，二级筛选：小学 / 初中按年级，高中、课外按册次或专题（课外拓展含诗经楚辞、汉魏六朝、唐诗、宋词、元曲、明清诗文、现代散文、名著选读、作文范文），英语按难度；支持按标题、作者、开头搜索（忽略标点与大小写）；每篇预览底部标注自己的来源；预览全文后一键导入为普通可编辑文章，标签自动取「学段·册次」。
    - 课标只要求背诵名句的 **89 篇文言文**可选「仅导入名句」或「导入全文」。
    - 诗歌导入后在朗读页按原诗行居中原样显示；超过「每段句数」的长诗节会均分成几段朗读。
 4. **音频文件导入与我的文库（三端；uni-app x App 端目前仅支持 WAV）**
@@ -78,11 +78,13 @@
 | 内容 | 来源 | 许可 | 署名要求 |
 | --- | --- | --- | --- |
 | 中文古诗文 1200 篇 | [`diuci/chinese-language-k12`](https://github.com/diuci/chinese-language-k12)（`data/poems.json`，上游版本 2026.10.03，固定提交 `bbee98d`） | 诗文原文属公有领域；篇目编排与文本整理为 CC BY 4.0 | App 内标注「来源：chinese-language-k12 / 丢词大作战」 |
-| 英语名篇 34 篇 | [Project Gutenberg](https://www.gutenberg.org/) 电子书（莎士比亚、拜伦、雪莱、济慈、华兹华斯、朗费罗、惠特曼、狄金森、弗罗斯特、吉卜林、丁尼生、布莱克、彭斯、爱伦·坡、格雷、叶芝、米莱、林肯、培根、狄更斯、奥斯汀、勃朗特、梭罗、爱默生、多恩等 28 位作家与演讲者；逐篇来源编号见 `content/recitation/english/english.json`） | 公有领域（美国） | App 内标注「Source: Project Gutenberg」 |
+| 现代散文 13 篇、名著选读 15 篇 | [中文维基文库](https://zh.wikisource.org/)（逐篇记录页面、版本号、作者卒年与首发年，见 `content/recitation/modern/zh_extra.json`） | 公有领域：作者逝世满 50 年（均 ≤ 1958）且原作发表于 1930 年及以前（美国公有领域） | App 内逐篇标注「中文维基文库《篇名》（作者，年份；公有领域）」 |
+| 作文范文 25 篇 | 读伴原创（`content/recitation/essays/essays.json`） | CC0 1.0（读伴原创，可自由使用） | App 内逐篇标注「读伴原创作文范文（CC0，可自由使用）」 |
+| 英语名篇 44 篇 | [Project Gutenberg](https://www.gutenberg.org/) 电子书（诗歌、演讲、散文与《傲慢与偏见》《简·爱》《白鲸》《哈克贝利·费恩历险记》《小妇人》《绿山墙的安妮》《金银岛》《秘密花园》《绿野仙踪》《圣诞颂歌》《野性的呼唤》《福尔摩斯探案集》等名著开场 / 节选；逐篇来源编号见 `content/recitation/english/english.json`） | 公有领域（美国） | App 内逐篇标注「Project Gutenberg eBook #编号（公有领域）」 |
 
-- **数据包**：`content/recitation/recitation_pack.json`（单文件，约 0.7 MB，每篇一行），构建时逐字节复制到 `android-app/app/src/main/assets/recitation_pack.json`、`ios-app/Resources/recitation_pack.json` 与 `uniapp-app/static/recitation/recitation_pack.json`，由 `tools/recitation/validate-pack.mjs` 在 CI 中校验三端副本一致。
+- **数据包**：`content/recitation/recitation_pack.json`（单文件，约 1.0 MB，每篇一行，带单篇 `source` 来源标注），构建时逐字节复制到 `android-app/app/src/main/assets/recitation_pack.json`、`ios-app/Resources/recitation_pack.json` 与 `uniapp-app/static/recitation/recitation_pack.json`，由 `tools/recitation/validate-pack.mjs` 在 CI 中校验三端副本一致。
 - **文本约定**：段落 / 诗节之间空一行，诗节内的诗行用单个换行分隔；App 导入时按空行切成朗读段。
-- **重建数据包**：`node tools/recitation/build-pack.mjs --upstream <path/to/data/poems.json>`（脚本会校验上游文件 sha256 与 `content/recitation/upstream.lock.json` 一致，拒绝混入非公有领域篇目）。英语篇目清单在 `content/recitation/english/english.json`，每条都记录来源电子书编号。
+- **重建数据包**：`node tools/recitation/build-pack.mjs --upstream <path/to/data/poems.json>`（脚本会校验上游文件 sha256 与 `content/recitation/upstream.lock.json` 一致，并逐条核验现代文的作者卒年 / 首发年与作文的 CC0 许可，拒绝混入非公有领域篇目）。英语篇目清单在 `content/recitation/english/english.json`，每条都记录来源电子书编号。
 - **教材内容怎么办**：受版权保护的课文不会、也不应随 App 分发（本仓库为公开仓库）。个人学习使用时，可在 App 内用「拍照识别」或「音频转文字」把自己手里的教材转成文字，存入只保存在本机的「我的文库」反复练习——App 只提供工具，不提供、不传播教材内容。
 
 ---
@@ -96,6 +98,8 @@
 │   └── Resources/recitation_pack.json # 内置背诵库数据包（由构建脚本从 content/ 复制）
 ├── content/recitation/               # 背诵库数据源与数据包（与客户端无关）
 │   ├── upstream.lock.json            # 上游数据集固定提交与 sha256
+│   ├── modern/zh_extra.json          # 现代散文与名著选读（维基文库公有领域文本，含作者卒年/首发年/版本号）
+│   ├── essays/essays.json            # 读伴原创作文范文（CC0）
 │   ├── english/english.json          # 英语名篇清单与 Project Gutenberg 来源编号
 │   └── recitation_pack.json          # 打包后的数据包（唯一源文件，三端副本须与之一致）
 ├── docs/

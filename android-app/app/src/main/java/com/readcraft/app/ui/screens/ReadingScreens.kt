@@ -482,7 +482,7 @@ fun ArticleCaptureScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "背诵库里有小学到高中的古诗文和英语名篇。教材音频可以转成文字，存进「我的文库」反复用。内容只存在这台设备上。",
+                    "背诵库里有古诗文、名著、散文、作文和英语名篇。教材音频可以转成文字，存进「我的文库」反复用。内容只存在这台设备上。",
                     fontSize = 13.sp,
                     color = ArcoColors.TextMuted,
                     lineHeight = 19.sp

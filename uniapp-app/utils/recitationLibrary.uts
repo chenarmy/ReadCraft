@@ -152,6 +152,7 @@ export function search(items: Array<RecitationItem>, query: string): Array<Recit
 /** 高中册次、课外专题、英语难度的显示顺序（小学 / 初中的册次由 volumeRank 按年级与上下册推出） */
 const VOLUME_ORDER: Array<string> = [
   '必修上册', '必修下册', '选择性必修上册', '选择性必修中册', '选择性必修下册', '选修（2026起默写）',
+  '现代散文', '名著选读', '作文范文',
   '诗经楚辞', '汉魏六朝', '唐诗', '宋词', '元曲', '明清诗文',
   '基础', '进阶'
 ]
@@ -340,7 +341,8 @@ export function toRecitationItem(lib: LibraryItem): RecitationItem {
     volume: lib.sourceType,
     recite: 'full',
     text: lib.text,
-    keyLines: []
+    keyLines: [],
+    source: ''
   }
 }
 

@@ -212,7 +212,7 @@ final class LocalStore: ObservableObject {
         persist(next)
     }
 
-    /// 读取内置背诵库（随 App 打包的 Resources/recitation_pack.json，约 0.7MB）。
+    /// 读取内置背诵库（随 App 打包的 Resources/recitation_pack.json，约 1.0MB）。
     /// 解析在后台线程进行，完成后回到主线程回调；只解析一次并缓存。
     nonisolated static func loadRecitationPack(completion: @escaping (RecitationPack?) -> Void) {
         if let cached = recitationPackCache {

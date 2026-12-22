@@ -31,7 +31,7 @@ struct OnboardingView: View {
         switch step {
         case 0: return ("读伴", "孩子对着手机背，哪里读错当场标出来，家长看一眼结果就行。")
         case 1: return ("先配好识别服务", "录音查错和拍照认字要用 DeepSeek 的识别服务，需要一个 API Key。现在配，或者以后在右上角的「家长中心」里配。")
-        default: return ("选一篇试试", "背诵库里有小学到高中的古诗文和英语名篇。选一篇，孩子就可以开始背了。")
+        default: return ("选一篇试试", "背诵库里有古诗文、名著、散文、作文和英语名篇。选一篇，孩子就可以开始背了。")
         }
     }
 

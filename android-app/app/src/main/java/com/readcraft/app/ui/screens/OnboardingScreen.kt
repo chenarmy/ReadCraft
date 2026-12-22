@@ -80,7 +80,7 @@ fun OnboardingScreen(
         val (title, body) = when (step) {
             0 -> "读伴" to "孩子对着手机背，哪里读错当场标出来，家长看一眼结果就行。"
             1 -> "先配好识别服务" to "听录音挑错、认照片里的字，要用 DeepSeek 的识别服务，需要一个 API Key。现在配，或者以后在右上角的「家长中心」里配。"
-            else -> "选一篇试试" to "背诵库里有小学到高中的古诗文和英语名篇。选一篇，孩子就可以开始背了。"
+            else -> "选一篇试试" to "背诵库里有古诗文、名著、散文、作文和英语名篇。选一篇，孩子就可以开始背了。"
         }
         Text(title, fontFamily = ReadingFontFamily, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 40.sp, color = ArcoColors.TextPrimary)
         Spacer(Modifier.height(16.dp))

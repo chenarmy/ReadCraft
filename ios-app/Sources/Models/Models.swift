@@ -339,9 +339,11 @@ struct RecitationItem: Codable, Identifiable, Equatable {
     var recite: String = "full" // full 全文 | section 课标只要求背名句
     var text: String
     var keyLines: [String] = []
+    /// 单篇来源标注（预览页「来源：」一行优先显示它，为空时退回数据包的 zh / en 署名）
+    var source: String = ""
 
     enum CodingKeys: String, CodingKey {
-        case id, lang, stage, level, category, title, author, dynasty, volume, recite, text, keyLines
+        case id, lang, stage, level, category, title, author, dynasty, volume, recite, text, keyLines, source
     }
 
     init(
@@ -356,7 +358,8 @@ struct RecitationItem: Codable, Identifiable, Equatable {
         volume: String = "",
         recite: String = "full",
         text: String,
-        keyLines: [String] = []
+        keyLines: [String] = [],
+        source: String = ""
     ) {
         self.id = id
         self.lang = lang
@@ -370,6 +373,7 @@ struct RecitationItem: Codable, Identifiable, Equatable {
         self.recite = recite
         self.text = text
         self.keyLines = keyLines
+        self.source = source
     }
 
     init(from decoder: Decoder) throws {
@@ -386,6 +390,7 @@ struct RecitationItem: Codable, Identifiable, Equatable {
         recite = try c.decodeIfPresent(String.self, forKey: .recite) ?? "full"
         text = try c.decode(String.self, forKey: .text)
         keyLines = try c.decodeIfPresent([String].self, forKey: .keyLines) ?? []
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
     }
 }
 

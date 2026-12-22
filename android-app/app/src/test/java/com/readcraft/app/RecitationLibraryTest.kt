@@ -35,10 +35,10 @@ class RecitationLibraryTest {
     @Test
     fun pack_hasAllStagesAttributionAndOnlyPublicDomainTexts() {
         assertEquals(1, pack.schemaVersion)
-        assertEquals(1234, pack.items.size)
-        assertEquals(1200, pack.items.count { it.lang == "ZH" })
-        assertEquals(34, pack.items.count { it.lang == "EN" })
-        assertEquals(mapOf("小学" to 109, "初中" to 121, "高中" to 83, "课外" to 887, "英语" to 34), pack.counts)
+        assertEquals(1297, pack.items.size)
+        assertEquals(1253, pack.items.count { it.lang == "ZH" })
+        assertEquals(44, pack.items.count { it.lang == "EN" })
+        assertEquals(mapOf("小学" to 109, "初中" to 121, "高中" to 83, "课外" to 940, "英语" to 44), pack.counts)
         assertTrue(pack.attribution.zh.contains("chinese-language-k12"))
         assertTrue(pack.attribution.en.contains("Project Gutenberg"))
 
@@ -47,6 +47,7 @@ class RecitationLibraryTest {
         for (it in pack.items) {
             assertTrue(it.text.isNotBlank())
             assertTrue(it.title.isNotBlank())
+            assertTrue("${it.id} 缺少来源标注", it.source.isNotBlank())
             assertFalse("${it.id} 含教材内容", forbidden.any { f -> it.text.contains(f) || it.title.contains(f) })
             assertFalse("${it.id} 正文含连续空行", it.text.contains("\n\n\n"))
             assertEquals("${it.id} 正文首尾不能有空白", it.text.trim(), it.text)
@@ -62,6 +63,22 @@ class RecitationLibraryTest {
             }
         }
         assertEquals(89, pack.items.count { it.recite == "section" })
+
+        // 课内外延三类：现代散文、名著选读、作文范文，各自要有来源且能区分来源
+        assertEquals(13, pack.items.count { it.volume == "现代散文" })
+        assertEquals(15, pack.items.count { it.volume == "名著选读" })
+        assertEquals(25, pack.items.count { it.volume == "作文范文" })
+        val beijing = item("zh:modern:beijing")
+        assertEquals("《背影》·朱自清", RecitationLibrary.displayTitle(beijing))
+        assertEquals("课外拓展", RecitationLibrary.tagOf(beijing))
+        assertTrue(beijing.source.contains("维基文库"))
+        val essay = item("zh:essay:wode-mama")
+        assertEquals("《我的妈妈》·读伴原创", RecitationLibrary.displayTitle(essay))
+        assertTrue(essay.source.contains("读伴原创"))
+        assertTrue(essay.source.contains("CC0"))
+        val moby = item("en:moby-dick-opening")
+        assertTrue(moby.source.contains("Project Gutenberg"))
+        assertTrue(pack.items.filter { it.lang == "EN" }.all { it.source.contains("Project Gutenberg") })
     }
 
     private fun stripPunctuation(s: String): String =
@@ -156,7 +173,10 @@ class RecitationLibraryTest {
             listOf("必修上册", "必修下册", "选择性必修上册", "选择性必修中册", "选择性必修下册", "选修（2026起默写）"),
             RecitationLibrary.subFilters(items, "高中")
         )
-        assertEquals(listOf("诗经楚辞", "汉魏六朝", "唐诗", "宋词", "元曲", "明清诗文"), RecitationLibrary.subFilters(items, "课外"))
+        assertEquals(
+            listOf("现代散文", "名著选读", "作文范文", "诗经楚辞", "汉魏六朝", "唐诗", "宋词", "元曲", "明清诗文"),
+            RecitationLibrary.subFilters(items, "课外")
+        )
 
         // 指定学段时按年级、册次归拢（上游排名会把不同册次交错排在一起），同一册内保持数据包顺序
         val senior = RecitationLibrary.filter(items, "高中")
@@ -178,10 +198,13 @@ class RecitationLibraryTest {
         assertTrue(grade3.isNotEmpty())
         assertTrue(grade3.all { it.stage == "小学" && it.level == 3 })
         val advanced = RecitationLibrary.filter(items, "英语", "进阶")
-        assertEquals(12, advanced.size)
+        assertEquals(16, advanced.size)
         assertTrue(advanced.all { it.volume == "进阶" && it.level == 2 })
-        assertEquals(887, RecitationLibrary.filter(items, "课外").size)
-        assertEquals(1234, RecitationLibrary.filter(items, "").size)
+        assertEquals(940, RecitationLibrary.filter(items, "课外").size)
+        assertEquals(13, RecitationLibrary.filter(items, "课外", "现代散文").size)
+        assertEquals(15, RecitationLibrary.filter(items, "课外", "名著选读").size)
+        assertEquals(25, RecitationLibrary.filter(items, "课外", "作文范文").size)
+        assertEquals(1297, RecitationLibrary.filter(items, "").size)
 
         val personal = listOf(
             LibraryItem(id = "1", title = "Unit 1 Hello", lang = "EN", tag = "Our World 3上", text = "Hello!\n\nHi!", sourceType = "音频转写", createdAt = 0, updatedAt = 0),

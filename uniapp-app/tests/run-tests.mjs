@@ -532,13 +532,21 @@ const packCopy = fs.readFileSync(path.join(ROOT, 'static', 'recitation', 'recita
 assert.ok(packSource.equals(packCopy), 'static/recitation/recitation_pack.json must be byte-identical to content/recitation/recitation_pack.json');
 const pack = JSON.parse(packCopy.toString('utf8'));
 assert.equal(pack.schemaVersion, 1);
-assert.equal(pack.items.length, 1234);
-assert.equal(pack.items.filter(it => it.lang === 'ZH').length, 1200);
-assert.equal(pack.items.filter(it => it.lang === 'EN').length, 34);
-assert.deepEqual(pack.counts, { 小学: 109, 初中: 121, 高中: 83, 课外: 887, 英语: 34 });
+assert.equal(pack.items.length, 1297);
+assert.equal(pack.items.filter(it => it.lang === 'ZH').length, 1253);
+assert.equal(pack.items.filter(it => it.lang === 'EN').length, 44);
+assert.deepEqual(pack.counts, { 小学: 109, 初中: 121, 高中: 83, 课外: 940, 英语: 44 });
 assert.ok(pack.attribution.zh.includes('chinese-language-k12'));
 assert.ok(pack.attribution.en.includes('Project Gutenberg'));
+assert.ok(pack.items.every(it => typeof it.source === 'string' && it.source.length > 0), 'Every item must carry its own source note');
+assert.equal(pack.items.filter(it => it.volume === '现代散文').length, 13);
+assert.equal(pack.items.filter(it => it.volume === '名著选读').length, 15);
+assert.equal(pack.items.filter(it => it.volume === '作文范文').length, 25);
 const byId = id => pack.items.find(it => it.id === id);
+assert.ok(byId('zh:modern:beijing').source.includes('维基文库'));
+assert.ok(byId('zh:essay:wode-mama').source.includes('读伴原创'));
+assert.ok(byId('zh:essay:wode-mama').source.includes('CC0'));
+assert.ok(byId('en:moby-dick-opening').source.includes('Project Gutenberg'));
 
 const lib = loadUtsModule('utils/recitationLibrary.uts', { mergeSegmentsContent: pageMod.mergeSegmentsContent });
 
@@ -608,7 +616,7 @@ assert.equal(lib.search(items, '不存在的篇目xyz').length, 0);
 assert.deepEqual(lib.subFilters(items, '小学'), ['一年级', '二年级', '三年级', '四年级', '五年级', '六年级']);
 assert.deepEqual(lib.subFilters(items, '英语'), ['基础', '进阶']);
 assert.deepEqual(lib.subFilters(items, '高中'), ['必修上册', '必修下册', '选择性必修上册', '选择性必修中册', '选择性必修下册', '选修（2026起默写）']);
-assert.deepEqual(lib.subFilters(items, '课外'), ['诗经楚辞', '汉魏六朝', '唐诗', '宋词', '元曲', '明清诗文']);
+assert.deepEqual(lib.subFilters(items, '课外'), ['现代散文', '名著选读', '作文范文', '诗经楚辞', '汉魏六朝', '唐诗', '宋词', '元曲', '明清诗文']);
 const senior = lib.filter(items, '高中');
 const seniorRanks = senior.map(it => lib.volumeRank(it.volume));
 assert.deepEqual(seniorRanks, [...seniorRanks].sort((a, b) => a - b));
@@ -628,10 +636,20 @@ const grade3 = lib.filter(items, '小学', '三年级');
 assert.ok(grade3.length > 0);
 assert.ok(grade3.every(it => it.stage === '小学' && it.level === 3));
 const advanced = lib.filter(items, '英语', '进阶');
-assert.equal(advanced.length, 12);
+assert.equal(advanced.length, 16);
 assert.ok(advanced.every(it => it.volume === '进阶' && it.level === 2));
-assert.equal(lib.filter(items, '课外').length, 887);
-assert.equal(lib.filter(items, '').length, 1234);
+assert.equal(lib.filter(items, '课外').length, 940);
+assert.equal(lib.filter(items, '课外', '现代散文').length, 13);
+assert.equal(lib.filter(items, '课外', '名著选读').length, 15);
+assert.equal(lib.filter(items, '课外', '作文范文').length, 25);
+assert.equal(lib.filter(items, '').length, 1297);
+// 课内外延篇目导入后的标题与标签
+const beijingArticle = lib.toArticle(byId('zh:modern:beijing'), 46);
+assert.equal(beijingArticle.title, '《背影》·朱自清');
+assert.equal(beijingArticle.tag, '课外拓展');
+const essayArticle = lib.toArticle(byId('zh:essay:wode-mama'), 47);
+assert.equal(essayArticle.title, '《我的妈妈》·读伴原创');
+assert.equal(essayArticle.tag, '课外拓展');
 
 const personal = [
   { id: '1', title: 'Unit 1 Hello', lang: 'EN', tag: 'Our World 3上', text: 'Hello!\n\nHi!', sourceType: '音频转写', createdAt: 0, updatedAt: 0 },

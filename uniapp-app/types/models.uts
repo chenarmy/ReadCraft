@@ -199,6 +199,8 @@ export type RecitationItem = {
   recite: string
   text: string
   keyLines: Array<string>
+  /** 单篇来源标注（预览页「来源：」一行优先显示它，为空时退回数据包的 zh / en 署名） */
+  source: string
 }
 
 export type RecitationPack = {
