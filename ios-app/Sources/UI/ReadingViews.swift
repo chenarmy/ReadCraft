@@ -489,6 +489,10 @@ struct ArticleCaptureView: View {
     @State private var showAdvanced: Bool = false
     @State private var didAutoOpenLibrary: Bool = false
 
+    // PDF 识别课文：任务详情页在本页的导航栈里打开；导入完成后的提示由本页显示
+    @State private var pdfTaskPath: [PdfImportRoute] = []
+    @State private var toast: String? = nil
+
     /// 打开这一页时是否直接进背诵库（今日任务卡「去挑一篇」、首次引导）
     private let openLibraryOnOpen: Bool
 
@@ -511,7 +515,7 @@ struct ArticleCaptureView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $pdfTaskPath) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if let target = appendToArticle {
@@ -527,6 +531,7 @@ struct ArticleCaptureView: View {
                     }
 
                     sourceCard
+                    pdfTasksCard
                     captureCard
 
                     if !segments.isEmpty {
@@ -547,6 +552,16 @@ struct ArticleCaptureView: View {
                 }
             }
             .onAppear(perform: autoOpenLibraryIfNeeded)
+            .navigationDestination(for: PdfImportRoute.self) { route in
+                PdfImportView(
+                    taskId: route.taskId,
+                    onBack: { pdfTaskPath.removeAll() },
+                    onImported: { count in
+                        pdfTaskPath.removeAll()
+                        toast = "已导入 \(count) 篇课文"
+                    }
+                )
+            }
             .onChange(of: pickedPhotoItem) { newItem in
                 guard let newItem = newItem else { return }
                 Task {
@@ -570,7 +585,7 @@ struct ArticleCaptureView: View {
             }
             .sheet(isPresented: $showDocPicker) {
                 DocumentPickerView(types: [.pdf, .image, .data]) { url in
-                    recognizeFile(url: url, isDoc: true)
+                    handlePickedDocument(url)
                 }
             }
             .fullScreenCover(isPresented: $showCropper) {
@@ -603,6 +618,59 @@ struct ArticleCaptureView: View {
                 }
             }
         }
+        .rcToast($toast)
+    }
+
+    /// 「PDF 识别任务」：选了教材 PDF 后在这里显示进度，点进去可以勾选要导入的课文
+    @ViewBuilder
+    private var pdfTasksCard: some View {
+        let tasks = store.snapshot.pdfImports
+        if !tasks.isEmpty {
+            let active = tasks.filter { $0.inProgress }.count
+            ArcoCard {
+                HStack {
+                    Text("PDF 识别任务")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(Arco.textPrimary)
+                    Spacer()
+                    Text(active > 0 ? "\(active) 个进行中" : "都可以查看了")
+                        .font(.system(size: 13))
+                        .foregroundColor(active > 0 ? Arco.primary : Arco.textMuted)
+                }
+                ForEach(Array(tasks.prefix(3))) { task in
+                    pdfTaskRow(task)
+                }
+            }
+        }
+    }
+
+    private func pdfTaskRow(_ task: PdfImportTask) -> some View {
+        Button {
+            pdfTaskPath.append(PdfImportRoute(taskId: task.id))
+        } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.fileName)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(Arco.textPrimary)
+                        .lineLimit(1)
+                    Text(PdfImportEngine.taskStatusLabel(task))
+                        .font(.system(size: 13))
+                        .foregroundColor(task.status == "failed" ? Arco.danger : Arco.textSecondary)
+                }
+                Spacer(minLength: 8)
+                if task.inProgress {
+                    ProgressView().scaleEffect(0.7)
+                } else {
+                    Text("查看")
+                        .font(.system(size: 13))
+                        .foregroundColor(Arco.primary)
+                }
+            }
+            .frame(minHeight: Arco.minTapSize)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     /// 卡片「从哪里来？」：背诵库 / 音频转文字
@@ -878,6 +946,46 @@ struct ArticleCaptureView: View {
         let m = PaginationEngine.mergeSegments(newSegs)
         content = m
         if !m.isEmpty { lang = ReadingDiffEngine.detectLanguage(m) }
+    }
+
+    /// 文档选择器回调：选的是 PDF 就交给识别课文的任务（整本识别文字，再拆成一篇篇课文）；
+    /// 续录模式，以及图片、Word 文档，仍按原来的流程直接识别成一段正文
+    private func handlePickedDocument(_ url: URL) {
+        if appendToArticle == nil && Self.isPdfFile(url) {
+            startPdfImport(from: url)
+        } else {
+            recognizeFile(url: url, isDoc: true)
+        }
+    }
+
+    private static func isPdfFile(_ url: URL) -> Bool {
+        if url.pathExtension.lowercased() == "pdf" { return true }
+        // 没有扩展名或扩展名不对的，再看系统判定的类型
+        let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
+        return type?.conforms(to: .pdf) == true
+    }
+
+    /// 选了 PDF：不直接整本塞进编辑框，而是建一个识别任务（复制文件 → 排队 → 打开详情页）
+    private func startPdfImport(from url: URL) {
+        if store.snapshot.settings.deepseek.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            alertMsg = "请先在「家长中心」里填好识别服务的 API Key，才能识别教材 PDF"
+            showAlert = true
+            return
+        }
+        let fileName = url.lastPathComponent
+        isLoading = true
+        Task { @MainActor in
+            let task = await PdfImportQueue.shared.enqueuePdf(from: url, fileName: fileName.isEmpty ? "教材.pdf" : fileName)
+            isLoading = false
+            guard let task = task else {
+                alertMsg = "读取 PDF 失败，请换一份文件再试"
+                showAlert = true
+                return
+            }
+            // 等系统选择器完全收起再打开详情页，避免推送被忽略
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            pdfTaskPath = [PdfImportRoute(taskId: task.id)]
+        }
     }
 
     private func recognizeFile(url: URL, isDoc: Bool) {

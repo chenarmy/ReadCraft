@@ -9,7 +9,9 @@ import {
   LlmProfile,
   LibraryItem,
   ReadingSession,
-  PendingReadingError
+  PendingReadingError,
+  PdfImportLesson,
+  PdfImportTask
 } from '@/types/models.uts'
 
 const KEY_ARTICLES = 'readcraft_articles_v1'
@@ -17,6 +19,7 @@ const KEY_HOMEWORKS = 'readcraft_homeworks_v1'
 const KEY_SETTINGS = 'readcraft_settings_v1'
 const KEY_INITIALIZED = 'readcraft_init_v1'
 const KEY_LIBRARY = 'readcraft_library_v1'
+const KEY_PDF_IMPORTS = 'readcraft_pdf_imports_v1'
 
 // ---------------------------------------------------------------------------
 // 默认值与 JSON 解析：备份文件三端互通，缺字段一律取默认值（规则见规格第 2 节）
@@ -282,6 +285,58 @@ export function parseLibraryList(arr: Array<any> | null): Array<LibraryItem> {
   return out
 }
 
+function parsePdfImportLesson(o: UTSJSONObject): PdfImportLesson {
+  return {
+    id: o.getString('id') ?? '',
+    title: o.getString('title') ?? '',
+    author: o.getString('author') ?? '',
+    text: o.getString('text') ?? '',
+    startPage: o.getNumber('startPage') ?? 0,
+    endPage: o.getNumber('endPage') ?? 0,
+    // 老数据没有勾选标记：识别出来的课文默认都是勾上的
+    selected: o.getBoolean('selected') ?? true,
+    importedArticleId: o.getString('importedArticleId') ?? ''
+  }
+}
+
+function parsePdfImportLessonList(arr: Array<any> | null): Array<PdfImportLesson> {
+  const out: Array<PdfImportLesson> = []
+  const objs = jsonObjectArray(arr)
+  for (let i = 0; i < objs.length; i++) {
+    out.push(parsePdfImportLesson(objs[i]))
+  }
+  return out
+}
+
+export function parsePdfImportTaskJson(o: UTSJSONObject): PdfImportTask {
+  return {
+    id: o.getString('id') ?? '',
+    fileName: o.getString('fileName') ?? '',
+    filePath: o.getString('filePath') ?? '',
+    tag: o.getString('tag') ?? 'PDF导入',
+    status: o.getString('status') ?? 'pending',
+    progressCurrent: o.getNumber('progressCurrent') ?? 0,
+    progressTotal: o.getNumber('progressTotal') ?? 0,
+    stageLabel: o.getString('stageLabel') ?? '',
+    error: o.getString('error') ?? '',
+    pageCount: o.getNumber('pageCount') ?? 0,
+    pages: jsonStringArray(o.getArray('pages')),
+    lessons: parsePdfImportLessonList(o.getArray('lessons')),
+    createdAt: o.getNumber('createdAt') ?? 0,
+    updatedAt: o.getNumber('updatedAt') ?? 0
+  }
+}
+
+export function parsePdfImportList(arr: Array<any> | null): Array<PdfImportTask> {
+  const out: Array<PdfImportTask> = []
+  const objs = jsonObjectArray(arr)
+  for (let i = 0; i < objs.length; i++) {
+    const task = parsePdfImportTaskJson(objs[i])
+    if (task.id.length > 0) out.push(task)
+  }
+  return out
+}
+
 function parseProfile(o: UTSJSONObject | null, def: LlmProfile): LlmProfile {
   if (o == null) return def
   return {
@@ -333,6 +388,7 @@ let cacheSettings: AppSettings | null = null
 let cacheArticles: Array<ArticleItem> | null = null
 let cacheHomeworks: Array<HomeworkRecord> | null = null
 let cacheLibrary: Array<LibraryItem> | null = null
+let cachePdfImports: Array<PdfImportTask> | null = null
 let writeQueue: Promise<void> = Promise.resolve()
 
 function readRaw(key: string): string {
@@ -581,6 +637,58 @@ export function deleteHomeworkById(id: string): void {
   saveHomeworks(next)
 }
 
+// ------------------------------ PDF 识别任务 ------------------------------
+
+export function loadPdfImportTasks(): Array<PdfImportTask> {
+  if (cachePdfImports == null) {
+    cachePdfImports = parsePdfImportList(parseJsonArrayRoot(readRaw(KEY_PDF_IMPORTS)))
+  }
+  return copyList(cachePdfImports!)
+}
+
+export function savePdfImportTasks(list: Array<PdfImportTask>): void {
+  cachePdfImports = list
+  persist(KEY_PDF_IMPORTS, JSON.stringify(list))
+}
+
+export function getPdfImportTaskById(id: string): PdfImportTask | null {
+  const list = loadPdfImportTasks()
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id == id) {
+      return list[i]
+    }
+  }
+  return null
+}
+
+/** 新增或替换一个任务（按 id）；新任务排在最前面，和 Android 端一样后选的先识别 */
+export function upsertPdfImportTask(task: PdfImportTask): void {
+  const list = loadPdfImportTasks()
+  let found = false
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id == task.id) {
+      list[i] = task
+      found = true
+      break
+    }
+  }
+  if (!found) {
+    list.unshift(task)
+  }
+  savePdfImportTasks(list)
+}
+
+export function deletePdfImportTask(id: string): void {
+  const list = loadPdfImportTasks()
+  const next: Array<PdfImportTask> = []
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id != id) {
+      next.push(list[i])
+    }
+  }
+  savePdfImportTasks(next)
+}
+
 // ------------------------------ 备份与恢复 ------------------------------
 
 export function exportAllLocalDataJson(): string {
@@ -589,7 +697,8 @@ export function exportAllLocalDataJson(): string {
     articles: loadArticles(),
     homeworks: loadHomeworks(),
     libraryItems: loadLibraryItems(),
-    settings: loadSettings()
+    settings: loadSettings(),
+    pdfImports: loadPdfImportTasks()
   }
   return JSON.stringify(payload, null, 2)
 }
@@ -617,6 +726,8 @@ export function importAllLocalDataJson(jsonText: string): boolean {
     if (settingsVal != null) {
       saveSettings(parseSettingsJson(settingsVal))
     }
+    // 备份里带着哪几个 PDF 识别任务就换成哪几个；旧备份没有这一项时为空
+    savePdfImportTasks(parsePdfImportList(root.getArray('pdfImports')))
     uni.setStorageSync(KEY_INITIALIZED, '1')
     return true
   } catch (e) {

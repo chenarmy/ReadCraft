@@ -1,11 +1,15 @@
 <script lang="uts">
 import { ensureInitialized } from '@/services/storage.uts'
+import { resumePdfImportQueue } from '@/services/pdfImportQueue.uts'
 
 export default {
   onLaunch: function () {
     ensureInitialized()
   },
-  onShow: function () {},
+  onShow: function () {
+    // 回到前台：上次没跑完的 PDF 识别任务接着跑
+    resumePdfImportQueue()
+  },
   onHide: function () {}
 }
 </script>

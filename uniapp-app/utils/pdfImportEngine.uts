@@ -1,0 +1,464 @@
+import { ArticleItem, PdfImportLesson, PdfImportTask } from '@/types/models.uts'
+import { extractJsonText, repairJsonText } from '@/utils/jsonHelper.uts'
+import { detectLanguage } from '@/utils/readingDiff.uts'
+import { splitTextIntoSegmentsByBlankLine } from '@/utils/pagination.uts'
+import { countChars } from '@/utils/recitationLibrary.uts'
+
+/**
+ * PDF 识别课文的纯逻辑：文件名 → 标签、按页分块、提示词、模型返回的 JSON → 课文、跨块合并、课文 → 文章。
+ * 不依赖平台 API，便于单元测试；规则与 Android 端的 PdfImportEngine 逐条一致。
+ */
+
+export const SOURCE_TYPE = 'PDF 识别'
+/** 每一块交给文字模型拆分的页数 */
+export const CHUNK_PAGES = 10
+/** 文件名认不出学科和年级时用的标签 */
+export const DEFAULT_TAG = 'PDF导入'
+
+export const SYSTEM_PROMPT = '你是语文教材整理助手。只输出 JSON，不要输出任何解释或 Markdown 代码块。'
+
+/** 一块页的范围：起始页和结束页都包含在内，从 0 开始 */
+export type ChunkRange = {
+  start: number
+  end: number
+}
+
+// ------------------------------ 提示词与分块 ------------------------------
+
+export function buildUserPrompt(pages: Array<string>, fromIndex: number): string {
+  let sb = '下面是一本教材按页 OCR 得到的文字，页与页之间用【第N页】分隔。\n'
+  sb += '请找出其中适合朗读、背诵的课文篇目（现代文、古诗词、文言文、名句），忽略：目录、单元导语、生字表、拼音、注释、插图说明、课后练习、页眉页脚、页码。\n'
+  sb += '只输出 JSON 数组，每项格式：\n'
+  sb += '{"title":"课文标题（不带课号）","author":"作者，没有就空字符串","startPage":1,"endPage":2,"text":"课文正文，保留原文标点和换行，去掉拼音"}\n'
+  sb += '要求：\n'
+  sb += '1. 同一篇课文跨页时合并成一项，text 按原文顺序拼接。\n'
+  sb += '2. 不要把练习题、识字表、和大人一起读等算作课文。\n'
+  sb += '3. 如果这一段里没有课文，输出 []。\n\n'
+  for (let i = 0; i < pages.length; i++) {
+    sb += `【第${fromIndex + i + 1}页】\n`
+    sb += `${pages[i].trim()}\n\n`
+  }
+  return sb.trim()
+}
+
+/** 把页按 chunkSize 页分块；最后一块可以短一些 */
+export function chunkRanges(pageCount: number, chunkSize: number = CHUNK_PAGES): Array<ChunkRange> {
+  const out: Array<ChunkRange> = []
+  if (pageCount <= 0) return out
+  const size = chunkSize >= 1 ? chunkSize : 1
+  let start = 0
+  while (start < pageCount) {
+    const end = Math.min(start + size, pageCount) - 1
+    out.push({ start, end })
+    start = end + 1
+  }
+  return out
+}
+
+// ------------------------------ 文件名 → 标签 ------------------------------
+
+/** 文件名 → 文章标签：语文/数学/英语 + 年级册次；认不出时用「PDF导入」 */
+export function tagFromFileName(rawName: string): string {
+  let name = rawName.trim()
+  name = name.replace(/\.pdf(?:\.\d+)?$/i, '')
+  name = name.replace(/\.(docx?|pptx?)$/i, '')
+  const prefixes: Array<string> = ['义务教育教科书', '普通高中教科书', '教科书', '部编版', '统编版']
+  for (let i = 0; i < prefixes.length; i++) {
+    name = name.split(prefixes[i]).join('')
+  }
+  name = trimChars(name, ' ·-_—')
+  const grade = matchGrade(name)
+  let subject = ''
+  if (name.indexOf('语文') >= 0) {
+    subject = '语文'
+  } else if (name.indexOf('英语') >= 0) {
+    subject = '英语'
+  } else if (name.indexOf('数学') >= 0) {
+    subject = '数学'
+  }
+  if (subject.length > 0 && grade.length > 0) return `${subject}·${grade}`
+  if (subject.length > 0) return subject
+  if (grade.length > 0) return `教材·${grade}`
+  return DEFAULT_TAG
+}
+
+/** 「一年级上册」「三年级下册」「五年级」这样的年级册次；没有时为空串 */
+function matchGrade(name: string): string {
+  const matched = name.match(/[一二三四五六七八九]年级[上下]册|[七八九]年级[上下]册|[一二三四五六七八九]年级/)
+  if (matched == null) return ''
+  return matched.length > 0 ? matched[0] : ''
+}
+
+/** 选的是不是 PDF（只看扩展名，忽略大小写） */
+export function isPdfFileName(fileName: string): boolean {
+  return fileName.trim().toLowerCase().endsWith('.pdf')
+}
+
+// ------------------------------ 标题与课文 ------------------------------
+
+/** 去掉课号、「课文」前缀和书名号，标题里不留多余空白 */
+export function normalizeTitle(raw: string): string {
+  let t = raw.trim()
+  t = t.replace(/^[第\s]*[一二三四五六七八九十百零\d]+\s*[课节讲单元]\s*/, '')
+  t = t.replace(/^课文\s*[一二三四五六七八九十百零\d]*\s*/, '')
+  t = t.replace(/^\d+\s+/, '')
+  t = t.replace(/^[\s\d一二三四五六七八九十]+[、.．·]\s*/, '')
+  t = trimChars(t, '《》「」“”" ')
+  t = t.replace(/\s+/g, ' ').trim()
+  return t.length > 40 ? t.substring(0, 40) : t
+}
+
+/** 从模型输出里解析课文；兼容 ```json 代码块、前后多余说明、{"lessons":[...]} 包装 */
+export function parseLessons(raw: string, pageCount: number): Array<PdfImportLesson> {
+  const out: Array<PdfImportLesson> = []
+  const block = extractJsonText(raw)
+  if (block.trim().length == 0) return out
+  const arr = parseLessonArray(block)
+  if (arr == null) return out
+  for (let i = 0; i < arr.length; i++) {
+    const el = arr[i]
+    if (!(el instanceof UTSJSONObject)) continue
+    const obj = el as UTSJSONObject
+    const title = normalizeTitle(obj.getString('title') ?? '')
+    const text = (obj.getString('text') ?? '').trim()
+    // 没有标题、正文太短（不到 8 个字）的行是模型夹带的说明，丢掉
+    if (title.length == 0 || text.length < 8) continue
+    const author = (obj.getString('author') ?? '').trim()
+    const start = intField(obj, 'startPage') ?? 0
+    const end = intField(obj, 'endPage') ?? start
+    out.push({
+      id: `lesson_${start}_${titleHash(title)}`,
+      title,
+      author,
+      text,
+      startPage: clampInt(start, 0, pageCount),
+      endPage: clampInt(end, Math.max(start, 0), pageCount),
+      selected: true,
+      importedArticleId: ''
+    })
+  }
+  return out
+}
+
+/** 模型的输出应当是一个 JSON 数组，或者 {"lessons":[...]} 这样的包装 */
+function parseLessonArray(block: string): Array<any> | null {
+  let parsed = tryParseJson(block)
+  if (parsed == null) parsed = tryParseJson(repairJsonText(block))
+  if (parsed == null) return null
+  if (Array.isArray(parsed)) return parsed as Array<any>
+  if (parsed instanceof UTSJSONObject) {
+    return (parsed as UTSJSONObject).getArray('lessons')
+  }
+  return null
+}
+
+function tryParseJson(text: string): any | null {
+  try {
+    return JSON.parse(text)
+  } catch (e) {
+    return null
+  }
+}
+
+/** 读整数页码；模型偶尔会写成 "2" 这样的字符串，也认 */
+function intField(obj: UTSJSONObject, key: string): number | null {
+  const n = obj.getNumber(key)
+  if (n != null) return Math.floor(n)
+  const s = obj.getString(key)
+  if (s == null) return null
+  const parsed = parseInt(s.trim())
+  if (isNaN(parsed)) return null
+  return parsed
+}
+
+/**
+ * 课文 id 里的标题哈希。和 Android 端一样是「h = h * 31 + 字符码」，
+ * 这里每一步再对一个大质数取模，网页和 App 上都不会溢出，同一标题得到的 id 相同。
+ */
+function titleHash(title: string): number {
+  let h = 0
+  for (let i = 0; i < title.length; i++) {
+    h = (h * 31 + title.charCodeAt(i)) % 1048573
+  }
+  return h
+}
+
+/** 把数字夹进 [min, max]；min 比 max 还大时直接取 max（页码越界时 endPage 落在最后一页） */
+function clampInt(value: number, min: number, max: number): number {
+  if (min > max) return max
+  if (value < min) return min
+  if (value > max) return max
+  return value
+}
+
+/** 去掉两头出现在 chars 里的字符 */
+function trimChars(text: string, chars: string): string {
+  let start = 0
+  let end = text.length
+  while (start < end && chars.indexOf(text.charAt(start)) >= 0) start++
+  while (end > start && chars.indexOf(text.charAt(end - 1)) >= 0) end--
+  return text.substring(start, end)
+}
+
+/**
+ * 合并分块结果：同一标题且页码相接/重叠的篇目拼成一篇；其余按起始页排序。
+ * 模型在分块边界偶尔会把一篇课文切成两段，这里按标题和页码把它们接回来。
+ */
+export function mergeLessons(lessons: Array<PdfImportLesson>, pageCount: number): Array<PdfImportLesson> {
+  const sorted = sortByPage(lessons)
+  const out: Array<PdfImportLesson> = []
+  for (let i = 0; i < sorted.length; i++) {
+    const lesson = sorted[i]
+    const last = out.length > 0 ? out[out.length - 1] : null
+    const sameTitle = last != null && normalizeTitle(last.title) == normalizeTitle(lesson.title)
+    const adjacent = last != null && (
+      lesson.startPage <= 0 || last.endPage <= 0 || lesson.startPage <= last.endPage + 1
+    )
+    if (last != null && sameTitle && adjacent) {
+      // 两段互不包含时接在一起；一段已经包含另一段时取更长的那个
+      const keepLast = last.text.indexOf(lesson.text) >= 0 || lesson.text.indexOf(last.text) >= 0
+      let mergedText = `${trimTrailing(last.text)}\n\n${trimLeading(lesson.text)}`
+      if (keepLast) {
+        mergedText = lesson.text.length > last.text.length ? lesson.text : last.text
+      }
+      let endPage = Math.max(last.endPage, lesson.endPage)
+      if (pageCount > 0) {
+        endPage = Math.min(endPage, pageCount)
+      }
+      out[out.length - 1] = {
+        id: last.id,
+        title: last.title,
+        author: last.author.length > 0 ? last.author : lesson.author,
+        text: mergedText,
+        startPage: last.startPage,
+        endPage,
+        selected: last.selected,
+        importedArticleId: last.importedArticleId
+      }
+    } else {
+      out.push(lesson)
+    }
+  }
+  return out
+}
+
+/** 没有页码（0）的篇目排在最后，其余按起始页、结束页从小到大；顺序稳定 */
+function sortByPage(lessons: Array<PdfImportLesson>): Array<PdfImportLesson> {
+  const out: Array<PdfImportLesson> = []
+  for (let i = 0; i < lessons.length; i++) {
+    let pos = out.length
+    for (let j = 0; j < out.length; j++) {
+      if (comesBefore(lessons[i], out[j])) {
+        pos = j
+        break
+      }
+    }
+    out.splice(pos, 0, lessons[i])
+  }
+  return out
+}
+
+function comesBefore(a: PdfImportLesson, b: PdfImportLesson): boolean {
+  const keyA = a.startPage <= 0 ? 2147483647 : a.startPage
+  const keyB = b.startPage <= 0 ? 2147483647 : b.startPage
+  if (keyA != keyB) return keyA < keyB
+  return a.endPage < b.endPage
+}
+
+function trimTrailing(text: string): string {
+  return text.replace(/\s+$/, '')
+}
+
+function trimLeading(text: string): string {
+  return text.replace(/^\s+/, '')
+}
+
+// ------------------------------ 课文 → 文章 ------------------------------
+
+/** 课文 → 文章：正文按空行切成朗读段，语言自动判断，标签用教材名（如「语文·一年级上册」） */
+export function toArticle(lesson: PdfImportLesson, tag: string, now: number): ArticleItem {
+  const content = lesson.text.trim()
+  const pages = content.indexOf('\n\n') >= 0 ? splitTextIntoSegmentsByBlankLine(content) : []
+  const cleanTag = tag.trim()
+  return {
+    id: `art_${now}_${lesson.id}`,
+    title: fallbackTitle(lesson.title, content),
+    lang: detectLanguage(content),
+    tag: cleanTag.length > 0 ? cleanTag : DEFAULT_TAG,
+    sourceType: SOURCE_TYPE,
+    sourceImagePath: '',
+    content,
+    pages,
+    status: 'NEW',
+    archived: false,
+    createdAt: now,
+    updatedAt: now,
+    lastPassedAt: 0,
+    reviewStage: 0,
+    sessions: [],
+    pendingErrors: []
+  }
+}
+
+// ------------------------------ 拷贝与勾选 ------------------------------
+
+/** 文章标题用课文标题；标题为空时拿正文开头顶上 */
+function fallbackTitle(title: string, content: string): string {
+  const clean = title.trim()
+  if (clean.length > 0) return clean
+  return content.length > 18 ? content.substring(0, 18) : content
+}
+
+export function copyPdfImportLesson(lesson: PdfImportLesson): PdfImportLesson {
+  return {
+    id: lesson.id,
+    title: lesson.title,
+    author: lesson.author,
+    text: lesson.text,
+    startPage: lesson.startPage,
+    endPage: lesson.endPage,
+    selected: lesson.selected,
+    importedArticleId: lesson.importedArticleId
+  }
+}
+
+export function copyPdfImportLessons(list: Array<PdfImportLesson>): Array<PdfImportLesson> {
+  const out: Array<PdfImportLesson> = []
+  for (let i = 0; i < list.length; i++) {
+    out.push(copyPdfImportLesson(list[i]))
+  }
+  return out
+}
+
+/** 深拷贝一个任务：缓存里的任务对象不能原地改，否则界面察觉不到变化 */
+export function copyPdfImportTask(task: PdfImportTask): PdfImportTask {
+  const pages: Array<string> = []
+  for (let i = 0; i < task.pages.length; i++) {
+    pages.push(task.pages[i])
+  }
+  return {
+    id: task.id,
+    fileName: task.fileName,
+    filePath: task.filePath,
+    tag: task.tag,
+    status: task.status,
+    progressCurrent: task.progressCurrent,
+    progressTotal: task.progressTotal,
+    stageLabel: task.stageLabel,
+    error: task.error,
+    pageCount: task.pageCount,
+    pages,
+    lessons: copyPdfImportLessons(task.lessons),
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt
+  }
+}
+
+/** 勾选 / 取消勾选一篇课文，返回新的课文列表（不改原来的） */
+export function withLessonSelected(
+  lessons: Array<PdfImportLesson>,
+  lessonId: string,
+  selected: boolean
+): Array<PdfImportLesson> {
+  const out: Array<PdfImportLesson> = []
+  for (let i = 0; i < lessons.length; i++) {
+    const copy = copyPdfImportLesson(lessons[i])
+    if (copy.id == lessonId) copy.selected = selected
+    out.push(copy)
+  }
+  return out
+}
+
+/** 记下某一篇导入之后对应的文章 id */
+export function withLessonImported(
+  lessons: Array<PdfImportLesson>,
+  lessonId: string,
+  articleId: string
+): Array<PdfImportLesson> {
+  const out: Array<PdfImportLesson> = []
+  for (let i = 0; i < lessons.length; i++) {
+    const copy = copyPdfImportLesson(lessons[i])
+    if (copy.id == lessonId) copy.importedArticleId = articleId
+    out.push(copy)
+  }
+  return out
+}
+
+// ------------------------------ 状态文案 ------------------------------
+
+/** 还在跑的阶段：排队、识别文字、拆分课文、导入 */
+export function isPdfImportProcessing(status: string): boolean {
+  return status == 'pending' || status == 'ocr' || status == 'splitting' || status == 'importing'
+}
+
+/** 已经导入的篇数 */
+export function importedCount(task: PdfImportTask): number {
+  let n = 0
+  for (let i = 0; i < task.lessons.length; i++) {
+    if (task.lessons[i].importedArticleId.length > 0) n++
+  }
+  return n
+}
+
+/** 勾选了、而且还没导入的篇数（底部按钮上的数字） */
+export function selectedCount(task: PdfImportTask): number {
+  let n = 0
+  for (let i = 0; i < task.lessons.length; i++) {
+    if (task.lessons[i].selected && task.lessons[i].importedArticleId.length == 0) n++
+  }
+  return n
+}
+
+/** 任务列表里的状态文案 */
+export function taskStatusLabel(task: PdfImportTask): string {
+  const status = task.status
+  if (status == 'pending') return '等待识别'
+  if (status == 'ocr') return '正在识别文字…'
+  if (status == 'splitting') {
+    return task.progressTotal > 0 ? `正在拆分课文 ${task.progressCurrent}/${task.progressTotal}` : '正在拆分课文…'
+  }
+  if (status == 'ready') return `找到 ${task.lessons.length} 篇课文`
+  if (status == 'importing') return '正在导入…'
+  if (status == 'done') return `已导入 ${importedCount(task)} 篇`
+  if (status == 'failed') return '识别失败'
+  if (status == 'cancelled') return '已取消'
+  return task.stageLabel
+}
+
+/** 详情页进行中的大标题 */
+export function processingTitle(status: string): string {
+  if (status == 'importing') return '正在导入…'
+  if (status == 'ocr') return '正在识别整本文字…'
+  if (status == 'splitting') return '正在拆分课文…'
+  return '准备开始识别…'
+}
+
+/**
+ * 进行中的进度百分比。拆分阶段按「已完成的块数 / 总块数」算；
+ * 其余阶段（排队、识别整本、导入）说不准进度，返回 0，由界面画来回走的一段。
+ */
+export function progressPercent(task: PdfImportTask): number {
+  if (task.status == 'splitting' && task.progressTotal > 0) {
+    const current = task.progressCurrent < 0 ? 0 : task.progressCurrent
+    const percent = Math.round((current * 100) / task.progressTotal)
+    return percent > 100 ? 100 : percent
+  }
+  return 0
+}
+
+/** 「第 2–3 页」/「第 5 页」；没有页码时为空串 */
+export function pageLabel(lesson: PdfImportLesson): string {
+  if (lesson.startPage <= 0) return ''
+  return lesson.endPage > lesson.startPage ? `第 ${lesson.startPage}–${lesson.endPage} 页` : `第 ${lesson.startPage} 页`
+}
+
+/** 一行课文的信息：作者 · 页码 · 字数（没有的不显示） */
+export function lessonMeta(lesson: PdfImportLesson): string {
+  const parts: Array<string> = []
+  const author = lesson.author.trim()
+  if (author.length > 0) parts.push(author)
+  const page = pageLabel(lesson)
+  if (page.length > 0) parts.push(page)
+  parts.push(`${countChars(lesson.text)} 字`)
+  return parts.join(' · ')
+}

@@ -14,6 +14,8 @@ final class LocalStore: ObservableObject {
     private let dbURL: URL
     let imagesDir: URL
     let audioDir: URL
+    /// 导入的教材 PDF 的副本（每条识别任务一个文件）
+    let pdfImportDir: URL
 
     init() {
         let fm = FileManager.default
@@ -21,8 +23,12 @@ final class LocalStore: ObservableObject {
         self.dbURL = docs.appendingPathComponent("readcraft_db.json")
         self.imagesDir = docs.appendingPathComponent("images", isDirectory: true)
         self.audioDir = docs.appendingPathComponent("audio", isDirectory: true)
+        // PDF 副本放在 Application Support：「文件」App 的读伴目录里只看到图片和录音，不会被整本教材撑大
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        self.pdfImportDir = support.appendingPathComponent("pdf_imports", isDirectory: true)
         try? fm.createDirectory(at: imagesDir, withIntermediateDirectories: true)
         try? fm.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: pdfImportDir, withIntermediateDirectories: true)
 
         var loaded: LocalDatabaseSnapshot? = nil
         let fileExisted = fm.fileExists(atPath: dbURL.path)
@@ -126,8 +132,8 @@ final class LocalStore: ObservableObject {
         }
     }
 
-    /// 清理不再被任何数据引用的录音与图片（如识别完成后的裁剪图、转写失败后遗弃的录音、
-    /// 被新一轮朗读替换掉的错句验证录音）。仅在 App 启动时调用一次，
+    /// 清理不再被任何数据引用的录音、图片和 PDF 副本（如识别完成后的裁剪图、转写失败后遗弃的录音、
+    /// 被新一轮朗读替换掉的错句验证录音、建任务前就被结束的 PDF 导入）。仅在 App 启动时调用一次，
     /// 且只清理启动前就已存在的文件，不会误删刚进入的录文/录音流程正在使用的文件。
     private func cleanupOrphanFiles() {
         var referenced = Set<String>()
@@ -142,7 +148,8 @@ final class LocalStore: ObservableObject {
             a.pendingErrors.forEach { add($0.lastAudioPath) }
         }
         snapshot.homeworks.forEach { add($0.imagePath) }
-        let dirs = [audioDir, imagesDir]
+        snapshot.pdfImports.forEach { add($0.filePath) }
+        let dirs = [audioDir, imagesDir, pdfImportDir]
         DispatchQueue.global(qos: .utility).async {
             let fm = FileManager.default
             let cutoff = Date().timeIntervalSince1970 - 60
@@ -210,6 +217,44 @@ final class LocalStore: ObservableObject {
         next.libraryItems.removeAll { $0.id == id }
         snapshot = next
         persist(next)
+    }
+
+    // MARK: - PDF 识别课文的任务
+
+    /// 新增或更新一条 PDF 导入任务（新任务排在最前）
+    func upsertPdfImportTask(_ task: PdfImportTask) {
+        var next = snapshot
+        if let idx = next.pdfImports.firstIndex(where: { $0.id == task.id }) {
+            next.pdfImports[idx] = task
+        } else {
+            next.pdfImports.insert(task, at: 0)
+        }
+        snapshot = next
+        persist(next)
+    }
+
+    /// 修改一条任务并刷新它的更新时间；任务已经不在了就什么都不做
+    func updatePdfImportTask(_ id: String, _ update: (inout PdfImportTask) -> Void) {
+        var next = snapshot
+        guard let idx = next.pdfImports.firstIndex(where: { $0.id == id }) else { return }
+        var task = next.pdfImports[idx]
+        update(&task)
+        task.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+        next.pdfImports[idx] = task
+        snapshot = next
+        persist(next)
+    }
+
+    /// 删除一条任务，连同它在 pdf_imports 里的 PDF 副本
+    func deletePdfImportTask(_ id: String) {
+        let target = snapshot.pdfImports.first { $0.id == id }
+        var next = snapshot
+        next.pdfImports.removeAll { $0.id == id }
+        snapshot = next
+        persist(next)
+        if let target = target {
+            deleteFileIfOwned(target.filePath, in: pdfImportDir)
+        }
     }
 
     /// 读取内置背诵库（随 App 打包的 Resources/recitation_pack.json，约 1.0MB）。

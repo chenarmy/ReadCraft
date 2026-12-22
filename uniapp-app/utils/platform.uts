@@ -220,6 +220,78 @@ export function fileExists(path: string): boolean {
   // #endif
 }
 
+/**
+ * 把用户选中的文件复制到用户目录下的子目录里，返回可以长期使用的路径。
+ * 系统给的临时文件可能被清掉，识别任务要能隔天接着跑，就得自己留一份。
+ * 复制不了、或者网页端没有文件系统时，原样返回传入的路径。
+ */
+export function copyToUserDataDir(srcPath: string, dirName: string, fileName: string): Promise<string> {
+  // #ifdef APP-ANDROID
+  return new Promise<string>((resolve) => {
+    try {
+      const dir = `${uni.env.USER_DATA_PATH}/${dirName}`
+      uni.getFileSystemManager().mkdirSync(dir, true)
+      const destPath = `${dir}/${fileName}`
+      uni.getFileSystemManager().copyFile({
+        srcPath: srcPath,
+        destPath: destPath,
+        success: () => {
+          resolve(destPath)
+        },
+        fail: () => {
+          // 复制不了就直接用临时文件，至少这次能识别
+          resolve(srcPath)
+        }
+      })
+      // 个别机型上回调迟迟不来：等几秒还没结果就按复制失败处理，不让用户白等
+      setTimeout(() => {
+        resolve(srcPath)
+      }, 8000)
+    } catch (e) {
+      resolve(srcPath)
+    }
+  })
+  // #endif
+  // #ifdef WEB
+  return Promise.resolve(srcPath)
+  // #endif
+}
+
+/** 本地文件的大小（字节）；文件不存在、读不到时返回 -1 */
+export function fileSize(path: string): Promise<number> {
+  // #ifdef APP-ANDROID
+  return new Promise<number>((resolve) => {
+    try {
+      uni.getFileSystemManager().getFileInfo({
+        filePath: path,
+        success: (res) => {
+          resolve(res.size)
+        },
+        fail: () => {
+          resolve(-1)
+        }
+      })
+    } catch (e) {
+      resolve(-1)
+    }
+  })
+  // #endif
+  // #ifdef WEB
+  return new Promise<number>((resolve) => {
+    fetch(path).then((resp) => {
+      if (!resp.ok) {
+        throw new Error(`读取文件失败 (${resp.status})`)
+      }
+      return resp.blob()
+    }).then((blob) => {
+      resolve(blob.size)
+    }).catch(() => {
+      resolve(-1)
+    })
+  })
+  // #endif
+}
+
 export function deleteFileQuietly(path: string): void {
   if (path.length == 0) return
   // #ifdef APP-ANDROID

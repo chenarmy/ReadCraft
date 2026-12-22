@@ -1,0 +1,268 @@
+import { AppSettings, PdfImportLesson, PdfImportTask } from '@/types/models.uts'
+import {
+  loadSettings,
+  loadPdfImportTasks,
+  getPdfImportTaskById,
+  savePdfImportTasks
+} from '@/services/storage.uts'
+import { resolveProfile, recognizeFileWithDeepSeekOcr, callChatText, OcrResult } from '@/services/aiClient.uts'
+import { fileSize } from '@/utils/platform.uts'
+import {
+  SYSTEM_PROMPT,
+  ChunkRange,
+  buildUserPrompt,
+  chunkRanges,
+  parseLessons,
+  mergeLessons,
+  copyPdfImportTask
+} from '@/utils/pdfImportEngine.uts'
+
+/**
+ * PDF 识别课文的任务队列：一次只跑一个任务（识别整本 → 分块拆课文），其余排队。
+ * 任务和进度都存在本地存储里，离开页面任务继续，App 被系统杀掉后下次回到前台接着跑。
+ * 规则与 Android 端的 PdfImportQueue 一致；这里没有系统级后台，只保证 App 在前台时继续。
+ */
+
+/** 识别服务一次最多能处理的 PDF 大小 */
+const MAX_PDF_BYTES = 100 * 1024 * 1024
+const KEY_HINT = '请先在「家长中心」里填好识别服务的 API Key，再重新识别。'
+
+type QueueListener = {
+  id: number
+  onChange: () => void
+}
+
+let running = false
+/** 正在跑的任务 id；空串表示现在没有任务在跑 */
+let activeTaskId = ''
+const listeners: Array<QueueListener> = []
+let nextListenerId = 1
+
+// ------------------------------ 订阅 ------------------------------
+
+/** 任务状态有变化（进度更新、识别完成、失败）时回调；页面隐藏时用返回的编号取消订阅 */
+export function subscribePdfImportQueue(listener: () => void): number {
+  const id = nextListenerId
+  nextListenerId++
+  listeners.push({ id, onChange: listener })
+  return id
+}
+
+export function unsubscribePdfImportQueue(handle: number): void {
+  for (let i = listeners.length - 1; i >= 0; i--) {
+    if (listeners[i].id == handle) {
+      listeners.splice(i, 1)
+    }
+  }
+}
+
+function notifyChanged(): void {
+  for (let i = 0; i < listeners.length; i++) {
+    try {
+      listeners[i].onChange()
+    } catch (e) {}
+  }
+}
+
+// ------------------------------ 队列 ------------------------------
+
+/** 有待处理的任务就开始跑；已经在跑时只等当前任务结束后接着看下一个 */
+export function kickPdfImportQueue(): void {
+  if (running) return
+  running = true
+  runNext()
+}
+
+/**
+ * App 回到前台、或者页面再次显示时调用：把还没跑完的任务接着跑。
+ * 上次停在「识别整本文字」的任务要重头识别（识别服务不支持续传），先放回排队；
+ * 已经识别完文字、停在拆分阶段的任务直接接着拆。
+ */
+export function resumePdfImportQueue(): void {
+  const tasks = loadPdfImportTasks()
+  for (let i = 0; i < tasks.length; i++) {
+    const task = tasks[i]
+    const isActive = running && activeTaskId == task.id
+    if (task.status == 'ocr' && !isActive) {
+      updateTask(task.id, (t: PdfImportTask): PdfImportTask => {
+        const next = copyPdfImportTask(t)
+        next.status = 'pending'
+        next.stageLabel = '等待识别'
+        next.progressCurrent = 0
+        next.progressTotal = 0
+        next.error = ''
+        return next
+      })
+    }
+  }
+  kickPdfImportQueue()
+}
+
+function nextTask(): PdfImportTask | null {
+  const tasks = loadPdfImportTasks()
+  for (let i = 0; i < tasks.length; i++) {
+    const status = tasks[i].status
+    if (status == 'pending' || status == 'ocr' || status == 'splitting') {
+      return tasks[i]
+    }
+  }
+  return null
+}
+
+function runNext(): void {
+  const task = nextTask()
+  if (task == null) {
+    running = false
+    return
+  }
+  activeTaskId = task.id
+  process(task.id).then((): void => {
+    activeTaskId = ''
+    runNext()
+  })
+}
+
+/** 跑完一个任务；不管成败都会结束（失败记成 failed），不会让队列卡住 */
+function process(taskId: string): Promise<void> {
+  return runTask(taskId).catch((err: Error): void => {
+    const reason = err.message.trim().length > 0 ? err.message.trim() : '网络或识别服务暂时不可用，请稍后再试'
+    fail(taskId, `识别没有完成：${reason}`)
+  })
+}
+
+function runTask(taskId: string): Promise<void> {
+  const task = getPdfImportTaskById(taskId)
+  if (task == null) return Promise.resolve()
+  const settings = loadSettings()
+  if (settings.deepseek.apiKey.trim().length == 0) {
+    return Promise.reject(new Error(KEY_HINT))
+  }
+  return checkPdfFile(task).then((problem: string): Promise<Array<string>> => {
+    if (problem.length > 0) {
+      return Promise.reject(new Error(problem))
+    }
+    return recognizeIfNeeded(task, settings)
+  }).then((pages: Array<string>): Promise<void> => {
+    return splitIntoLessons(task, settings, pages)
+  })
+}
+
+/** 开始之前先确认文件还在、没有超过识别服务的上限；没问题返回空串，否则返回给家长看的原因 */
+function checkPdfFile(task: PdfImportTask): Promise<string> {
+  return fileSize(task.filePath).then((bytes: number): string => {
+    if (bytes <= 0) return 'PDF 文件不在了，请重新选择一次。'
+    if (bytes > MAX_PDF_BYTES) return 'PDF 超过 100 MB，识别服务一次处理不了。请先把它拆成几份再导入。'
+    return ''
+  })
+}
+
+/** 整本识别文字；已经识别过（上次在拆分阶段被打断）就不再重复上传，直接用存下来的文字 */
+function recognizeIfNeeded(task: PdfImportTask, settings: AppSettings): Promise<Array<string>> {
+  if (task.pages.length > 0) {
+    return Promise.resolve(task.pages)
+  }
+  updateTask(task.id, (t: PdfImportTask): PdfImportTask => {
+    const next = copyPdfImportTask(t)
+    next.status = 'ocr'
+    next.stageLabel = '正在识别文字…'
+    next.progressCurrent = 0
+    next.progressTotal = 0
+    next.error = ''
+    return next
+  })
+  return recognizeFileWithDeepSeekOcr(settings.deepseek, task.filePath, 'text_recognition').then((ocrRes: OcrResult): Promise<Array<string>> => {
+    const pages: Array<string> = []
+    for (let i = 0; i < ocrRes.pages.length; i++) {
+      const text = ocrRes.pages[i].trim()
+      if (text.length > 0) pages.push(text)
+    }
+    if (pages.length == 0) {
+      return Promise.reject(new Error('没有从 PDF 里识别到文字，可能是扫描件太模糊，或者这份文件不是教材。'))
+    }
+    // 文字先存下来：后面拆分失败时重试不用再识别一遍整本
+    updateTask(task.id, (t: PdfImportTask): PdfImportTask => {
+      const next = copyPdfImportTask(t)
+      next.pages = pages
+      next.pageCount = pages.length
+      return next
+    })
+    return Promise.resolve(pages)
+  })
+}
+
+/** 按 10 页一块交给文字模型拆课文，再把各块的结果合并 */
+function splitIntoLessons(task: PdfImportTask, settings: AppSettings, pages: Array<string>): Promise<void> {
+  const ranges = chunkRanges(pages.length)
+  updateTask(task.id, (t: PdfImportTask): PdfImportTask => {
+    const next = copyPdfImportTask(t)
+    next.status = 'splitting'
+    next.stageLabel = '正在拆分课文…'
+    next.progressCurrent = 0
+    next.progressTotal = ranges.length
+    next.error = ''
+    return next
+  })
+  const profile = resolveProfile(settings, settings.routeText)
+  const collected: Array<PdfImportLesson> = []
+  let chain: Promise<void> = Promise.resolve()
+  ranges.forEach((range: ChunkRange, index: number) => {
+    chain = chain.then((): Promise<string> => {
+      updateTask(task.id, (t: PdfImportTask): PdfImportTask => {
+        const next = copyPdfImportTask(t)
+        next.progressCurrent = index + 1
+        next.stageLabel = `正在拆分课文 ${index + 1}/${ranges.length}`
+        return next
+      })
+      const chunkPages = pages.slice(range.start, range.end + 1)
+      return callChatText(profile, SYSTEM_PROMPT, buildUserPrompt(chunkPages, range.start), 6000)
+    }).then((raw: string): void => {
+      const parsed = parseLessons(raw, pages.length)
+      for (let i = 0; i < parsed.length; i++) {
+        collected.push(parsed[i])
+      }
+    })
+  })
+  return chain.then((): Promise<void> => {
+    const merged = mergeLessons(collected, pages.length)
+    if (merged.length == 0) {
+      return Promise.reject(new Error('没有找到课文。请确认这是语文教材，或者点「再试一次」。'))
+    }
+    updateTask(task.id, (t: PdfImportTask): PdfImportTask => {
+      const next = copyPdfImportTask(t)
+      next.lessons = merged
+      next.status = 'ready'
+      next.stageLabel = `找到 ${merged.length} 篇课文`
+      next.progressCurrent = 0
+      next.progressTotal = 0
+      return next
+    })
+    return Promise.resolve()
+  })
+}
+
+// ------------------------------ 存回本地 ------------------------------
+
+function fail(taskId: string, message: string): void {
+  updateTask(taskId, (t: PdfImportTask): PdfImportTask => {
+    const next = copyPdfImportTask(t)
+    next.status = 'failed'
+    next.error = message
+    next.stageLabel = '识别失败'
+    return next
+  })
+}
+
+/** 按存储里最新的任务改几项再存回去，并通知订阅的页面；任务已经被删掉时什么都不做 */
+function updateTask(taskId: string, mutator: (task: PdfImportTask) => PdfImportTask): void {
+  const list = loadPdfImportTasks()
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id == taskId) {
+      const next = mutator(list[i])
+      next.updatedAt = Date.now()
+      list[i] = next
+      savePdfImportTasks(list)
+      notifyChanged()
+      return
+    }
+  }
+}

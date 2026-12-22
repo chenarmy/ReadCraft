@@ -934,8 +934,312 @@ storageMod.upsertLibraryItem({ id: 'lib_2', title: 'B', lang: 'ZH', tag: '', tex
 assert.equal(storageMod.loadLibraryItems().length, 2);
 storageMod.deleteLibraryItemById('lib_2');
 assert.equal(storageMod.loadLibraryItems().length, 1);
+
+// PDF 识别任务：全新安装为空；增删改按 id；备份里带上，旧备份没有这一项时为空
+// （Android 端 PdfImportEngineTest.snapshot_withoutPdfImportsFieldDecodesAsEmpty）
+assert.equal(storageMod.loadPdfImportTasks().length, 0, 'Fresh install has no PDF import tasks');
+const pdfTask = {
+  id: 'pdf_1', fileName: '语文一年级上册.pdf', filePath: '/data/pdf_imports/pdf_1.pdf', tag: '语文·一年级上册',
+  status: 'splitting', progressCurrent: 2, progressTotal: 5, stageLabel: '正在拆分课文 2/5', error: '', pageCount: 42,
+  pages: ['第一页的示例文字', '第二页的示例文字'],
+  lessons: [{ id: 'lesson_2_1', title: '示例篇目', author: '', text: '示例正文', startPage: 2, endPage: 3, selected: true, importedArticleId: '' }],
+  createdAt: 1, updatedAt: 2
+};
+storageMod.upsertPdfImportTask(pdfTask);
+storageMod.upsertPdfImportTask({ ...pdfTask, id: 'pdf_2', fileName: '第二份.pdf', status: 'done', lessons: [] });
+assert.deepEqual(storageMod.loadPdfImportTasks().map(t => t.id), ['pdf_2', 'pdf_1'], 'New tasks go first, like on Android');
+assert.equal(storageMod.getPdfImportTaskById('pdf_1').status, 'splitting');
+assert.equal(storageMod.getPdfImportTaskById('nope'), null);
+storageMod.upsertPdfImportTask({ ...pdfTask, status: 'ready', stageLabel: '找到 1 篇课文' });
+const pdfReloaded = storageMod.getPdfImportTaskById('pdf_1');
+assert.equal(pdfReloaded.status, 'ready', 'upsert replaces the task with the same id in place');
+assert.equal(pdfReloaded.pages.length, 2);
+assert.equal(pdfReloaded.lessons[0].title, '示例篇目');
+assert.equal(pdfReloaded.lessons[0].selected, true);
+assert.deepEqual(storageMod.loadPdfImportTasks().map(t => t.id), ['pdf_2', 'pdf_1']);
+const exportedWithPdf = JSON.parse(storageMod.exportAllLocalDataJson());
+assert.equal(exportedWithPdf.pdfImports.length, 2, 'Backups carry the PDF import tasks');
+assert.equal(exportedWithPdf.pdfImports[1].lessons[0].id, 'lesson_2_1');
+assert.equal(exportedWithPdf.pdfImports[0].status, 'done');
+storageMod.deletePdfImportTask('pdf_2');
+assert.equal(storageMod.loadPdfImportTasks().length, 1);
+storageMod.deletePdfImportTask('not-there');
+assert.equal(storageMod.loadPdfImportTasks().length, 1, 'Deleting an unknown task changes nothing');
+// 恢复带 pdfImports 的备份：缺的字段补默认值，没有 id 的条目和不是对象的行丢掉
+assert.equal(storageMod.importAllLocalDataJson(JSON.stringify({
+  version: '1.0.0',
+  pdfImports: [{ id: 'pdf_9', fileName: '别的设备.pdf', createdAt: 5 }, { noId: true }, 'junk']
+})), true);
+const restoredPdf = storageMod.loadPdfImportTasks();
+assert.equal(restoredPdf.length, 1);
+assert.equal(restoredPdf[0].id, 'pdf_9');
+assert.equal(restoredPdf[0].status, 'pending');
+assert.equal(restoredPdf[0].tag, 'PDF导入');
+assert.equal(restoredPdf[0].filePath, '');
+assert.equal(restoredPdf[0].updatedAt, 0);
+assert.deepEqual(restoredPdf[0].pages, []);
+assert.deepEqual(restoredPdf[0].lessons, []);
+// 旧备份没有 pdfImports 字段：恢复后任务为空
+assert.equal(storageMod.importAllLocalDataJson(JSON.stringify({
+  version: '1.0.0', articles: [], homeworks: [], libraryItems: [], settings: {}
+})), true);
+assert.equal(storageMod.loadPdfImportTasks().length, 0, 'Old backups without pdfImports decode as an empty list');
 assert.equal(storageMod.importAllLocalDataJson('not json'), false);
 console.log('   PASSED storage.uts');
+
+console.log('7.5) Testing pdfImportEngine.uts (file tag, chunks, prompt, lesson parsing, merge, to article)...');
+// 提示词、分块、解析规则与 Android 端 PdfImportEngineTest 的断言一一对应；
+// 测试里的标题和正文都是现编的占位内容，不放任何教材课文。
+const pdfEngine = loadUtsModule('utils/pdfImportEngine.uts', {
+  extractJsonText: jsonMod.extractJsonText,
+  repairJsonText: jsonMod.repairJsonText,
+  detectLanguage: diffMod.detectLanguage,
+  splitTextIntoSegmentsByBlankLine: pageMod.splitTextIntoSegmentsByBlankLine,
+  countChars: lib.countChars,
+  UTSJSONObject: FakeJSONObject,
+  JSON: { parse: deepJsonParse, stringify: (v, a, b) => JSON.stringify(v, a, b) }
+});
+
+// tagFromFileName_extractsSubjectAndGrade
+assert.equal(pdfEngine.tagFromFileName('义务教育教科书·语文一年级上册.pdf'), '语文·一年级上册');
+assert.equal(pdfEngine.tagFromFileName('义务教育教科书·语文三年级下册.pdf'), '语文·三年级下册');
+assert.equal(pdfEngine.tagFromFileName('义务教育教科书·数学一年级上册.pdf'), '数学·一年级上册');
+assert.equal(pdfEngine.tagFromFileName('英语.pdf'), '英语');
+assert.equal(pdfEngine.tagFromFileName('我的课文合集.pdf'), 'PDF导入');
+assert.equal(pdfEngine.tagFromFileName('部编版语文二年级上册.pdf'), '语文·二年级上册');
+// 只有年级没有学科、只有学科没有年级、认不出来
+assert.equal(pdfEngine.tagFromFileName('三年级练习册.pdf'), '教材·三年级');
+assert.equal(pdfEngine.tagFromFileName(' 五年级数学.pdf '), '数学·五年级');
+assert.equal(pdfEngine.tagFromFileName('高中语文必修上册.PDF'), '语文');
+assert.equal(pdfEngine.tagFromFileName('统编版语文七年级下册.pdf.1'), '语文·七年级下册');
+assert.equal(pdfEngine.tagFromFileName('我的篇目.docx'), 'PDF导入');
+assert.equal(pdfEngine.tagFromFileName(''), 'PDF导入');
+assert.equal(pdfEngine.isPdfFileName('a.pdf'), true);
+assert.equal(pdfEngine.isPdfFileName('教材.PDF'), true);
+assert.equal(pdfEngine.isPdfFileName('a.docx'), false);
+assert.equal(pdfEngine.isPdfFileName('a.pdfx'), false);
+assert.equal(pdfEngine.isPdfFileName('a.pdf.1'), false, 'Only a plain .pdf name starts a PDF import (same as Android)');
+
+// chunkRanges_splitPagesWithShortLastChunk
+assert.deepEqual(pdfEngine.chunkRanges(25, 10), [{ start: 0, end: 9 }, { start: 10, end: 19 }, { start: 20, end: 24 }]);
+assert.deepEqual(pdfEngine.chunkRanges(3, 10), [{ start: 0, end: 2 }]);
+assert.deepEqual(pdfEngine.chunkRanges(0), []);
+assert.deepEqual(pdfEngine.chunkRanges(10), [{ start: 0, end: 9 }], 'Default chunk size is 10 pages');
+assert.equal(pdfEngine.CHUNK_PAGES, 10);
+assert.deepEqual(pdfEngine.chunkRanges(3, 0), [{ start: 0, end: 0 }, { start: 1, end: 1 }, { start: 2, end: 2 }], 'A chunk size below 1 counts as one page per chunk');
+
+// buildUserPrompt_marksGlobalPageNumbers：页码从整本的书页号接着数，提示词原文与 Android 一致
+const pdfPrompt = pdfEngine.buildUserPrompt([' 第一页正文 ', '第二页正文'], 10);
+assert.ok(pdfPrompt.includes('【第11页】'));
+assert.ok(pdfPrompt.includes('【第12页】'));
+assert.ok(pdfPrompt.includes('第一页正文'));
+assert.ok(pdfPrompt.includes('只输出 JSON 数组'));
+assert.equal(pdfPrompt, [
+  '下面是一本教材按页 OCR 得到的文字，页与页之间用【第N页】分隔。',
+  '请找出其中适合朗读、背诵的课文篇目（现代文、古诗词、文言文、名句），忽略：目录、单元导语、生字表、拼音、注释、插图说明、课后练习、页眉页脚、页码。',
+  '只输出 JSON 数组，每项格式：',
+  '{"title":"课文标题（不带课号）","author":"作者，没有就空字符串","startPage":1,"endPage":2,"text":"课文正文，保留原文标点和换行，去掉拼音"}',
+  '要求：',
+  '1. 同一篇课文跨页时合并成一项，text 按原文顺序拼接。',
+  '2. 不要把练习题、识字表、和大人一起读等算作课文。',
+  '3. 如果这一段里没有课文，输出 []。',
+  '',
+  '【第11页】',
+  '第一页正文',
+  '',
+  '【第12页】',
+  '第二页正文'
+].join('\n'));
+assert.equal(pdfEngine.SYSTEM_PROMPT, '你是语文教材整理助手。只输出 JSON，不要输出任何解释或 Markdown 代码块。');
+
+// parseLessons_acceptsFencedAndWrappedJsonAndFiltersBadRows
+const filler = n => `这是第${n}段现编的示例正文，只用来跑单元测试。`;
+const fenced = [
+  '好的，结果如下：',
+  '```json',
+  '[',
+  `  {"title":"1 示例篇目","author":"","startPage":2,"endPage":3,"text":"${filler(1)}"},`,
+  `  {"title":"示例篇目二","author":" 示例作者 ","startPage":5,"endPage":5,"text":"${filler(2)}"},`,
+  '  {"title":"","author":"","startPage":9,"endPage":9,"text":"没有标题的行要丢掉呀"},',
+  '  {"title":"太短","author":"","startPage":1,"endPage":1,"text":"短"},',
+  `  {"title":"页码越界","author":"","startPage":99,"endPage":120,"text":"${filler(3)}"}`,
+  ']',
+  '```'
+].join('\n');
+const parsedPdf = pdfEngine.parseLessons(fenced, 10);
+assert.equal(parsedPdf.length, 3);
+assert.equal(parsedPdf[0].title, '示例篇目');
+assert.equal(parsedPdf[1].author, '示例作者');
+assert.equal(parsedPdf[0].startPage, 2);
+assert.equal(parsedPdf[0].endPage, 3);
+// 页码超出总页数：夹到最后一页（Kotlin coerceIn 在 min > max 时取 max）
+assert.equal(parsedPdf[2].startPage, 10);
+assert.equal(parsedPdf[2].endPage, 10);
+assert.equal(parsedPdf[2].text, filler(3));
+assert.equal(parsedPdf[0].selected, true);
+assert.equal(parsedPdf[0].importedArticleId, '');
+assert.equal(new Set(parsedPdf.map(l => l.id)).size, 3, 'Lesson ids are unique inside a chunk');
+assert.ok(parsedPdf.every(l => /^lesson_\d+_\d+$/.test(l.id)), 'Lesson id = lesson_<startPage>_<title hash>');
+// 同一标题再解析一次得到相同的 id；标题不同 id 就不同
+const reparsed = pdfEngine.parseLessons(`[{"title":"第5课 示例篇目二","startPage":5,"text":"${filler(2)}"}]`, 10);
+assert.equal(reparsed.length, 1);
+assert.equal(reparsed[0].id, parsedPdf[1].id);
+assert.notEqual(parsedPdf[0].id, parsedPdf[1].id);
+const wrappedPdf = `{"lessons":[{"title":"示例篇目三","startPage":1,"endPage":1,"text":"${filler(4)}"}]}`;
+assert.equal(pdfEngine.parseLessons(wrappedPdf, 5).length, 1);
+assert.equal(pdfEngine.parseLessons(wrappedPdf, 5)[0].title, '示例篇目三');
+assert.deepEqual(pdfEngine.parseLessons('不是 JSON', 5), []);
+assert.deepEqual(pdfEngine.parseLessons('', 5), []);
+assert.deepEqual(pdfEngine.parseLessons('[]', 5), []);
+assert.deepEqual(pdfEngine.parseLessons('{"lessons":"不是数组"}', 5), []);
+assert.deepEqual(pdfEngine.parseLessons(`[{"title":"没有正文"}]`, 5), []);
+// endPage 缺省等于 startPage；页码写成字符串也认；不是对象的行跳过
+const loosePdf = pdfEngine.parseLessons(
+  `["略",{"title":"示例篇目四","startPage":"4","text":"${filler(5)}"},{"title":"示例篇目五","startPage":6.7,"endPage":"-4","text":"${filler(6)}"}]`,
+  8
+);
+assert.equal(loosePdf.length, 2);
+assert.equal(loosePdf[0].startPage, 4);
+assert.equal(loosePdf[0].endPage, 4);
+assert.equal(loosePdf[1].startPage, 6);
+assert.equal(loosePdf[1].endPage, 6, 'endPage below startPage is clamped up to startPage');
+// 模型输出里的尾逗号、字符串里的裸换行：先按原文解析，不行就修复一遍再解析
+const sloppyPdf = pdfEngine.parseLessons('[{"title":"示例篇目六","startPage":7,"endPage":7,"text":"第一行示例\n\n第二行示例内容",},]', 9);
+assert.equal(sloppyPdf.length, 1);
+assert.equal(sloppyPdf[0].text, '第一行示例\n\n第二行示例内容');
+
+// normalizeTitle_stripsLessonNumbersAndBrackets
+assert.equal(pdfEngine.normalizeTitle('1 示例篇目'), '示例篇目');
+assert.equal(pdfEngine.normalizeTitle('第2课 示例篇目二'), '示例篇目二');
+assert.equal(pdfEngine.normalizeTitle('课文3 示例篇目三'), '示例篇目三');
+assert.equal(pdfEngine.normalizeTitle('《示例篇目四》'), '示例篇目四');
+assert.equal(pdfEngine.normalizeTitle('  示例  篇目五  '), '示例 篇目五', 'Whitespace inside collapses to one space');
+assert.equal(pdfEngine.normalizeTitle('一、示例篇目六'), '示例篇目六');
+assert.equal(pdfEngine.normalizeTitle('5. 示例篇目七'), '示例篇目七');
+assert.equal(pdfEngine.normalizeTitle('“「示例篇目八」”'), '示例篇目八');
+assert.equal(pdfEngine.normalizeTitle('示例篇目'), '示例篇目', 'Plain titles stay as they are');
+assert.equal(pdfEngine.normalizeTitle(`「${'长'.repeat(60)}」`).length, 40, 'Titles are cut to 40 characters');
+
+// mergeLessons_joinsSameTitleAcrossChunkBoundary
+const mkLesson = (id, title, text, startPage, endPage, author = '') => ({ id, title, author, text, startPage, endPage, selected: true, importedArticleId: '' });
+const mergeInput = [
+  mkLesson('c', '示例篇目二', '另一篇的正文内容。', 5, 5),
+  mkLesson('b', '示例篇目', '第二段示例正文。', 4, 4),
+  mkLesson('a', '示例篇目', '第一段示例正文。', 2, 3)
+];
+const mergedPdf = pdfEngine.mergeLessons(mergeInput, 8);
+assert.equal(mergedPdf.length, 2);
+assert.equal(mergedPdf[0].title, '示例篇目');
+assert.equal(mergedPdf[0].id, 'a', 'The merged lesson keeps the id of the first part');
+assert.equal(mergedPdf[0].startPage, 2);
+assert.equal(mergedPdf[0].endPage, 4);
+assert.equal(mergedPdf[0].text, '第一段示例正文。\n\n第二段示例正文。');
+assert.equal(mergedPdf[1].title, '示例篇目二');
+assert.equal(mergeInput.length, 3, 'mergeLessons must not mutate its input');
+// 跨了三块的同名篇目接成一篇；页码范围取并集
+const chained = pdfEngine.mergeLessons([
+  mkLesson('x1', '示例篇目', '一。', 1, 2), mkLesson('x2', '示例篇目', '二。', 3, 4), mkLesson('x3', '示例篇目', '三。', 5, 6)
+], 20);
+assert.equal(chained.length, 1);
+assert.equal(`${chained[0].startPage}-${chained[0].endPage}`, '1-6');
+assert.equal(chained[0].text, '一。\n\n二。\n\n三。');
+// 同标题但中间隔着别的页（不相连）不合并；页码相接但标题不同也不合并
+assert.equal(pdfEngine.mergeLessons([mkLesson('p', '示例篇目', '甲。', 1, 1), mkLesson('q', '示例篇目', '乙。', 5, 5)], 9).length, 2);
+assert.equal(pdfEngine.mergeLessons([mkLesson('p', '示例篇目', '甲。', 1, 1), mkLesson('q', '别的篇目', '乙。', 2, 2)], 9).length, 2);
+// 一段已经包含另一段：取更长的，不重复拼；作者前一个没有就用后一个的；没有页码的永远算相连
+const overlapping = pdfEngine.mergeLessons([
+  mkLesson('s', '示例篇目', '前半句。', 1, 1, ''), mkLesson('t', '示例篇目', '前半句。后半句。', 2, 2, '示例作者')
+], 9);
+assert.equal(overlapping.length, 1);
+assert.equal(overlapping[0].text, '前半句。后半句。');
+assert.equal(overlapping[0].author, '示例作者');
+assert.equal(overlapping[0].endPage, 2);
+const noPage = pdfEngine.mergeLessons([mkLesson('u', '示例篇目', '甲。', 0, 0), mkLesson('v', '示例篇目', '乙。', 30, 30)], 9);
+assert.equal(noPage.length, 1);
+assert.equal(noPage[0].endPage, 9, 'endPage is capped at the page count');
+// 排序：按起始页、结束页；没有页码的排在最后
+const ordered = pdfEngine.mergeLessons([
+  mkLesson('n', '无页码', '丙。', 0, 0), mkLesson('m', '第三篇', '乙。', 4, 4), mkLesson('l', '第一篇', '甲。', 2, 5)
+], 9).map(l => l.title);
+assert.deepEqual(ordered, ['第一篇', '第三篇', '无页码']);
+assert.deepEqual(pdfEngine.mergeLessons([], 9), []);
+
+// toArticle_usesLessonTitleTagAndBlankLinePages
+const pdfArticle = pdfEngine.toArticle(
+  mkLesson('x', '示例篇目', '第一段示例正文。\n\n第二段示例正文。', 1, 2), '语文·一年级上册', 42
+);
+assert.equal(pdfArticle.title, '示例篇目');
+assert.equal(pdfArticle.tag, '语文·一年级上册');
+assert.equal(pdfArticle.sourceType, pdfEngine.SOURCE_TYPE);
+assert.equal(pdfArticle.sourceType, 'PDF 识别');
+assert.equal(pdfArticle.lang, 'ZH');
+assert.equal(pdfArticle.pages.length, 2);
+assert.deepEqual(pdfArticle.pages, ['第一段示例正文。', '第二段示例正文。']);
+assert.equal(pdfArticle.status, 'NEW');
+assert.equal(pdfArticle.id, 'art_42_x');
+assert.equal(pdfArticle.content, '第一段示例正文。\n\n第二段示例正文。');
+assert.equal(pdfArticle.archived, false);
+assert.equal(pdfArticle.sessions.length, 0);
+assert.equal(pdfArticle.pendingErrors.length, 0);
+// 没有空行的正文不预分段（朗读页按句子自动分）；标签为空用「PDF导入」；标题为空拿正文开头；英文自动判断
+const plainPdfArticle = pdfEngine.toArticle(mkLesson('y', '示例篇目', 'One line of sample text.', 1, 1), '  ', 43);
+assert.deepEqual(plainPdfArticle.pages, []);
+assert.equal(plainPdfArticle.tag, 'PDF导入');
+assert.equal(plainPdfArticle.lang, 'EN');
+const untitledPdf = pdfEngine.toArticle(mkLesson('z', '', '这是一篇没有标题的示例正文内容。', 1, 1), '语文', 44);
+assert.equal(untitledPdf.title, '这是一篇没有标题的示例正文内容。'.substring(0, 18));
+assert.equal(untitledPdf.tag, '语文');
+
+// 勾选、导入标记、拷贝
+const selectionInput = [mkLesson('a', '甲', '甲的示例正文。', 1, 1), mkLesson('b', '乙', '乙的示例正文。', 2, 2)];
+const afterToggle = pdfEngine.withLessonSelected(selectionInput, 'b', false);
+assert.deepEqual(afterToggle.map(l => l.selected), [true, false]);
+assert.deepEqual(selectionInput.map(l => l.selected), [true, true], 'withLessonSelected returns a new list');
+const afterImport = pdfEngine.withLessonImported(afterToggle, 'a', 'art_1');
+assert.equal(afterImport[0].importedArticleId, 'art_1');
+assert.equal(afterImport[1].importedArticleId, '');
+assert.equal(afterImport[1].selected, false, 'Other lessons keep their state');
+const taskForCount = { id: 'pdf_1', status: 'ready', progressCurrent: 0, progressTotal: 0, stageLabel: '', lessons: afterImport };
+assert.equal(pdfEngine.selectedCount(taskForCount), 0, 'Only checked, not-yet-imported lessons count');
+assert.equal(pdfEngine.importedCount(taskForCount), 1);
+assert.equal(pdfEngine.selectedCount({ ...taskForCount, lessons: afterToggle }), 1);
+const taskCopy = pdfEngine.copyPdfImportTask({ ...pdfTask, lessons: selectionInput });
+taskCopy.pages.push('新的一页');
+taskCopy.lessons[0].title = '改过了';
+assert.equal(pdfTask.pages.length, 2, 'copyPdfImportTask copies the pages array');
+assert.equal(selectionInput[0].title, '甲', 'copyPdfImportTask copies the lessons');
+
+// 状态文案与 Android 端 taskStatusLabel 一致
+const mkTask = (status, extra = {}) => ({ id: 't', fileName: 'a.pdf', filePath: '', tag: '', status, progressCurrent: 0, progressTotal: 0, stageLabel: '', error: '', pageCount: 0, pages: [], lessons: [], createdAt: 0, updatedAt: 0, ...extra });
+assert.equal(pdfEngine.taskStatusLabel(mkTask('pending')), '等待识别');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('ocr')), '正在识别文字…');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('splitting')), '正在拆分课文…');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('splitting', { progressCurrent: 3, progressTotal: 7 })), '正在拆分课文 3/7');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('ready', { lessons: selectionInput })), '找到 2 篇课文');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('importing')), '正在导入…');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('done', { lessons: afterImport })), '已导入 1 篇');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('failed')), '识别失败');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('cancelled')), '已取消');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('whatever', { stageLabel: '别的阶段' })), '别的阶段');
+assert.deepEqual(['pending', 'ocr', 'splitting', 'importing'].map(s => pdfEngine.isPdfImportProcessing(s)), [true, true, true, true]);
+assert.deepEqual(['ready', 'done', 'failed', 'cancelled'].map(s => pdfEngine.isPdfImportProcessing(s)), [false, false, false, false]);
+// 进行中的标题与进度
+assert.equal(pdfEngine.processingTitle('pending'), '准备开始识别…');
+assert.equal(pdfEngine.processingTitle('ocr'), '正在识别整本文字…');
+assert.equal(pdfEngine.processingTitle('splitting'), '正在拆分课文…');
+assert.equal(pdfEngine.processingTitle('importing'), '正在导入…');
+assert.equal(pdfEngine.progressPercent(mkTask('splitting', { progressCurrent: 2, progressTotal: 5 })), 40);
+assert.equal(pdfEngine.progressPercent(mkTask('splitting', { progressCurrent: 7, progressTotal: 7 })), 100);
+assert.equal(pdfEngine.progressPercent(mkTask('splitting', { progressCurrent: 0, progressTotal: 0 })), 0, 'No total yet: the bar is indeterminate');
+assert.equal(pdfEngine.progressPercent(mkTask('ocr')), 0);
+assert.equal(pdfEngine.progressPercent(mkTask('splitting', { progressCurrent: -3, progressTotal: 5 })), 0);
+// 课文一行的信息
+assert.equal(pdfEngine.pageLabel(mkLesson('a', '甲', '甲。', 2, 3)), '第 2–3 页');
+assert.equal(pdfEngine.pageLabel(mkLesson('a', '甲', '甲。', 5, 5)), '第 5 页');
+assert.equal(pdfEngine.pageLabel(mkLesson('a', '甲', '甲。', 0, 0)), '');
+assert.equal(pdfEngine.lessonMeta(mkLesson('a', '甲', '天地玄黄 宇宙洪荒', 2, 3, '示例作者')), '示例作者 · 第 2–3 页 · 8 字');
+assert.equal(pdfEngine.lessonMeta(mkLesson('a', '甲', '天地玄黄', 0, 0)), '4 字');
+console.log('   PASSED pdfImportEngine.uts');
 
 console.log('8) Validating uni-app x manifest.json, pages.json, TabBar PNGs & ArcoIcon SVGs...');
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));

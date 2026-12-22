@@ -29,6 +29,29 @@
           <text class="card-note">背诵库里有古诗文、名著、散文、作文和英语名篇。教材音频可以转成文字，存进「我的文库」反复用。内容只存在这台设备上。</text>
         </view>
 
+        <!-- PDF 识别任务：选了教材 PDF 后在这里显示进度，点进去可以勾选要导入的课文 -->
+        <view v-if="pdfTasks.length > 0" class="card">
+          <view class="card-head-row">
+            <text class="card-title">PDF 识别任务</text>
+            <text class="pdf-head-state" :class="activePdfCount > 0 ? 'pdf-head-state-active' : ''">{{ activePdfCount > 0 ? `${activePdfCount} 个进行中` : '都可以查看了' }}</text>
+          </view>
+          <view
+            v-for="pdfTask in pdfTasks"
+            :key="pdfTask.id"
+            class="pdf-row"
+            @click="openPdfImport(pdfTask.id)"
+          >
+            <view class="pdf-main">
+              <text class="pdf-name l1">{{ pdfTask.fileName }}</text>
+              <text class="pdf-state l1" :class="pdfTask.status == 'failed' ? 'pdf-state-failed' : ''">{{ taskStatusLabel(pdfTask) }}</text>
+            </view>
+            <view class="pdf-tail">
+              <LoadingRing v-if="isPdfImportProcessing(pdfTask.status)" :size="16" />
+              <text v-else class="pdf-link">查看</text>
+            </view>
+          </view>
+        </view>
+
         <!-- 拍照或粘贴 -->
         <view class="card">
           <text class="card-title">拍照或粘贴</text>
@@ -176,19 +199,35 @@
 
 <script setup lang="uts">
 import { ref, computed } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import ArcoIcon from '@/components/ArcoIcon.uvue'
 import PaginationBar from '@/components/PaginationBar.uvue'
 import AppButton from '@/components/AppButton.uvue'
 import AppNavBar from '@/components/AppNavBar.uvue'
 import ImageCropperModal from '@/components/ImageCropperModal.uvue'
-import { ArticleItem, ArticleLang, RecitationItem } from '@/types/models.uts'
+import LoadingRing from '@/components/LoadingRing.uvue'
+import { ArticleItem, ArticleLang, RecitationItem, PdfImportTask } from '@/types/models.uts'
 import {
   loadSettings,
   getArticleById,
   upsertArticle,
-  upsertLibraryItem
+  upsertLibraryItem,
+  loadPdfImportTasks,
+  upsertPdfImportTask
 } from '@/services/storage.uts'
+import {
+  kickPdfImportQueue,
+  resumePdfImportQueue,
+  subscribePdfImportQueue,
+  unsubscribePdfImportQueue
+} from '@/services/pdfImportQueue.uts'
+import { copyToUserDataDir } from '@/utils/platform.uts'
+import {
+  tagFromFileName,
+  isPdfFileName,
+  isPdfImportProcessing,
+  taskStatusLabel
+} from '@/utils/pdfImportEngine.uts'
 import { takePendingLibraryImport, takePendingKeyLinesOnly, setPendingPracticePage } from '@/services/appState.uts'
 import {
   resolveProfile,
@@ -250,6 +289,31 @@ const cropperVisible = ref<boolean>(false)
 const pendingCropImagePath = ref<string>('')
 const lastRawPhotoPath = ref<string>('')
 
+// PDF 识别任务：「PDF 识别任务」卡片里列出来的任务
+const pdfTasks = ref<Array<PdfImportTask>>([])
+/** 队列订阅编号；-1 表示没有订阅 */
+let pdfSubscription = -1
+let pdfBusy = false
+
+const activePdfCount = computed((): number => {
+  let n = 0
+  for (let i = 0; i < pdfTasks.value.length; i++) {
+    if (isPdfImportProcessing(pdfTasks.value[i].status)) n++
+  }
+  return n
+})
+
+function refreshPdfTasks(): void {
+  pdfTasks.value = loadPdfImportTasks()
+}
+
+function stopPdfSubscription(): void {
+  if (pdfSubscription != -1) {
+    unsubscribePdfImportQueue(pdfSubscription)
+    pdfSubscription = -1
+  }
+}
+
 onLoad((options) => {
   const appendId = options['appendToId'] ?? ''
   if (appendId.length > 0) {
@@ -265,10 +329,25 @@ onLoad((options) => {
 
 // 从背诵库返回：把选中的篇目导进来
 onShow(() => {
+  refreshPdfTasks()
+  // 队列每前进一步（进度、完成、失败）都刷新一遍任务卡片
+  pdfSubscription = subscribePdfImportQueue((): void => {
+    refreshPdfTasks()
+  })
+  // 回到这个页面时，把上次没跑完的识别任务接着跑
+  resumePdfImportQueue()
   const item = takePendingLibraryImport()
   if (item != null) {
     importFromLibrary(item, takePendingKeyLinesOnly())
   }
+})
+
+onHide(() => {
+  stopPdfSubscription()
+})
+
+onUnload(() => {
+  stopPdfSubscription()
 })
 
 function syncMergedContent(): void {
@@ -363,6 +442,55 @@ function runImagePick(source: string): void {
   })
 }
 
+// ------------------------------ 教材 PDF 识别任务 ------------------------------
+
+function openPdfImport(taskId: string): void {
+  uni.navigateTo({ url: `/pages/reading/pdf-import?taskId=${taskId}` })
+}
+
+/** 选了 PDF：先把文件留一份到用户目录（临时文件可能被系统清掉），再建任务去识别 */
+function startPdfImport(filePath: string, fileName: string): void {
+  if (pdfBusy) return
+  const settings = loadSettings()
+  if (settings.deepseek.apiKey.trim().length == 0) {
+    uni.showToast({ title: '请先在「家长中心」里填好识别服务的 API Key', icon: 'none', duration: 2500 })
+    return
+  }
+  pdfBusy = true
+  uni.showLoading({ title: '正在准备…', mask: true })
+  const now = Date.now()
+  const taskId = `pdf_${now}`
+  const displayName = fileName.trim().length > 0 ? fileName.trim() : '教材.pdf'
+  copyToUserDataDir(filePath, 'pdf_imports', `${taskId}.pdf`).then((storedPath: string): void => {
+    pdfBusy = false
+    uni.hideLoading()
+    const task: PdfImportTask = {
+      id: taskId,
+      fileName: displayName,
+      filePath: storedPath,
+      tag: tagFromFileName(displayName),
+      status: 'pending',
+      progressCurrent: 0,
+      progressTotal: 0,
+      stageLabel: '',
+      error: '',
+      pageCount: 0,
+      pages: [],
+      lessons: [],
+      createdAt: now,
+      updatedAt: now
+    }
+    upsertPdfImportTask(task)
+    refreshPdfTasks()
+    kickPdfImportQueue()
+    uni.navigateTo({ url: `/pages/reading/pdf-import?taskId=${taskId}` })
+  }).catch((): void => {
+    pdfBusy = false
+    uni.hideLoading()
+    uni.showToast({ title: '读取 PDF 失败，请换一份文件再试', icon: 'none', duration: 2500 })
+  })
+}
+
 function pickDocument(): void {
   uni.chooseFile({
     count: 1,
@@ -370,6 +498,11 @@ function pickDocument(): void {
     success: (res) => {
       if (res.tempFiles.length == 0) return
       const f = res.tempFiles[0]
+      // 选的是教材 PDF：不把整本塞进编辑框，建一个后台任务先认字再拆成一篇篇课文
+      if (targetArticle.value == null && isPdfFileName(f.name)) {
+        startPdfImport(f.path, f.name)
+        return
+      }
       recognizeSelectedFile(f.path, true)
     },
     fail: () => {}
@@ -927,4 +1060,57 @@ function saveArticle(): void {
 .save-gap {
   height: 14px;
 }
+
+/* PDF 识别任务卡片 */
+.pdf-head-state {
+  font-size: 13px;
+  color: #A59B90;
+  line-height: 1.4;
+  margin-left: 8px;
+}
+.pdf-head-state-active {
+  color: #E2551B;
+  font-weight: 600;
+}
+.pdf-row {
+  flex-direction: row;
+  align-items: center;
+  margin-top: 4px;
+  min-height: 52px;
+}
+.pdf-main {
+  flex: 1;
+  min-width: 0;
+  padding-right: 8px;
+}
+.pdf-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: #2B2520;
+  line-height: 1.4;
+}
+.pdf-state {
+  font-size: 13px;
+  color: #6E645B;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+.pdf-state-failed {
+  color: #D93A3A;
+}
+.pdf-tail {
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.pdf-link {
+  font-size: 13px;
+  color: #E2551B;
+  line-height: 1.4;
+}
+.l1 { lines: 1; text-overflow: ellipsis; overflow: hidden; }
+/* #ifdef WEB */
+.l1 { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+/* #endif */
 </style>

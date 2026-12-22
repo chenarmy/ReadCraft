@@ -431,7 +431,9 @@ fun ArticleCaptureScreen(
     val docLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             val name = queryDisplayName(context, uri)
-            if (appendToArticle == null && name.lowercase().endsWith(".pdf")) {
+            val mime = context.contentResolver.getType(uri).orEmpty()
+            val isPdf = name.lowercase().endsWith(".pdf") || mime.lowercase().contains("pdf")
+            if (appendToArticle == null && isPdf) {
                 startPdfImport(uri, name)
             } else {
                 val copied = ImageFileHelper.copyUriToFile(context, uri, File(context.cacheDir, "doc_${System.currentTimeMillis()}.pdf"))

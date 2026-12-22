@@ -30,3 +30,27 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  # 纯逻辑单元测试（PDF 识别课文等）。CI 不执行，在 Mac 上手动跑：
+  #   xcodegen generate
+  #   xcodebuild test -project ReadCraft.xcodeproj -scheme ReadCraft \
+  #     -destination 'platform=iOS Simulator,name=iPhone 16'
+  # （模拟器如果报签名错误，在命令末尾加 CODE_SIGNING_ALLOWED=YES）
+  # 打包 IPA 的 CI 只做 ReadCraft 这个 scheme 的 build 动作，不会编译这个 target。
+  ReadCraftTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Tests
+    dependencies:
+      - target: ReadCraft
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.readcraft.app.tests
+        SWIFT_VERSION: "5.0"
+        INFOPLIST_FILE: Tests-Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        # 测试跑在宿主 App 里，用 @testable import ReadCraft 访问内部类型
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/ReadCraft.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/ReadCraft"
+        BUNDLE_LOADER: "$(TEST_HOST)"

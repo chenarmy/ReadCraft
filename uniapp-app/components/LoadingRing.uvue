@@ -1,0 +1,55 @@
+<template>
+  <view
+    class="ring"
+    :style="{
+      width: size + 'px',
+      height: size + 'px',
+      borderWidth: thickness + 'px',
+      borderRadius: size + 'px',
+      transform: 'rotate(' + angle + 'deg)'
+    }"
+  />
+</template>
+
+<script setup lang="uts">
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+
+/**
+ * 转圈：正在进行的小指示器（一个缺了口的圆环）。
+ * 旋转靠定时器一点点改角度，不依赖 CSS 动画，网页和 App 上转法一致。
+ */
+const props = withDefaults(defineProps<{
+  size?: number
+}>(), {
+  size: 16
+})
+
+const thickness = computed((): number => {
+  return props.size >= 24 ? 3 : 2
+})
+
+const angle = ref<number>(0)
+let timerId = -1
+
+onMounted(() => {
+  timerId = setInterval(() => {
+    angle.value = (angle.value + 30) % 360
+  }, 80)
+})
+
+onUnmounted(() => {
+  if (timerId != -1) {
+    clearInterval(timerId)
+    timerId = -1
+  }
+})
+</script>
+
+<style>
+.ring {
+  border-style: solid;
+  border-color: #E2551B;
+  border-top-color: rgba(226, 85, 27, 0.2);
+  flex-shrink: 0;
+}
+</style>

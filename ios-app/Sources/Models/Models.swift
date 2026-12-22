@@ -469,14 +469,143 @@ struct LibraryItem: Codable, Identifiable, Equatable {
     }
 }
 
+// MARK: - PDF 导入
+
+/// PDF 里识别出来的一篇课文
+struct PdfImportLesson: Codable, Identifiable, Equatable {
+    var id: String
+    var title: String
+    var author: String = ""
+    var text: String
+    var startPage: Int = 0
+    var endPage: Int = 0
+    var selected: Bool = true
+    /// 导入后对应文章的 id；非空表示这一篇已经导入过
+    var importedArticleId: String = ""
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, author, text, startPage, endPage, selected, importedArticleId
+    }
+
+    init(
+        id: String,
+        title: String,
+        author: String = "",
+        text: String,
+        startPage: Int = 0,
+        endPage: Int = 0,
+        selected: Bool = true,
+        importedArticleId: String = ""
+    ) {
+        self.id = id
+        self.title = title
+        self.author = author
+        self.text = text
+        self.startPage = startPage
+        self.endPage = endPage
+        self.selected = selected
+        self.importedArticleId = importedArticleId
+    }
+
+    // 兼容旧版本或其他端写出的数据：缺失的字段一律取默认值，不能让解码失败而丢失数据
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        startPage = try c.decodeIfPresent(Int.self, forKey: .startPage) ?? 0
+        endPage = try c.decodeIfPresent(Int.self, forKey: .endPage) ?? 0
+        selected = try c.decodeIfPresent(Bool.self, forKey: .selected) ?? true
+        importedArticleId = try c.decodeIfPresent(String.self, forKey: .importedArticleId) ?? ""
+    }
+}
+
+/// 一次 PDF 导入任务：识别 → 拆分课文 → 勾选 → 入库，状态与进度都持久化，退出 App 后可以继续
+struct PdfImportTask: Codable, Identifiable, Equatable {
+    var id: String
+    var fileName: String
+    var filePath: String
+    var tag: String = "PDF导入"
+    // pending | ocr | splitting | ready | importing | done | failed | cancelled
+    var status: String = "pending"
+    var progressCurrent: Int = 0
+    var progressTotal: Int = 0
+    var stageLabel: String = ""
+    var error: String = ""
+    var pageCount: Int = 0
+    var pages: [String] = []
+    var lessons: [PdfImportLesson] = []
+    var createdAt: Int64
+    var updatedAt: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case id, fileName, filePath, tag, status, progressCurrent, progressTotal, stageLabel, error
+        case pageCount, pages, lessons, createdAt, updatedAt
+    }
+
+    init(
+        id: String,
+        fileName: String,
+        filePath: String,
+        tag: String = "PDF导入",
+        status: String = "pending",
+        progressCurrent: Int = 0,
+        progressTotal: Int = 0,
+        stageLabel: String = "",
+        error: String = "",
+        pageCount: Int = 0,
+        pages: [String] = [],
+        lessons: [PdfImportLesson] = [],
+        createdAt: Int64,
+        updatedAt: Int64
+    ) {
+        self.id = id
+        self.fileName = fileName
+        self.filePath = filePath
+        self.tag = tag
+        self.status = status
+        self.progressCurrent = progressCurrent
+        self.progressTotal = progressTotal
+        self.stageLabel = stageLabel
+        self.error = error
+        self.pageCount = pageCount
+        self.pages = pages
+        self.lessons = lessons
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    // 兼容旧版本或其他端写出的数据：缺失的字段一律取默认值
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        fileName = try c.decodeIfPresent(String.self, forKey: .fileName) ?? ""
+        filePath = try c.decodeIfPresent(String.self, forKey: .filePath) ?? ""
+        tag = try c.decodeIfPresent(String.self, forKey: .tag) ?? "PDF导入"
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "pending"
+        progressCurrent = try c.decodeIfPresent(Int.self, forKey: .progressCurrent) ?? 0
+        progressTotal = try c.decodeIfPresent(Int.self, forKey: .progressTotal) ?? 0
+        stageLabel = try c.decodeIfPresent(String.self, forKey: .stageLabel) ?? ""
+        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
+        pageCount = try c.decodeIfPresent(Int.self, forKey: .pageCount) ?? 0
+        pages = try c.decodeIfPresent([String].self, forKey: .pages) ?? []
+        lessons = try c.decodeIfPresent([PdfImportLesson].self, forKey: .lessons) ?? []
+        createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
+        updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? createdAt
+    }
+}
+
 struct LocalDatabaseSnapshot: Codable, Equatable {
     var version: String = "1.2.0"
     var articles: [ArticleItem] = []
     var homeworks: [HomeworkRecord] = []
     var libraryItems: [LibraryItem] = []
     var settings: AppSettings = AppSettings()
+    /// PDF 识别课文的任务队列（只保存在本机；旧备份没有这一项时为空）
+    var pdfImports: [PdfImportTask] = []
 
-    enum CodingKeys: String, CodingKey { case version, articles, homeworks, libraryItems, settings }
+    enum CodingKeys: String, CodingKey { case version, articles, homeworks, libraryItems, settings, pdfImports }
 
     init() {}
 
@@ -485,16 +614,18 @@ struct LocalDatabaseSnapshot: Codable, Equatable {
         articles: [ArticleItem],
         homeworks: [HomeworkRecord],
         libraryItems: [LibraryItem] = [],
-        settings: AppSettings
+        settings: AppSettings,
+        pdfImports: [PdfImportTask] = []
     ) {
         self.version = version
         self.articles = articles
         self.homeworks = homeworks
         self.libraryItems = libraryItems
         self.settings = settings
+        self.pdfImports = pdfImports
     }
 
-    // 旧版本的本地数据与备份没有 libraryItems 字段：缺失时取默认值，不能让解码失败而丢失数据
+    // 旧版本的本地数据与备份没有 libraryItems / pdfImports 字段：缺失时取默认值，不能让解码失败而丢失数据
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? "1.2.0"
@@ -502,6 +633,7 @@ struct LocalDatabaseSnapshot: Codable, Equatable {
         homeworks = try c.decodeIfPresent([HomeworkRecord].self, forKey: .homeworks) ?? []
         libraryItems = try c.decodeIfPresent([LibraryItem].self, forKey: .libraryItems) ?? []
         settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
+        pdfImports = try c.decodeIfPresent([PdfImportTask].self, forKey: .pdfImports) ?? []
     }
 }
 

@@ -108,6 +108,7 @@ struct MainTabView: View {
         }
         .animation(.easeInOut(duration: 0.25), value: phase)
         .onAppear(perform: decideLaunchPhase)
+        .onAppear(perform: installPdfImportQueue)
         .task {
             // 启动静默检查一次新版本（不阻塞主流程，无网络或已是最新不打扰）
             let proxy = store.snapshot.settings.updateProxyUrl
@@ -117,8 +118,10 @@ struct MainTabView: View {
                 }
             }
         }
-        // 退到后台时同步落盘一次：平时的写入排在后台队列里，系统可能随时结束后台中的 App
+        // 退到后台时同步落盘一次：平时的写入排在后台队列里，系统可能随时结束后台中的 App；
+        // 同时暂停 PDF 识别队列（iOS 没有系统级后台），回到前台后接着跑
         .onChange(of: scenePhase) { newPhase in
+            PdfImportQueue.shared.setPaused(newPhase == .background)
             if newPhase == .background {
                 store.flushToDiskNow()
             }
@@ -185,6 +188,11 @@ struct MainTabView: View {
         } else {
             phase = .main
         }
+    }
+
+    /// PDF 识别队列是 App 级的：离开页面任务照常继续；启动时把上次没做完的任务接着跑
+    private func installPdfImportQueue() {
+        PdfImportQueue.shared.install(store: store, aiClient: aiClient)
     }
 
     /// 引导的任一出口都把 onboardingDone 置为 true；选了「去背诵库选一篇」时接着打开添加篇目页

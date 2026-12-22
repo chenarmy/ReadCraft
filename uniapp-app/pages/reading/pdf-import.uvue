@@ -1,0 +1,610 @@
+<template>
+  <view class="page">
+    <AppNavBar title="识别课文" :subtitle="fileName" />
+
+    <scroll-view class="scroll-area" direction="vertical">
+      <view class="body">
+        <!-- 任务已经不在了：被删掉，或者是从别的设备恢复备份后找不到 -->
+        <view v-if="task == null" class="card empty-card">
+          <text class="empty-text">这条导入任务已经不在了</text>
+          <view class="empty-gap" />
+          <AppButton label="返回" kind="outline" size="15" @click="goBack" />
+        </view>
+
+        <template v-else>
+          <!-- 状态卡 -->
+          <view class="status-card">
+            <!-- 识别没有完成：说清原因，可以再试一次或删掉 -->
+            <template v-if="status == 'failed'">
+              <text class="status-title">识别没有完成</text>
+              <text class="status-text">{{ errorText }}</text>
+              <view class="btn-row">
+                <view class="btn-cell">
+                  <AppButton label="再试一次" kind="soft" size="15" icon="refresh" @click="retry" />
+                </view>
+                <view class="btn-cell btn-cell-last">
+                  <AppButton label="删除记录" kind="outline" size="15" icon="trash" @click="removeTask" />
+                </view>
+              </view>
+            </template>
+
+            <!-- 进行中：阶段文案 + 进度条 -->
+            <template v-else-if="processing">
+              <view class="status-head">
+                <LoadingRing :size="16" />
+                <text class="status-title status-title-inline">{{ headTitle }}</text>
+              </view>
+              <view class="progress-track">
+                <view v-if="determinate" class="progress-fill" :style="{ width: percent + '%' }" />
+                <view v-else class="progress-fill progress-slide" :style="{ marginLeft: slidePos + '%' }" />
+              </view>
+              <text class="status-text">{{ stageText }}</text>
+              <text class="status-sub">可以离开这个页面，识别会继续；回来就能看到找到的课文。</text>
+            </template>
+
+            <!-- 找到课文 / 已经导入 -->
+            <template v-else>
+              <text class="status-title">{{ headTitle }}</text>
+              <text class="status-sub">{{ headSub }}</text>
+            </template>
+          </view>
+
+          <!-- 课文清单：勾选框 + 标题 + 作者 / 页码 / 字数，点标题展开正文 -->
+          <view
+            v-for="lesson in lessons"
+            :key="lesson.id"
+            class="card lesson-card"
+          >
+            <view class="lesson-row">
+              <view class="check-hit" @click="toggleLesson(lesson)">
+                <view class="checkbox" :class="isChecked(lesson) ? 'checkbox-on' : ''">
+                  <ArcoIcon v-if="isChecked(lesson)" name="check" tone="white" :size="14" />
+                </view>
+              </view>
+              <view class="lesson-main" @click="toggleExpand(lesson.id)">
+                <text class="lesson-title" :class="expandedId == lesson.id ? 'lesson-title-open' : 'l1'">{{ lesson.title }}</text>
+                <text class="lesson-meta l1">{{ lessonMeta(lesson) }}</text>
+              </view>
+              <view v-if="lesson.importedArticleId.length > 0" class="tag">
+                <text class="tag-text">已导入</text>
+              </view>
+            </view>
+            <text v-if="expandedId == lesson.id" class="lesson-text">{{ lesson.text }}</text>
+          </view>
+        </template>
+      </view>
+    </scroll-view>
+
+    <!-- 底部操作 -->
+    <view v-if="task != null && status == 'ready'" class="footer">
+      <view class="switch-row" @click="saveToLibrary = !saveToLibrary">
+        <text class="switch-title">同时存入我的文库</text>
+        <view class="toggle" :class="saveToLibrary ? 'toggle-on' : ''">
+          <view class="knob" :class="saveToLibrary ? 'knob-on' : ''" />
+        </view>
+      </view>
+      <AppButton
+        :label="`导入选中的 ${selectedTotal} 篇`"
+        kind="primary"
+        size="16"
+        icon="check"
+        :disabled="selectedTotal == 0"
+        @click="importSelected"
+      />
+    </view>
+    <view v-else-if="task != null && status == 'done'" class="footer">
+      <AppButton label="完成" kind="outline" size="16" @click="goBack" />
+    </view>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed } from 'vue'
+import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+import AppButton from '@/components/AppButton.uvue'
+import AppNavBar from '@/components/AppNavBar.uvue'
+import LoadingRing from '@/components/LoadingRing.uvue'
+import { PdfImportLesson, PdfImportTask } from '@/types/models.uts'
+import {
+  getPdfImportTaskById,
+  upsertPdfImportTask,
+  deletePdfImportTask,
+  upsertArticle,
+  upsertLibraryItem
+} from '@/services/storage.uts'
+import {
+  kickPdfImportQueue,
+  resumePdfImportQueue,
+  subscribePdfImportQueue,
+  unsubscribePdfImportQueue
+} from '@/services/pdfImportQueue.uts'
+import { deleteFileQuietly } from '@/utils/platform.uts'
+import { toLibraryItem } from '@/utils/recitationLibrary.uts'
+import {
+  toArticle,
+  copyPdfImportTask,
+  withLessonSelected,
+  withLessonImported,
+  isPdfImportProcessing,
+  importedCount,
+  selectedCount,
+  processingTitle,
+  progressPercent,
+  taskStatusLabel,
+  lessonMeta
+} from '@/utils/pdfImportEngine.uts'
+
+/**
+ * PDF 识别课文的详情页：看进度、勾选要导入的课文、一次导入多篇。
+ * 识别在模块级的任务队列里跑，离开这个页面也会继续；回来时按存储里的任务接着显示。
+ */
+const taskId = ref<string>('')
+const task = ref<PdfImportTask | null>(null)
+/** 同时存一份到「我的文库」，以后可以反复导入 */
+const saveToLibrary = ref<boolean>(true)
+/** 展开预览正文的那一篇 */
+const expandedId = ref<string>('')
+/** 订阅编号；-1 表示没有订阅 */
+let subscription = -1
+let slideTimer = -1
+const slideTick = ref<number>(0)
+
+// ------------------------------ 显示用的值 ------------------------------
+
+const fileName = computed((): string => {
+  const t = task.value
+  return t == null ? 'PDF 导入' : t.fileName
+})
+
+const status = computed((): string => {
+  const t = task.value
+  return t == null ? '' : t.status
+})
+
+const processing = computed((): boolean => {
+  return isPdfImportProcessing(status.value)
+})
+
+const lessons = computed((): Array<PdfImportLesson> => {
+  const t = task.value
+  if (t == null) {
+    const none: Array<PdfImportLesson> = []
+    return none
+  }
+  return t.lessons
+})
+
+const errorText = computed((): string => {
+  const t = task.value
+  if (t == null || t.error.length == 0) return '请再试一次，或者换一份 PDF。'
+  return t.error
+})
+
+/** 拆分阶段按「已完成的块数 / 总块数」画进度条；其余阶段说不准进度 */
+const determinate = computed((): boolean => {
+  const t = task.value
+  return status.value == 'splitting' && t != null && t.progressTotal > 0
+})
+
+const percent = computed((): number => {
+  const t = task.value
+  return t == null ? 0 : progressPercent(t)
+})
+
+/** 来回走的那一段的左边距（%），在 0 到 70 之间往返，这一段宽 30% */
+const slidePos = computed((): number => {
+  const phase = slideTick.value % 60
+  return phase <= 30 ? phase * (70 / 30) : (60 - phase) * (70 / 30)
+})
+
+const headTitle = computed((): string => {
+  const t = task.value
+  if (t == null) return ''
+  if (status.value == 'done') return `已导入 ${importedCount(t)} 篇课文`
+  if (processing.value) return processingTitle(status.value)
+  return `找到 ${t.lessons.length} 篇课文`
+})
+
+const headSub = computed((): string => {
+  return status.value == 'done' ? '这些课文已经在「我的篇目」里了' : '勾选要导入的篇目，可以一次导入多篇'
+})
+
+const stageText = computed((): string => {
+  const t = task.value
+  if (t == null) return ''
+  return t.stageLabel.length > 0 ? t.stageLabel : taskStatusLabel(t)
+})
+
+const selectedTotal = computed((): number => {
+  const t = task.value
+  return t == null ? 0 : selectedCount(t)
+})
+
+function isChecked(lesson: PdfImportLesson): boolean {
+  return lesson.selected || lesson.importedArticleId.length > 0
+}
+
+// ------------------------------ 刷新 ------------------------------
+
+function refresh(): void {
+  task.value = getPdfImportTaskById(taskId.value)
+  // 认不出进度的阶段（排队、识别整本）进度条来回走
+  const needSlide = processing.value && !determinate.value
+  if (needSlide && slideTimer == -1) {
+    slideTimer = setInterval(() => {
+      slideTick.value = slideTick.value + 1
+    }, 40)
+  } else if (!needSlide && slideTimer != -1) {
+    clearInterval(slideTimer)
+    slideTimer = -1
+  }
+}
+
+// ------------------------------ 操作 ------------------------------
+
+function goBack(): void {
+  uni.navigateBack({
+    fail: () => {
+      uni.switchTab({ url: '/pages/reading/index' })
+    }
+  })
+}
+
+function toggleExpand(lessonId: string): void {
+  expandedId.value = expandedId.value == lessonId ? '' : lessonId
+}
+
+function toggleLesson(lesson: PdfImportLesson): void {
+  const current = task.value
+  // 正在识别时不能改；已经导入过的篇目保持勾选
+  if (current == null || processing.value || lesson.importedArticleId.length > 0) return
+  const next = copyPdfImportTask(current)
+  next.lessons = withLessonSelected(current.lessons, lesson.id, !lesson.selected)
+  upsertPdfImportTask(next)
+  refresh()
+}
+
+/** 再试一次：已经识别完文字的接着拆课文，否则从头识别 */
+function retry(): void {
+  const current = task.value
+  if (current == null || processing.value) return
+  const next = copyPdfImportTask(current)
+  next.status = next.pages.length > 0 ? 'splitting' : 'pending'
+  next.error = ''
+  next.lessons = []
+  next.progressCurrent = 0
+  next.progressTotal = 0
+  expandedId.value = ''
+  upsertPdfImportTask(next)
+  refresh()
+  kickPdfImportQueue()
+}
+
+function removeTask(): void {
+  const current = task.value
+  if (current == null) {
+    goBack()
+    return
+  }
+  // 只删自己复制出来的那一份 PDF；网页端是释放临时地址
+  const path = current.filePath
+  if (path.indexOf('/pdf_imports/') >= 0 || path.indexOf('blob:') == 0) {
+    deleteFileQuietly(path)
+  }
+  deletePdfImportTask(current.id)
+  goBack()
+}
+
+/** 把勾选的课文各存成一篇文章，同时按开关存进「我的文库」 */
+function importSelected(): void {
+  const current = task.value
+  if (current == null || current.status != 'ready') return
+  const chosen: Array<PdfImportLesson> = []
+  for (let i = 0; i < current.lessons.length; i++) {
+    const lesson = current.lessons[i]
+    if (lesson.selected && lesson.importedArticleId.length == 0) {
+      chosen.push(lesson)
+    }
+  }
+  if (chosen.length == 0) {
+    uni.showToast({ title: '先勾选要导入的课文', icon: 'none' })
+    return
+  }
+
+  let next = copyPdfImportTask(current)
+  next.status = 'importing'
+  next.stageLabel = '正在导入…'
+  upsertPdfImportTask(next)
+
+  const now = Date.now()
+  let updatedLessons = next.lessons
+  const toLibrary = saveToLibrary.value
+  for (let i = 0; i < chosen.length; i++) {
+    const lesson = chosen[i]
+    const article = toArticle(lesson, current.tag, now + i)
+    upsertArticle(article)
+    if (toLibrary) {
+      upsertLibraryItem(toLibraryItem(
+        article.title,
+        article.lang,
+        article.tag,
+        article.content,
+        article.sourceType,
+        now + i,
+        `lib_${now}_${i}`
+      ))
+    }
+    updatedLessons = withLessonImported(updatedLessons, lesson.id, article.id)
+  }
+
+  next = copyPdfImportTask(next)
+  next.lessons = updatedLessons
+  next.status = 'done'
+  next.stageLabel = `已导入 ${chosen.length} 篇`
+  upsertPdfImportTask(next)
+  uni.showToast({ title: `已导入 ${chosen.length} 篇课文`, icon: 'none' })
+  goBack()
+}
+
+function stopPageJobs(): void {
+  if (subscription != -1) {
+    unsubscribePdfImportQueue(subscription)
+    subscription = -1
+  }
+  if (slideTimer != -1) {
+    clearInterval(slideTimer)
+    slideTimer = -1
+  }
+}
+
+// ------------------------------ 生命周期 ------------------------------
+// 放在所有函数之后：编译成 Kotlin 后，回调里用到的函数必须已经声明过
+
+onLoad((options) => {
+  taskId.value = options['taskId'] ?? ''
+})
+
+onShow(() => {
+  refresh()
+  // 队列每前进一步（进度、完成、失败）都重新读一次任务
+  subscription = subscribePdfImportQueue((): void => {
+    refresh()
+  })
+  // 上次被杀掉时没跑完的任务接着跑
+  resumePdfImportQueue()
+})
+
+onHide(() => {
+  stopPageJobs()
+})
+
+onUnload(() => {
+  stopPageJobs()
+})
+</script>
+
+<style>
+.page {
+  flex: 1;
+  background-color: #F4EEE3;
+}
+.scroll-area {
+  flex: 1;
+}
+.body {
+  padding-left: 14px;
+  padding-right: 14px;
+  padding-top: 12px;
+  padding-bottom: 24px;
+}
+.card {
+  background-color: #FFFDF8;
+  border-radius: 18px;
+  padding-left: 14px;
+  padding-right: 14px;
+  padding-top: 14px;
+  padding-bottom: 14px;
+  margin-bottom: 12px;
+}
+
+/* 状态卡 */
+.status-card {
+  background-color: #FCE7D8;
+  border-radius: 18px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 18px;
+  padding-bottom: 18px;
+  margin-bottom: 12px;
+}
+.status-head {
+  flex-direction: row;
+  align-items: center;
+}
+.status-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: #C9480F;
+  line-height: 1.4;
+}
+.status-title-inline {
+  flex: 1;
+  margin-left: 10px;
+}
+.status-text {
+  font-size: 14px;
+  color: #2B2520;
+  line-height: 1.5;
+  margin-top: 6px;
+}
+.status-sub {
+  font-size: 13px;
+  color: #6E645B;
+  line-height: 1.5;
+  margin-top: 4px;
+}
+.btn-row {
+  flex-direction: row;
+  align-items: center;
+  margin-top: 14px;
+}
+.btn-cell {
+  flex: 1;
+  margin-right: 10px;
+}
+.btn-cell-last {
+  margin-right: 0px;
+}
+
+/* 进度条 */
+.progress-track {
+  height: 6px;
+  border-radius: 3px;
+  background-color: rgba(226, 85, 27, 0.18);
+  margin-top: 10px;
+  flex-direction: row;
+}
+.progress-fill {
+  height: 6px;
+  border-radius: 3px;
+  background-color: #E2551B;
+}
+.progress-slide {
+  width: 30%;
+}
+
+/* 课文清单 */
+.lesson-row {
+  flex-direction: row;
+  align-items: center;
+}
+.check-hit {
+  width: 40px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+}
+.checkbox {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border-width: 1.5px;
+  border-style: solid;
+  border-color: #D6C9B6;
+  background-color: #FFFDF8;
+  align-items: center;
+  justify-content: center;
+}
+.checkbox-on {
+  border-color: #E2551B;
+  background-color: #E2551B;
+}
+.lesson-main {
+  flex: 1;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  min-width: 0;
+  justify-content: center;
+}
+.lesson-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.4;
+}
+.lesson-title-open {
+  lines: 5;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.lesson-meta {
+  font-size: 13px;
+  color: #7D7368;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+.lesson-text {
+  font-size: 15px;
+  color: #2B2520;
+  line-height: 26px;
+  margin-top: 8px;
+}
+.tag {
+  background-color: rgba(46, 158, 79, 0.14);
+  border-radius: 6px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  margin-left: 8px;
+}
+.tag-text {
+  font-size: 13px;
+  color: #2E9E4F;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* 任务不在了 */
+.empty-card {
+  align-items: center;
+  padding-top: 28px;
+  padding-bottom: 28px;
+}
+.empty-text {
+  font-size: 15px;
+  color: #6E645B;
+  line-height: 1.5;
+  text-align: center;
+}
+.empty-gap {
+  height: 14px;
+}
+
+/* 底部操作 */
+.footer {
+  background-color: #FFFDF8;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 6px;
+  padding-bottom: 12px;
+}
+.switch-row {
+  flex-direction: row;
+  align-items: center;
+  min-height: 48px;
+}
+.switch-title {
+  font-size: 14px;
+  color: #2B2520;
+  flex: 1;
+  line-height: 1.4;
+}
+.toggle {
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background-color: #D6C9B6;
+  padding-left: 3px;
+  padding-right: 3px;
+  padding-top: 3px;
+  justify-content: flex-start;
+}
+.toggle-on {
+  background-color: #E2551B;
+  justify-content: flex-end;
+}
+.knob {
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background-color: #FFFFFF;
+}
+
+.l1 { lines: 1; text-overflow: ellipsis; overflow: hidden; }
+/* #ifdef WEB */
+.l1 { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.lesson-title-open { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; text-overflow: ellipsis; }
+/* #endif */
+</style>
