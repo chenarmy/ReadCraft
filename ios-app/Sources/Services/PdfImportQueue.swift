@@ -219,7 +219,7 @@ final class PdfImportQueue: ObservableObject {
                 }
             }
 
-            let ranges = PdfImportEngine.chunkRanges(pages.count)
+            let ranges = PdfImportEngine.chunkRanges(pageCount: pages.count)
             store.updatePdfImportTask(taskId) {
                 $0.status = "splitting"
                 $0.stageLabel = "正在拆分课文…"
