@@ -131,10 +131,10 @@
               </view>
             </view>
           </template>
-          <text class="card-sub card-sub-top">读示范时用真人一样的声音，还可以放慢速度。没有联网或没填 Key 时，自动改用系统自带的声音。</text>
+          <text class="card-sub card-sub-top">读示范时用真人一样的声音，还可以放慢速度，古文里的多音字会读准。没有联网或没填 Key 时，自动改用系统自带的声音。</text>
           <view class="soft-btn" :class="previewActive || previewLoading ? 'soft-btn-on' : ''" @click="togglePreview">
             <ArcoIcon :name="previewActive ? 'stop' : 'volume'" :tone="previewActive || previewLoading ? 'white' : 'accent'" :size="16" />
-            <text class="soft-btn-text" :class="previewActive || previewLoading ? 'soft-btn-text-white' : ''">{{ previewActive ? '停止试听' : (previewLoading ? '正在准备真人语音…' : '试听《岳阳楼记》') }}</text>
+            <text class="soft-btn-text" :class="previewActive || previewLoading ? 'soft-btn-text-white' : ''">{{ previewActive ? '停止试听' : (previewLoading ? '正在准备示范音…' : '试听《岳阳楼记》') }}</text>
           </view>
         </view>
 

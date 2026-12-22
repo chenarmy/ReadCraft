@@ -812,7 +812,7 @@ struct ParentCenterView: View {
                 }
                 .pickerStyle(.segmented)
             }
-            Text("读示范时用真人一样的声音，还可以放慢速度。没有联网或没填 Key 时，自动改用系统自带的声音。")
+            Text("读示范时用真人一样的声音，还可以放慢速度，古文里的多音字会读准。没有联网或没填 Key 时，自动改用系统自带的声音。")
                 .font(.system(size: 13))
                 .lineSpacing(4)
                 .foregroundColor(Arco.textMuted)

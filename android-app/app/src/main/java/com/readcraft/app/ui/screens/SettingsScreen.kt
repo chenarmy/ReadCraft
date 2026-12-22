@@ -342,7 +342,7 @@ fun SettingsScreen(
                 Text("示范读音", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "读示范时用真人一样的声音，还可以放慢速度。没有联网或没填 Key 时，自动改用系统自带的声音。",
+                    "读示范时用真人一样的声音，还可以放慢速度，古文里的多音字会读准。没有联网或没填 Key 时，自动改用系统自带的声音。",
                     fontSize = 13.sp,
                     color = ArcoColors.TextMuted,
                     lineHeight = 16.sp
@@ -408,9 +408,9 @@ fun SettingsScreen(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         when {
-                            ttsPreviewLoading -> "正在合成真人语音…"
+                            ttsPreviewLoading -> "正在准备示范音…"
                             ttsPreviewActive -> "停止试听"
-                            else -> "试听《岳阳楼记》· 校验「浩浩汤汤」读音"
+                            else -> "试听《岳阳楼记》"
                         },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
