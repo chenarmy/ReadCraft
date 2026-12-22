@@ -246,7 +246,7 @@ final class PdfImportQueue: ObservableObject {
                         maxTokens: 6000
                     )
                 }
-                collected += PdfImportEngine.parseLessons(raw, pageCount: pages.count)
+                collected += PdfImportEngine.parseLessons(raw: raw, pageCount: pages.count)
             }
             let merged = PdfImportEngine.mergeLessons(collected, pageCount: pages.count)
             if merged.isEmpty {
