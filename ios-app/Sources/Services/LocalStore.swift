@@ -257,6 +257,28 @@ final class LocalStore: ObservableObject {
         }
     }
 
+    // MARK: - 网络目录
+
+    /// 新增或更新一个网络目录（新目录排在最前）。只保存目录地址，不保存目录里的内容
+    func upsertRemoteCatalog(_ source: RemoteCatalogSource) {
+        var next = snapshot
+        if let idx = next.remoteCatalogs.firstIndex(where: { $0.id == source.id }) {
+            next.remoteCatalogs[idx] = source
+        } else {
+            next.remoteCatalogs.insert(source, at: 0)
+        }
+        snapshot = next
+        persist(next)
+    }
+
+    /// 删除一个网络目录：只去掉这台设备上保存的地址，已经识别的课文不受影响
+    func deleteRemoteCatalog(_ id: String) {
+        var next = snapshot
+        next.remoteCatalogs.removeAll { $0.id == id }
+        snapshot = next
+        persist(next)
+    }
+
     /// 读取内置背诵库（随 App 打包的 Resources/recitation_pack.json，约 1.0MB）。
     /// 解析在后台线程进行，完成后回到主线程回调；只解析一次并缓存。
     nonisolated static func loadRecitationPack(completion: @escaping (RecitationPack?) -> Void) {

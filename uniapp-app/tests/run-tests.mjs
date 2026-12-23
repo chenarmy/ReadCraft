@@ -895,6 +895,8 @@ storageMod.ensureInitialized();
 assert.equal(storageMod.loadArticles().length, 0, 'Fresh install starts without sample articles');
 assert.equal(storageMod.loadHomeworks().length, 0);
 assert.equal(storageMod.loadLibraryItems().length, 0);
+assert.equal(storageMod.loadPdfImportTasks().length, 0);
+assert.equal(storageMod.loadRemoteCatalogs().length, 0, 'Fresh install has no remote catalogs');
 assert.equal(storageMod.isOnboardingNeeded(), true, 'Onboarding shows on a fresh install');
 storageMod.markOnboardingDone();
 assert.equal(storageMod.isOnboardingNeeded(), false);
@@ -930,6 +932,7 @@ assert.equal(exported.version, '1.0.0');
 assert.equal(exported.articles.length, 1);
 assert.equal(exported.libraryItems.length, 1);
 assert.equal(exported.settings.readingFontSize, 26);
+assert.deepEqual(exported.remoteCatalogs, [], 'Backups always carry the remoteCatalogs field');
 storageMod.upsertLibraryItem({ id: 'lib_2', title: 'B', lang: 'ZH', tag: '', text: 'b', sourceType: '', createdAt: 1, updatedAt: 1 });
 assert.equal(storageMod.loadLibraryItems().length, 2);
 storageMod.deleteLibraryItemById('lib_2');
@@ -984,7 +987,50 @@ assert.equal(storageMod.importAllLocalDataJson(JSON.stringify({
   version: '1.0.0', articles: [], homeworks: [], libraryItems: [], settings: {}
 })), true);
 assert.equal(storageMod.loadPdfImportTasks().length, 0, 'Old backups without pdfImports decode as an empty list');
+
+// 网络目录：老数据没有这一项时为空；增删改按 id；备份里带上，旧备份没有这一项时为空
+// （Android 端 LocalStoreRepository.upsertRemoteCatalog / deleteRemoteCatalog）
+const catalogOne = { id: 'catalog_1', title: '示例目录', url: 'https://github.com/o/r/tree/main', createdAt: 1 };
+const catalogTwo = { id: 'catalog_2', title: '', url: 'https://example.com/index.json', createdAt: 2 };
+assert.equal(storageMod.loadRemoteCatalogs().length, 0, 'Old data without the remoteCatalogs field decodes as an empty list');
+storageMod.upsertRemoteCatalog(catalogOne);
+storageMod.upsertRemoteCatalog(catalogTwo);
+assert.deepEqual(storageMod.loadRemoteCatalogs().map(c => c.id), ['catalog_2', 'catalog_1'], 'New catalogs go first, like on Android');
+storageMod.upsertRemoteCatalog({ ...catalogOne, title: '改过名字的目录' });
+const catalogReloaded = storageMod.loadRemoteCatalogs();
+assert.deepEqual(catalogReloaded.map(c => c.id), ['catalog_2', 'catalog_1'], 'upsert replaces the catalog with the same id in place');
+assert.equal(catalogReloaded[1].title, '改过名字的目录');
+assert.equal(catalogReloaded[1].url, 'https://github.com/o/r/tree/main');
+assert.equal(catalogReloaded[1].createdAt, 1);
+const exportedWithCatalogs = JSON.parse(storageMod.exportAllLocalDataJson());
+assert.deepEqual(exportedWithCatalogs.remoteCatalogs.map(c => c.id), ['catalog_2', 'catalog_1'], 'Backups carry the remote catalogs');
+assert.deepEqual(Object.keys(exportedWithCatalogs.remoteCatalogs[0]).sort(), ['createdAt', 'id', 'title', 'url'], 'Same four fields as the Android RemoteCatalogSource');
+assert.equal(exportedWithCatalogs.pdfImports.length, 0, 'Restoring an old backup above cleared the PDF import tasks');
+storageMod.deleteRemoteCatalog('catalog_2');
+storageMod.deleteRemoteCatalog('not-there');
+assert.deepEqual(storageMod.loadRemoteCatalogs().map(c => c.id), ['catalog_1'], 'Deleting an unknown catalog changes nothing');
+// 恢复带 remoteCatalogs 的备份：缺的字段补默认值，没有 id 的条目和不是对象的行丢掉
+assert.equal(storageMod.importAllLocalDataJson(JSON.stringify({
+  version: '1.0.0',
+  remoteCatalogs: [
+    { id: 'catalog_9', url: 'https://api.github.com/repos/o/r/contents?ref=main', createdAt: 5 },
+    { noId: true },
+    'junk'
+  ]
+})), true);
+const restoredCatalogs = storageMod.loadRemoteCatalogs();
+assert.equal(restoredCatalogs.length, 1);
+assert.equal(restoredCatalogs[0].id, 'catalog_9');
+assert.equal(restoredCatalogs[0].title, '');
+assert.equal(restoredCatalogs[0].url, 'https://api.github.com/repos/o/r/contents?ref=main');
+assert.equal(restoredCatalogs[0].createdAt, 5);
+// 旧备份没有 remoteCatalogs 字段：恢复后目录为空
+assert.equal(storageMod.importAllLocalDataJson(JSON.stringify({
+  version: '1.0.0', articles: [], homeworks: [], libraryItems: [], settings: {}, pdfImports: []
+})), true);
+assert.equal(storageMod.loadRemoteCatalogs().length, 0, 'Old backups without remoteCatalogs decode as an empty list');
 assert.equal(storageMod.importAllLocalDataJson('not json'), false);
+assert.equal(storageMod.loadRemoteCatalogs().length, 0, 'A failed import leaves the catalogs untouched');
 console.log('   PASSED storage.uts');
 
 console.log('7.5) Testing pdfImportEngine.uts (file tag, chunks, prompt, lesson parsing, merge, to article)...');
@@ -1240,6 +1286,196 @@ assert.equal(pdfEngine.pageLabel(mkLesson('a', '甲', '甲。', 0, 0)), '');
 assert.equal(pdfEngine.lessonMeta(mkLesson('a', '甲', '天地玄黄 宇宙洪荒', 2, 3, '示例作者')), '示例作者 · 第 2–3 页 · 8 字');
 assert.equal(pdfEngine.lessonMeta(mkLesson('a', '甲', '天地玄黄', 0, 0)), '4 字');
 console.log('   PASSED pdfImportEngine.uts');
+
+console.log('7.6) Testing remoteCatalogEngine.uts (GitHub URL → API URL, contents API / JSON index listing, size, tag, messages)...');
+// 地址转换、目录解析、大小和标签的断言与 Android 端 RemoteCatalogEngineTest 一一对应（地址转换那条原样照搬）；
+// 目录条目都是现编的占位内容（仓库是 o/r），不放任何教材目录或教材文件。
+const remoteEngine = loadUtsModule('utils/remoteCatalogEngine.uts', {
+  tagFromFileName: pdfEngine.tagFromFileName,
+  UTSJSONObject: FakeJSONObject,
+  JSON: { parse: deepJsonParse, stringify: (v, a, b) => JSON.stringify(v, a, b) }
+});
+
+// normalizeSourceUrl_convertsGithubWebUrls
+assert.equal(
+  remoteEngine.normalizeSourceUrl('https://github.com/TapXWorld/ChinaTextbook/tree/master/小学'),
+  'https://api.github.com/repos/TapXWorld/ChinaTextbook/contents/%E5%B0%8F%E5%AD%A6?ref=master'
+);
+assert.equal(
+  remoteEngine.normalizeSourceUrl('https://github.com/owner/repo/tree/main'),
+  'https://api.github.com/repos/owner/repo/contents/?ref=main'
+);
+assert.equal(
+  remoteEngine.normalizeSourceUrl('https://github.com/owner/repo'),
+  'https://api.github.com/repos/owner/repo/contents'
+);
+assert.equal(
+  remoteEngine.normalizeSourceUrl('https://api.github.com/repos/owner/repo/contents/docs?ref=main'),
+  'https://api.github.com/repos/owner/repo/contents/docs?ref=main'
+);
+assert.equal(remoteEngine.normalizeSourceUrl(' https://example.com/index.json '), 'https://example.com/index.json');
+assert.equal(remoteEngine.normalizeSourceUrl('ftp://example.com/index.json'), '');
+assert.equal(remoteEngine.normalizeSourceUrl('not a url'), '');
+assert.equal(remoteEngine.normalizeSourceUrl(''), '');
+// 末尾斜杠、.git 后缀、http、多级中文路径：路径逐段编码（和 Java URLEncoder 一致，空格是 %20）
+assert.equal(remoteEngine.normalizeSourceUrl('https://github.com/owner/repo/tree/main/'), 'https://api.github.com/repos/owner/repo/contents/?ref=main');
+assert.equal(remoteEngine.normalizeSourceUrl('https://github.com/owner/repo.git/tree/dev'), 'https://api.github.com/repos/owner/repo/contents/?ref=dev');
+assert.equal(remoteEngine.normalizeSourceUrl('https://github.com/owner/repo.git/tree/dev/docs'), 'https://api.github.com/repos/owner/repo/contents/docs?ref=dev');
+assert.equal(
+  remoteEngine.normalizeSourceUrl('http://github.com/o/r/tree/main/语文/一年级'),
+  'https://api.github.com/repos/o/r/contents/%E8%AF%AD%E6%96%87/%E4%B8%80%E5%B9%B4%E7%BA%A7?ref=main'
+);
+// 只有字母、数字和 . - * _ 原样保留；空格 ~ ! ( ) 等都写成大写的 %XX
+assert.equal(
+  remoteEngine.normalizeSourceUrl('https://github.com/o/r/tree/main/a b/~c!/d*e(f)g.h-i_j'),
+  'https://api.github.com/repos/o/r/contents/a%20b/%7Ec%21/d*e%28f%29g.h-i_j?ref=main'
+);
+// 表情这类四字节的字符按 UTF-8 编码成 4 个字节
+assert.equal(
+  remoteEngine.normalizeSourceUrl('https://github.com/o/r/tree/main/📚'),
+  'https://api.github.com/repos/o/r/contents/%F0%9F%93%9A?ref=main'
+);
+// 写成 https://api.github.com/repos/o/r/contents/path（没有 ?ref）也原样请求
+assert.equal(remoteEngine.normalizeSourceUrl('https://api.github.com/repos/o/r/contents'), 'https://api.github.com/repos/o/r/contents');
+
+// parseListing_readsGithubContentsApi
+const githubListing = remoteEngine.parseListing([
+  '[',
+  '{"name":"小学","path":"小学","type":"dir","url":"https://api.github.com/repos/o/r/contents/小学?ref=master"},',
+  '{"name":"语文一年级上册.pdf","path":"语文一年级上册.pdf","type":"file","size":10926278,',
+  ' "url":"https://api.github.com/repos/o/r/contents/语文一年级上册.pdf?ref=master",',
+  ' "download_url":"https://raw.githubusercontent.com/o/r/master/语文一年级上册.pdf"},',
+  '{"name":"README.md","path":"README.md","type":"file","size":100,"url":"https://api.github.com/...","download_url":"https://raw.../README.md"}',
+  ']'
+].join('\n'), 'https://github.com/o/r');
+assert.notEqual(githubListing, null);
+assert.equal(githubListing.items.length, 2, 'Only folders and .pdf files are kept');
+assert.equal(githubListing.items[0].kind, 'dir');
+assert.equal(githubListing.items[0].name, '小学');
+assert.equal(githubListing.items[0].url, 'https://api.github.com/repos/o/r/contents/小学?ref=master');
+assert.equal(githubListing.items[0].size, 0);
+assert.equal(githubListing.items[1].kind, 'pdf');
+assert.equal(githubListing.items[1].name, '语文一年级上册.pdf');
+assert.equal(githubListing.items[1].size, 10926278);
+assert.ok(githubListing.items[1].url.endsWith('.pdf'));
+assert.equal(githubListing.items[1].url, 'https://raw.githubusercontent.com/o/r/master/语文一年级上册.pdf', 'A PDF is downloaded through download_url');
+assert.equal(githubListing.title, 'github.com', 'A GitHub folder without its own name falls back to the host');
+assert.equal(githubListing.sourceUrl, 'https://github.com/o/r');
+// 大小写成字符串也认，小数和认不出的当 0；没有 download_url 时退回 url；快捷方式、没有地址的、不是对象的行都跳过
+const githubLoose = remoteEngine.parseListing(JSON.stringify([
+  { name: ' 上册.PDF ', type: 'file', size: '2048', url: 'https://api.github.com/repos/o/r/contents/x?ref=main' },
+  { name: '半本.pdf', type: 'file', size: 12.5, url: 'https://api.github.com/repos/o/r/contents/y?ref=main' },
+  { name: '坏大小.pdf', type: 'file', size: 'abc', url: 'https://api.github.com/repos/o/r/contents/z?ref=main' },
+  { name: '快捷方式.pdf', type: 'symlink', url: 'https://api.github.com/repos/o/r/contents/shortcut?ref=main' },
+  { name: '没有地址.pdf', type: 'file', url: '' },
+  'junk', 42, null,
+  { type: 'dir', name: '子目录', url: 'https://api.github.com/repos/o/r/contents/sub?ref=main' }
+]), 'https://github.com/o/r');
+assert.deepEqual(githubLoose.items.map(it => [it.kind, it.name, it.size, it.url]), [
+  ['pdf', '上册.PDF', 2048, 'https://api.github.com/repos/o/r/contents/x?ref=main'],
+  ['pdf', '半本.pdf', 0, 'https://api.github.com/repos/o/r/contents/y?ref=main'],
+  ['pdf', '坏大小.pdf', 0, 'https://api.github.com/repos/o/r/contents/z?ref=main'],
+  ['dir', '子目录', 0, 'https://api.github.com/repos/o/r/contents/sub?ref=main']
+]);
+
+// parseListing_readsJsonIndex
+const indexListing = remoteEngine.parseListing(
+  '{"name":"我的教材","items":[{"title":"语文一年级上册","url":"https://example.com/a.pdf","size":12345678},{"title":"不是PDF","url":"https://example.com/b.txt"}]}',
+  'https://example.com/index.json'
+);
+assert.notEqual(indexListing, null);
+assert.equal(indexListing.title, '我的教材');
+assert.equal(indexListing.items.length, 1);
+assert.equal(indexListing.items[0].kind, 'pdf');
+assert.equal(indexListing.items[0].size, 12345678);
+assert.equal(indexListing.items[0].name, '语文一年级上册');
+assert.equal(indexListing.items[0].url, 'https://example.com/a.pdf');
+// 也接受直接的数组形式
+const bareArray = remoteEngine.parseListing('[{"title":"x","url":"https://e.com/x.pdf"}]', 'https://e.com');
+assert.equal(bareArray.items.length, 1);
+assert.equal(bareArray.items[0].name, 'x');
+assert.equal(bareArray.items[0].url, 'https://e.com/x.pdf');
+assert.equal(bareArray.title, 'e.com');
+assert.equal(remoteEngine.parseListing('{}', 'https://e.com'), null);
+// 根上写 title、条目用 name 也可以；没有地址、不是 .pdf、不是对象的行跳过；没有 size 就是 0；没有名字用主机名
+const indexLoose = remoteEngine.parseListing(JSON.stringify({
+  title: '  ',
+  items: [
+    { name: ' 用 name 当标题 ', url: 'https://e.com/one.PDF', size: '4096' },
+    { title: '没有大小', url: 'https://e.com/two.pdf' },
+    { title: '没有地址' },
+    { url: 'https://e.com/three.pdf' },
+    { title: '网页', url: 'https://e.com/page.html' },
+    'junk'
+  ]
+}), 'https://e.com/index.json');
+assert.deepEqual(indexLoose.items.map(it => [it.name, it.url, it.size]), [
+  ['用 name 当标题', 'https://e.com/one.PDF', 4096],
+  ['没有大小', 'https://e.com/two.pdf', 0]
+]);
+assert.equal(indexLoose.title, 'e.com');
+// 认不出的内容一律返回 null，界面提示「不是我们支持的目录」
+assert.equal(remoteEngine.parseListing('not json', 'https://e.com'), null);
+assert.equal(remoteEngine.parseListing('', 'https://e.com'), null);
+assert.equal(remoteEngine.parseListing('   \n ', 'https://e.com'), null);
+assert.equal(remoteEngine.parseListing('<html><body>不是目录的网页</body></html>', 'https://e.com'), null);
+assert.equal(remoteEngine.parseListing('null', 'https://e.com'), null);
+assert.equal(remoteEngine.parseListing('42', 'https://e.com'), null);
+assert.equal(remoteEngine.parseListing('{"name":"有名字但没有 items"}', 'https://e.com'), null);
+assert.equal(remoteEngine.parseListing('{"items":"不是数组"}', 'https://e.com'), null);
+assert.deepEqual(remoteEngine.parseListing('[]', 'https://e.com').items, []);
+
+// helpers_formatSizeAndTag
+assert.equal(remoteEngine.displaySize(10_926_278), '10.4 MB');
+assert.equal(remoteEngine.displaySize(12_288), '12 KB');
+assert.equal(remoteEngine.displaySize(500), '500 B');
+assert.equal(remoteEngine.displaySize(0), '');
+assert.equal(remoteEngine.displaySize(1023), '1023 B');
+assert.equal(remoteEngine.displaySize(1_048_576), '1.0 MB');
+assert.equal(remoteEngine.displaySize(10_485_759), '10.0 MB', 'Just under 10 MB rounds to 10.0');
+assert.equal(remoteEngine.displaySize(100 * 1024 * 1024), '100.0 MB');
+assert.equal(remoteEngine.displaySize(-5), '', 'Unknown or invalid sizes show nothing');
+assert.equal(remoteEngine.tagFor('义务教育教科书·语文一年级上册.pdf'), '语文·一年级上册');
+assert.equal(remoteEngine.tagFor('部编版数学二年级上册.pdf'), '数学·二年级上册');
+assert.equal(remoteEngine.tagFor('我的篇目.pdf'), 'PDF导入');
+assert.equal(remoteEngine.tagFor('义务教育教科书·语文一年级上册.pdf'), pdfEngine.tagFromFileName('义务教育教科书·语文一年级上册.pdf'), 'tagFor reuses the PDF import engine');
+assert.equal(remoteEngine.hostOf('https://example.com/index.json'), 'example.com');
+assert.equal(remoteEngine.hostOf('https://e.com'), 'e.com');
+assert.equal(remoteEngine.hostOf('https://example.com:8080/a/b?x=1#top'), 'example.com');
+assert.equal(remoteEngine.hostOf('not a url'), '');
+
+// 界面用的整理：子目录和 PDF 分开排序，面包屑，添加目录时存下来的一条
+const dirItem = (name, url) => ({ name, url, kind: 'dir', size: 0 });
+const pdfItem = (name, url, size = 0) => ({ name, url, kind: 'pdf', size });
+const mixedItems = [pdfItem('乙.pdf', 'https://e.com/b.pdf', 2), dirItem('二年级', 'https://e.com/2'), dirItem('一年级', 'https://e.com/1'), pdfItem('甲.pdf', 'https://e.com/a.pdf', 1)];
+assert.deepEqual(remoteEngine.sortedDirs(mixedItems).map(it => it.name), ['一年级', '二年级']);
+assert.deepEqual(remoteEngine.sortedPdfs(mixedItems).map(it => it.name), ['乙.pdf', '甲.pdf']);
+assert.equal(mixedItems.length, 4, 'sortedDirs / sortedPdfs must not mutate their input');
+assert.deepEqual(remoteEngine.sortedDirs([]), []);
+assert.equal(remoteEngine.breadcrumbText([
+  { title: '示例目录', sourceUrl: 'https://github.com/o/r/tree/main', items: [] },
+  { title: '', sourceUrl: 'https://api.github.com/repos/o/r/contents/sub?ref=main', items: [] }
+]), '示例目录 / 目录');
+assert.equal(remoteEngine.breadcrumbText([]), '');
+const builtSource = remoteEngine.buildRemoteCatalogSource(1700000000000, ' https://example.com/index.json ', '  ', '我的教材');
+assert.equal(builtSource.id, 'catalog_1700000000000');
+assert.equal(builtSource.title, '我的教材', 'A blank display name falls back to the listing title');
+assert.equal(builtSource.url, 'https://example.com/index.json');
+assert.equal(builtSource.createdAt, 1700000000000);
+assert.equal(remoteEngine.buildRemoteCatalogSource(1, 'https://github.com/o/r/tree/main', '自定义名字', '').title, '自定义名字');
+assert.equal(remoteEngine.buildRemoteCatalogSource(2, 'https://github.com/o/r/tree/main', '', '').title, 'github.com', 'Without any name the host is used');
+
+// 给家长看的提示与 Android 端逐条一致
+assert.equal(remoteEngine.fetchErrorMessage(403), 'GitHub 接口请求太频繁，请过一会儿再试。');
+assert.equal(remoteEngine.fetchErrorMessage(404), '目录不存在，或者这个仓库不是公开的。');
+assert.equal(remoteEngine.fetchErrorMessage(503), '目录服务暂时不可用，请稍后再试。');
+assert.equal(remoteEngine.fetchErrorMessage(418), '读取目录失败（418），请检查地址。');
+assert.equal(remoteEngine.downloadErrorMessage(502), '下载失败（502），请稍后再试。');
+assert.equal(remoteEngine.BAD_SOURCE_URL_MESSAGE, '目录地址不对，请粘贴完整的 http(s) 地址。');
+assert.equal(remoteEngine.UNSUPPORTED_LISTING_MESSAGE, '这个地址不是 GitHub 目录，也不是我们支持的 JSON 索引。');
+assert.equal(remoteEngine.TOO_LARGE_PDF_MESSAGE, '这个 PDF 超过 100 MB，识别服务一次处理不了，请换一份更小的。');
+assert.equal(remoteEngine.MAX_REMOTE_PDF_BYTES, 100 * 1024 * 1024, 'Same 100 MB cap as the PDF import queue');
+console.log('   PASSED remoteCatalogEngine.uts');
 
 console.log('8) Validating uni-app x manifest.json, pages.json, TabBar PNGs & ArcoIcon SVGs...');
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));

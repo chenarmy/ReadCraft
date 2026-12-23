@@ -1,0 +1,990 @@
+<template>
+  <view class="page">
+    <AppNavBar title="网络目录" :subtitle="navSubtitle" :customBack="true" @back="onNavBack">
+      <template v-slot:right>
+        <view class="nav-action" @click="openAddDialog">
+          <ArcoIcon name="plus" tone="accent" :size="16" />
+          <text class="nav-action-text">添加目录</text>
+        </view>
+      </template>
+    </AppNavBar>
+
+    <scroll-view class="scroll-area" direction="vertical" @scrolltolower="showMore">
+      <view class="body">
+        <!-- 读取或下载没成功：说清原因；读取目录失败时可以重试 -->
+        <view v-if="error.length > 0" class="card card-error">
+          <text class="error-text">{{ error }}</text>
+          <view v-if="errorCanRetry" class="retry-btn" @click="retryLast">
+            <text class="retry-btn-text">重试</text>
+          </view>
+        </view>
+
+        <!-- 下载中：文件名和百分比 -->
+        <view v-if="downloading != null" class="card card-download">
+          <text class="download-title">{{ downloadTitle }}</text>
+          <view class="progress-track">
+            <view class="progress-fill" :style="{ width: progress + '%' }" />
+          </view>
+          <text class="download-sub">下载完会自动开始识别课文，可以离开这个页面。</text>
+        </view>
+
+        <!-- 目录列表 -->
+        <template v-if="selectedSource == null">
+          <view class="card">
+            <text class="card-title">从目录里挑教材</text>
+            <text class="card-text">可以添加 GitHub 仓库目录，或一个列出 PDF 的 JSON 索引。点一本教材下载后，会自动识别成一篇篇课文。目录只保存在这台设备上。</text>
+            <text class="card-muted">只添加你有权使用的目录；App 不内置教材，下载内容由第三方提供。</text>
+          </view>
+
+          <view v-if="sources.length == 0" class="card card-empty">
+            <text class="empty-title">还没有目录</text>
+            <view class="empty-gap" />
+            <AppButton label="添加第一个目录" kind="primary" size="15" icon="plus" @click="openAddDialog" />
+          </view>
+
+          <view
+            v-for="source in sources"
+            :key="source.id"
+            class="card card-row"
+            @click="openSource(source)"
+          >
+            <ArcoIcon name="cloud" tone="accent" :size="22" />
+            <view class="row-main">
+              <text class="row-title l1">{{ source.title.length > 0 ? source.title : source.url }}</text>
+              <text class="row-sub l1">{{ source.url }}</text>
+            </view>
+            <view class="icon-btn" @click.stop="askDelete(source)">
+              <ArcoIcon name="trash" tone="muted" :size="20" />
+            </view>
+          </view>
+        </template>
+
+        <!-- 正在读取这一层 -->
+        <view v-else-if="loading" class="loading-row">
+          <LoadingRing :size="22" />
+          <text class="loading-text">正在读取目录…</text>
+        </view>
+
+        <!-- 某一层的内容：面包屑 + 子目录 + PDF（第一层都没拉到时只剩上面的错误提示） -->
+        <template v-else-if="currentListing != null">
+          <text class="crumb">{{ breadcrumb }}</text>
+
+          <view v-if="dirs.length == 0 && pdfs.length == 0" class="card">
+            <text class="card-text">这个目录里没有 PDF</text>
+            <text class="card-muted">可以进别的子目录看看，或者换一个目录地址。</text>
+          </view>
+
+          <view
+            v-for="dir in visibleDirs"
+            :key="'d_' + dir.url"
+            class="card card-row"
+            @click="openDir(dir)"
+          >
+            <ArcoIcon name="folder" tone="accent" :size="22" />
+            <view class="row-main">
+              <text class="row-title l1">{{ dir.name }}</text>
+            </view>
+            <ArcoIcon name="chevron-right" tone="muted" :size="20" />
+          </view>
+
+          <view
+            v-for="pdf in visiblePdfs"
+            :key="'f_' + pdf.url"
+            class="card card-row"
+            @click="askDownload(pdf)"
+          >
+            <ArcoIcon name="file" tone="accent" :size="22" />
+            <view class="row-main">
+              <text class="row-title l1">{{ pdf.name }}</text>
+              <text v-if="sizeLabel(pdf).length > 0" class="row-sub l1">{{ sizeLabel(pdf) }}</text>
+            </view>
+            <text class="row-action">下载</text>
+          </view>
+
+          <view v-if="visibleTotal < dirs.length + pdfs.length" class="more-btn" @click="showMore">
+            <text class="more-text">再看一些（{{ visibleTotal }} / {{ dirs.length + pdfs.length }}）</text>
+          </view>
+        </template>
+
+        <view class="list-bottom" />
+      </view>
+    </scroll-view>
+
+    <!-- 添加目录：先拉一次目录校验，成功才保存 -->
+    <view v-if="showAdd" class="overlay overlay-form" @click="dismissAdd">
+      <view class="dialog" @click.stop="noop">
+        <text class="dialog-title">添加目录</text>
+        <text class="dialog-text">粘贴 GitHub 仓库目录地址，或一个列出 PDF 的 JSON 索引地址。</text>
+        <text class="field-label">目录地址</text>
+        <input
+          class="input"
+          :value="addUrl"
+          @input="onAddUrlInput"
+          :maxlength="2000"
+          :disabled="adding"
+          placeholder="例如 https://github.com/用户名/仓库"
+          :placeholder-style="'color:#A59B90'"
+        />
+        <text class="field-label">显示名称（可不填）</text>
+        <input
+          class="input"
+          :value="addName"
+          @input="onAddNameInput"
+          :maxlength="60"
+          :disabled="adding"
+          placeholder="比如：一年级的教材"
+          :placeholder-style="'color:#A59B90'"
+        />
+        <text v-if="addError.length > 0" class="dialog-error">{{ addError }}</text>
+        <view class="dialog-actions">
+          <view class="dialog-btn dialog-btn-outline" @click="dismissAdd">
+            <text class="dialog-btn-outline-text">取消</text>
+          </view>
+          <view
+            class="dialog-btn dialog-btn-last dialog-btn-primary"
+            :class="canSubmitAdd ? '' : 'dialog-btn-disabled'"
+            @click="submitAdd"
+          >
+            <text class="dialog-btn-primary-text">{{ adding ? '正在读取…' : '添加' }}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 下载前确认：说明按页计费 -->
+    <view v-if="confirmItem != null" class="overlay" @click="confirmItem = null">
+      <view class="dialog" @click.stop="noop">
+        <text class="dialog-title">下载并识别</text>
+        <text class="dialog-text dialog-strong">《{{ confirmName }}》{{ confirmSize }}</text>
+        <text class="dialog-text">下载后会自动识别整本文字，再拆成一篇篇课文。识别文字按页计费。</text>
+        <view class="dialog-actions">
+          <view class="dialog-btn dialog-btn-outline" @click="confirmItem = null">
+            <text class="dialog-btn-outline-text">取消</text>
+          </view>
+          <view class="dialog-btn dialog-btn-last dialog-btn-primary" @click="confirmDownload">
+            <text class="dialog-btn-primary-text">下载并识别</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 删除目录前确认：只删本机的目录记录 -->
+    <view v-if="pendingDelete != null" class="overlay" @click="pendingDelete = null">
+      <view class="dialog" @click.stop="noop">
+        <text class="dialog-title">删除这个目录</text>
+        <text class="dialog-text">只删掉这台设备上保存的目录「{{ pendingDeleteTitle }}」，已经下载的教材和课文不受影响。</text>
+        <view class="dialog-actions">
+          <view class="dialog-btn dialog-btn-outline" @click="pendingDelete = null">
+            <text class="dialog-btn-outline-text">取消</text>
+          </view>
+          <view class="dialog-btn dialog-btn-last dialog-btn-danger" @click="deletePending">
+            <text class="dialog-btn-primary-text">删除</text>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed } from 'vue'
+import { onShow, onUnload, onBackPress } from '@dcloudio/uni-app'
+import ArcoIcon from '@/components/ArcoIcon.uvue'
+import AppButton from '@/components/AppButton.uvue'
+import AppNavBar from '@/components/AppNavBar.uvue'
+import LoadingRing from '@/components/LoadingRing.uvue'
+import { PdfImportTask, RemoteCatalogSource } from '@/types/models.uts'
+import {
+  loadSettings,
+  loadRemoteCatalogs,
+  upsertRemoteCatalog,
+  deleteRemoteCatalog,
+  upsertPdfImportTask
+} from '@/services/storage.uts'
+import { kickPdfImportQueue } from '@/services/pdfImportQueue.uts'
+import { fetchRemoteCatalogUrl, downloadRemotePdf } from '@/services/remoteCatalog.uts'
+import { copyToUserDataDir, deleteFileQuietly } from '@/utils/platform.uts'
+import {
+  RemoteCatalogItem,
+  RemoteCatalogListing,
+  MAX_REMOTE_PDF_BYTES,
+  TOO_LARGE_PDF_MESSAGE,
+  breadcrumbText,
+  buildRemoteCatalogSource,
+  displaySize,
+  sortedDirs,
+  sortedPdfs,
+  tagFor
+} from '@/utils/remoteCatalogEngine.uts'
+
+/**
+ * 网络目录：用户自己添加 GitHub 目录或 JSON 索引，挑一份教材 PDF 下载后直接进入「PDF 识别课文」流程。
+ * App 不内置任何目录；目录列表不保存，每次进入时现拉。返回键在目录里逐级往上，退到最外层才离开页面。
+ */
+const PAGE_SIZE = 60
+const API_KEY_HINT = '请先在「家长中心」里填好识别服务的 API Key，再下载识别。'
+
+const sources = ref<Array<RemoteCatalogSource>>([])
+/** 正在浏览的目录；null 表示停在目录列表 */
+const selectedSource = ref<RemoteCatalogSource | null>(null)
+/** 进来的路径：第一层是目录自己，之后每点进一个子目录加一层 */
+const history = ref<Array<RemoteCatalogListing>>([])
+const loading = ref<boolean>(false)
+const error = ref<string>('')
+/** 这条错误是读取目录失败：可以点「重试」重新拉这一层 */
+const errorCanRetry = ref<boolean>(false)
+/** 这一层先画前多少条，滚到底再显示更多 */
+const visibleCount = ref<number>(PAGE_SIZE)
+
+const showAdd = ref<boolean>(false)
+const addUrl = ref<string>('')
+const addName = ref<string>('')
+const addError = ref<string>('')
+const adding = ref<boolean>(false)
+
+const confirmItem = ref<RemoteCatalogItem | null>(null)
+const pendingDelete = ref<RemoteCatalogSource | null>(null)
+const downloading = ref<RemoteCatalogItem | null>(null)
+const progress = ref<number>(0)
+
+/** 页面还在不在：下载中途离开页面时，下载完照样建任务开始识别，只是不再往任务页跳 */
+let pageAlive = false
+/** 每拉一次目录加一；回来得晚的旧请求按序号认出来丢掉 */
+let requestSeq = 0
+
+// ------------------------------ 小工具 ------------------------------
+
+function noop(): void {}
+
+function messageOf(err: Error, fallback: string): string {
+  const msg = err.message.trim()
+  return msg.length > 0 ? msg : fallback
+}
+
+function showError(message: string, canRetry: boolean): void {
+  error.value = message
+  errorCanRetry.value = canRetry
+}
+
+function clearError(): void {
+  error.value = ''
+  errorCanRetry.value = false
+}
+
+function emptyListings(): Array<RemoteCatalogListing> {
+  const none: Array<RemoteCatalogListing> = []
+  return none
+}
+
+/** 复制一份再加上一层（缓存里的数组不原地改，界面才察觉得到） */
+function appendListing(list: Array<RemoteCatalogListing>, listing: RemoteCatalogListing): Array<RemoteCatalogListing> {
+  const next = emptyListings()
+  for (let i = 0; i < list.length; i++) {
+    next.push(list[i])
+  }
+  next.push(listing)
+  return next
+}
+
+function dropLastListing(list: Array<RemoteCatalogListing>): Array<RemoteCatalogListing> {
+  const next = emptyListings()
+  const keep = list.length - 1
+  for (let i = 0; i < keep; i++) {
+    next.push(list[i])
+  }
+  return next
+}
+
+function sizeLabel(item: RemoteCatalogItem): string {
+  return displaySize(item.size)
+}
+
+function showMore(): void {
+  visibleCount.value = visibleCount.value + PAGE_SIZE
+}
+
+function nextSeq(): number {
+  requestSeq = requestSeq + 1
+  return requestSeq
+}
+
+/** 收起软键盘；个别平台没有这个接口也不影响后面的流程 */
+function hideKeyboardQuietly(): void {
+  try {
+    uni.hideKeyboard()
+  } catch (e) {}
+}
+
+// ------------------------------ 显示用的值 ------------------------------
+
+const navSubtitle = computed((): string => {
+  const source = selectedSource.value
+  return source == null ? '从你添加的目录里挑教材 PDF' : source.title
+})
+
+const currentListing = computed((): RemoteCatalogListing | null => {
+  const list = history.value
+  return list.length > 0 ? list[list.length - 1] : null
+})
+
+const dirs = computed((): Array<RemoteCatalogItem> => {
+  const listing = currentListing.value
+  if (listing == null) {
+    const none: Array<RemoteCatalogItem> = []
+    return none
+  }
+  return sortedDirs(listing.items)
+})
+
+const pdfs = computed((): Array<RemoteCatalogItem> => {
+  const listing = currentListing.value
+  if (listing == null) {
+    const none: Array<RemoteCatalogItem> = []
+    return none
+  }
+  return sortedPdfs(listing.items)
+})
+
+/** 先画子目录，再画 PDF，合起来不超过 visibleCount 条 */
+const visibleDirs = computed((): Array<RemoteCatalogItem> => {
+  return dirs.value.slice(0, visibleCount.value)
+})
+
+const visiblePdfs = computed((): Array<RemoteCatalogItem> => {
+  const room = visibleCount.value - dirs.value.length
+  if (room <= 0) {
+    const none: Array<RemoteCatalogItem> = []
+    return none
+  }
+  return pdfs.value.slice(0, room)
+})
+
+const visibleTotal = computed((): number => {
+  return visibleDirs.value.length + visiblePdfs.value.length
+})
+
+const breadcrumb = computed((): string => {
+  return breadcrumbText(history.value)
+})
+
+const canSubmitAdd = computed((): boolean => {
+  return addUrl.value.trim().length > 0 && !adding.value
+})
+
+const confirmName = computed((): string => {
+  const item = confirmItem.value
+  return item == null ? '' : item.name
+})
+
+const confirmSize = computed((): string => {
+  const item = confirmItem.value
+  return item == null ? '' : displaySize(item.size)
+})
+
+const pendingDeleteTitle = computed((): string => {
+  const source = pendingDelete.value
+  if (source == null) return ''
+  return source.title.length > 0 ? source.title : source.url
+})
+
+/** 服务器没报大小时进度一直是 0，这时只说「正在下载」 */
+const downloadTitle = computed((): string => {
+  const item = downloading.value
+  if (item == null) return ''
+  return progress.value > 0 ? `正在下载《${item.name}》… ${progress.value}%` : `正在下载《${item.name}》…`
+})
+
+// ------------------------------ 浏览目录 ------------------------------
+
+/**
+ * 拉一层目录。replaceLast 为 true 时替换掉最后一层（重试），否则接在路径后面（进子目录）。
+ * 回来得晚的旧请求（序号对不上）直接丢掉，不会把用户已经退出的目录又加回来。
+ */
+function loadListing(rawUrl: string, titleHint: string, replaceLast: boolean, seq: number): void {
+  loading.value = true
+  fetchRemoteCatalogUrl(rawUrl, titleHint).then((listing: RemoteCatalogListing): void => {
+    if (seq != requestSeq) return
+    const kept = replaceLast ? dropLastListing(history.value) : history.value
+    history.value = appendListing(kept, listing)
+    loading.value = false
+    clearError()
+  }).catch((err: Error): void => {
+    if (seq != requestSeq) return
+    loading.value = false
+    showError(messageOf(err, '读取目录失败，请稍后再试。'), true)
+  })
+}
+
+function openSource(source: RemoteCatalogSource): void {
+  selectedSource.value = source
+  history.value = emptyListings()
+  visibleCount.value = PAGE_SIZE
+  clearError()
+  loadListing(source.url, source.title, false, nextSeq())
+}
+
+function openDir(item: RemoteCatalogItem): void {
+  visibleCount.value = PAGE_SIZE
+  clearError()
+  loadListing(item.url, item.name, false, nextSeq())
+}
+
+/** 重试：重新拉当前这一层；第一层都没拉到时回到目录自己的地址 */
+function retryLast(): void {
+  const source = selectedSource.value
+  if (source == null || loading.value) return
+  clearError()
+  const listing = currentListing.value
+  if (listing == null) {
+    loadListing(source.url, source.title, false, nextSeq())
+  } else {
+    loadListing(listing.sourceUrl, listing.title, true, nextSeq())
+  }
+}
+
+/** 在目录里退回上一层；已经在最外层时返回 false，交给系统正常返回 */
+function goUp(): boolean {
+  if (history.value.length > 1) {
+    nextSeq()
+    history.value = dropLastListing(history.value)
+    visibleCount.value = PAGE_SIZE
+    loading.value = false
+    clearError()
+    return true
+  }
+  if (selectedSource.value != null) {
+    nextSeq()
+    selectedSource.value = null
+    history.value = emptyListings()
+    visibleCount.value = PAGE_SIZE
+    loading.value = false
+    clearError()
+    return true
+  }
+  return false
+}
+
+// ------------------------------ 添加目录 ------------------------------
+
+function openAddDialog(): void {
+  showAdd.value = true
+  addError.value = ''
+}
+
+/** 关掉添加弹窗；正在校验地址时不能关 */
+function dismissAdd(): void {
+  if (adding.value) return
+  showAdd.value = false
+  hideKeyboardQuietly()
+}
+
+function onAddUrlInput(e: UniInputEvent): void {
+  addUrl.value = e.detail.value
+  addError.value = ''
+}
+
+function onAddNameInput(e: UniInputEvent): void {
+  addName.value = e.detail.value
+}
+
+/** 先拉一次目录校验，拉得到才保存，并直接进入这个目录 */
+function submitAdd(): void {
+  if (!canSubmitAdd.value) return
+  const rawUrl = addUrl.value.trim()
+  const name = addName.value.trim()
+  adding.value = true
+  addError.value = ''
+  hideKeyboardQuietly()
+  fetchRemoteCatalogUrl(rawUrl, name).then((listing: RemoteCatalogListing): void => {
+    adding.value = false
+    const source = buildRemoteCatalogSource(Date.now(), rawUrl, name, listing.title)
+    upsertRemoteCatalog(source)
+    sources.value = loadRemoteCatalogs()
+    selectedSource.value = source
+    history.value = appendListing(emptyListings(), listing)
+    visibleCount.value = PAGE_SIZE
+    loading.value = false
+    clearError()
+    showAdd.value = false
+    addUrl.value = ''
+    addName.value = ''
+  }).catch((err: Error): void => {
+    adding.value = false
+    addError.value = messageOf(err, '读取目录失败，请检查地址。')
+  })
+}
+
+// ------------------------------ 删除目录 ------------------------------
+
+function askDelete(source: RemoteCatalogSource): void {
+  pendingDelete.value = source
+}
+
+function deletePending(): void {
+  const source = pendingDelete.value
+  if (source == null) return
+  deleteRemoteCatalog(source.id)
+  sources.value = loadRemoteCatalogs()
+  pendingDelete.value = null
+}
+
+// ------------------------------ 下载并识别 ------------------------------
+
+function askDownload(item: RemoteCatalogItem): void {
+  if (downloading.value != null) {
+    uni.showToast({ title: '正在下载另一份，等它下完再选', icon: 'none', duration: 2500 })
+    return
+  }
+  confirmItem.value = item
+}
+
+/** 下载到临时文件 → 留一份到用户目录 → 建 PDF 识别任务 → 打开任务页 */
+function startDownload(item: RemoteCatalogItem): void {
+  if (downloading.value != null) return
+  if (loadSettings().deepseek.apiKey.trim().length == 0) {
+    showError(API_KEY_HINT, false)
+    return
+  }
+  if (item.size > MAX_REMOTE_PDF_BYTES) {
+    showError(TOO_LARGE_PDF_MESSAGE, false)
+    return
+  }
+  downloading.value = item
+  progress.value = 0
+  clearError()
+  const now = Date.now()
+  const taskId = `pdf_${now}`
+  downloadRemotePdf(item.url, (percent: number): void => {
+    if (percent != progress.value) progress.value = percent
+  }).then((tempPath: string): Promise<string> => {
+    // 临时文件可能被系统清掉：留一份到用户目录再交给识别任务（网页端没有文件系统，原样返回 blob 地址）
+    return copyToUserDataDir(tempPath, 'pdf_imports', `${taskId}.pdf`).then((storedPath: string): string => {
+      if (storedPath != tempPath) deleteFileQuietly(tempPath)
+      return storedPath
+    })
+  }).then((storedPath: string): void => {
+    const task: PdfImportTask = {
+      id: taskId,
+      fileName: item.name,
+      filePath: storedPath,
+      tag: tagFor(item.name),
+      status: 'pending',
+      progressCurrent: 0,
+      progressTotal: 0,
+      stageLabel: '',
+      error: '',
+      pageCount: 0,
+      pages: [],
+      lessons: [],
+      createdAt: now,
+      updatedAt: now
+    }
+    upsertPdfImportTask(task)
+    kickPdfImportQueue()
+    downloading.value = null
+    // 任务页替换掉当前页：从任务页返回时回到「添加篇目」，和选本地 PDF 的流程一样
+    if (pageAlive) {
+      uni.redirectTo({ url: `/pages/reading/pdf-import?taskId=${taskId}` })
+    }
+  }).catch((err: Error): void => {
+    downloading.value = null
+    showError(messageOf(err, '下载失败，请稍后再试。'), false)
+  })
+}
+
+function confirmDownload(): void {
+  const item = confirmItem.value
+  if (item == null) return
+  confirmItem.value = null
+  startDownload(item)
+}
+
+// ------------------------------ 返回 ------------------------------
+
+/**
+ * 一次返回先给弹窗，再给目录层级：有弹窗就关弹窗，在目录里就退一层；这两种情况返回 true（返回被用掉了）。
+ * 返回 false 表示没有任何东西可退，这时才真的离开页面。
+ */
+function handleBack(): boolean {
+  if (showAdd.value) {
+    dismissAdd()
+    return true
+  }
+  if (confirmItem.value != null) {
+    confirmItem.value = null
+    return true
+  }
+  if (pendingDelete.value != null) {
+    pendingDelete.value = null
+    return true
+  }
+  return goUp()
+}
+
+/** 导航栏上的返回键。不用组件默认的返回：被 onBackPress 拦下时它会当成失败而跳去首页 */
+function onNavBack(): void {
+  if (handleBack()) return
+  uni.navigateBack({
+    fail: () => {
+      uni.switchTab({ url: '/pages/reading/index' })
+    }
+  })
+}
+
+// ------------------------------ 生命周期 ------------------------------
+// 放在所有函数之后：编译成 Kotlin 后，回调里用到的函数必须已经声明过
+
+onShow(() => {
+  pageAlive = true
+  sources.value = loadRemoteCatalogs()
+})
+
+onUnload(() => {
+  pageAlive = false
+})
+
+/** 安卓返回键、浏览器后退、uni.navigateBack 都先经过这里；返回 true 阻止默认的退页 */
+onBackPress(() => {
+  return handleBack()
+})
+</script>
+
+<style>
+.page {
+  flex: 1;
+  background-color: #F4EEE3;
+}
+.nav-action {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding-left: 12px;
+  padding-right: 12px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  min-height: 44px;
+}
+.nav-action-text {
+  font-size: 14px;
+  font-weight: 600;
+  color: #E2551B;
+  margin-left: 2px;
+  line-height: 1.3;
+}
+.scroll-area {
+  flex: 1;
+}
+.body {
+  padding-left: 14px;
+  padding-right: 14px;
+  padding-top: 12px;
+  padding-bottom: 24px;
+}
+.list-bottom {
+  height: 8px;
+}
+
+/* 卡片 */
+.card {
+  background-color: #FFFDF8;
+  border-radius: 18px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 16px;
+  padding-bottom: 16px;
+  margin-bottom: 12px;
+}
+.card-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.4;
+}
+.card-text {
+  font-size: 14px;
+  color: #2B2520;
+  line-height: 1.5;
+  margin-top: 8px;
+}
+.card-muted {
+  font-size: 13px;
+  color: #7D7368;
+  line-height: 1.5;
+  margin-top: 6px;
+}
+.card-empty {
+  align-items: center;
+  padding-top: 20px;
+  padding-bottom: 20px;
+}
+.empty-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #6E645B;
+  line-height: 1.4;
+}
+.empty-gap {
+  height: 12px;
+}
+
+/* 一行：图标 + 名称 / 地址 + 右侧操作 */
+.card-row {
+  flex-direction: row;
+  align-items: center;
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+.row-main {
+  flex: 1;
+  min-width: 0;
+  padding-left: 10px;
+}
+.row-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.4;
+}
+.row-sub {
+  font-size: 13px;
+  color: #7D7368;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+.row-action {
+  font-size: 13px;
+  font-weight: 600;
+  color: #E2551B;
+  margin-left: 8px;
+}
+.icon-btn {
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 面包屑、读取中、显示更多 */
+.crumb {
+  font-size: 12px;
+  color: #A59B90;
+  line-height: 1.5;
+  padding-left: 4px;
+  padding-right: 4px;
+  padding-top: 2px;
+  padding-bottom: 8px;
+  lines: 2;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.loading-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding-top: 40px;
+  padding-bottom: 40px;
+}
+.loading-text {
+  font-size: 14px;
+  color: #6E645B;
+  margin-left: 10px;
+}
+.more-btn {
+  align-items: center;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  min-height: 44px;
+  justify-content: center;
+}
+.more-text {
+  font-size: 13px;
+  color: #C9480F;
+}
+
+/* 没成功 */
+.card-error {
+  background-color: #FBE3E1;
+}
+.error-text {
+  font-size: 14px;
+  color: #C9322A;
+  line-height: 1.5;
+}
+.retry-btn {
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  background-color: #FFFDF8;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #F5C4A8;
+  border-radius: 10px;
+  padding-left: 14px;
+  padding-right: 14px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  margin-top: 10px;
+  min-height: 44px;
+}
+.retry-btn-text {
+  font-size: 14px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.3;
+}
+
+/* 下载中 */
+.card-download {
+  background-color: #FCE7D8;
+}
+.download-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #C9480F;
+  line-height: 1.4;
+}
+.progress-track {
+  height: 6px;
+  border-radius: 3px;
+  background-color: rgba(226, 85, 27, 0.18);
+  margin-top: 8px;
+  flex-direction: row;
+}
+.progress-fill {
+  height: 6px;
+  border-radius: 3px;
+  background-color: #E2551B;
+}
+.download-sub {
+  font-size: 13px;
+  color: #6E645B;
+  line-height: 1.5;
+  margin-top: 6px;
+}
+
+/* 弹层 */
+.overlay {
+  position: fixed;
+  left: 0px;
+  top: 0px;
+  right: 0px;
+  bottom: 0px;
+  background-color: rgba(43, 37, 32, 0.45);
+  z-index: 900;
+  align-items: center;
+  justify-content: center;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+/* 带输入框的弹层抬高一点，软键盘弹出来也挡不住 */
+.overlay-form {
+  padding-bottom: 96px;
+}
+.dialog {
+  background-color: #FFFDF8;
+  border-radius: 22px;
+  padding-left: 20px;
+  padding-right: 20px;
+  padding-top: 20px;
+  padding-bottom: 20px;
+  width: 100%;
+}
+.dialog-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #2B2520;
+  line-height: 1.3;
+  text-align: center;
+}
+.dialog-text {
+  font-size: 14px;
+  color: #6E645B;
+  line-height: 1.5;
+  margin-top: 10px;
+}
+.dialog-strong {
+  font-weight: 600;
+  color: #2B2520;
+  margin-top: 14px;
+}
+.field-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #6E645B;
+  margin-top: 12px;
+  margin-bottom: 6px;
+  line-height: 1.4;
+}
+.input {
+  height: 46px;
+  background-color: #FFFDF8;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #D6C9B6;
+  border-radius: 10px;
+  padding-left: 12px;
+  padding-right: 12px;
+  font-size: 15px;
+  color: #2B2520;
+}
+.dialog-error {
+  font-size: 13px;
+  color: #D93A3A;
+  line-height: 1.4;
+  margin-top: 10px;
+}
+.dialog-actions {
+  flex-direction: row;
+  align-items: center;
+  margin-top: 18px;
+}
+.dialog-btn {
+  flex: 1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  padding-left: 12px;
+  padding-right: 12px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  min-height: 44px;
+  margin-right: 10px;
+}
+.dialog-btn-last {
+  margin-right: 0px;
+}
+.dialog-btn-primary {
+  background-color: #E2551B;
+}
+.dialog-btn-outline {
+  background-color: #FFFDF8;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #D6C9B6;
+}
+.dialog-btn-danger {
+  background-color: #D93A3A;
+}
+.dialog-btn-disabled {
+  opacity: 0.5;
+}
+.dialog-btn-primary-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: #FFFFFF;
+  line-height: 1.3;
+}
+.dialog-btn-outline-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.3;
+}
+
+.l1 { lines: 1; text-overflow: ellipsis; overflow: hidden; }
+/* #ifdef WEB */
+.l1 { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.crumb { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow: hidden; text-overflow: ellipsis; }
+/* #endif */
+</style>

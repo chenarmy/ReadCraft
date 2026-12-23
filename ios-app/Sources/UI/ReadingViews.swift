@@ -478,7 +478,7 @@ struct ArticleCaptureView: View {
     @State private var cropImage: UIImage? = nil
     @State private var showCropper: Bool = false
 
-    // 背诵库 / 音频转文字 / 我的文库
+    // 背诵库 / 音频转文字 / 网络目录 / 我的文库
     @State private var showLibrarySheet: Bool = false
     @State private var saveToLibrary: Bool = false
     @State private var audioBusy: Bool = false
@@ -489,8 +489,9 @@ struct ArticleCaptureView: View {
     @State private var showAdvanced: Bool = false
     @State private var didAutoOpenLibrary: Bool = false
 
-    // PDF 识别课文：任务详情页在本页的导航栈里打开；导入完成后的提示由本页显示
-    @State private var pdfTaskPath: [PdfImportRoute] = []
+    // PDF 识别课文与网络目录：任务详情页、网络目录都在本页的导航栈里打开；导入完成后的提示由本页显示。
+    // 栈里有两种页面（PdfImportRoute、RemoteCatalogRoute），所以用不限定类型的 NavigationPath
+    @State private var navPath = NavigationPath()
     @State private var toast: String? = nil
 
     /// 打开这一页时是否直接进背诵库（今日任务卡「去挑一篇」、首次引导）
@@ -515,7 +516,7 @@ struct ArticleCaptureView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $pdfTaskPath) {
+        NavigationStack(path: $navPath) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if let target = appendToArticle {
@@ -555,11 +556,19 @@ struct ArticleCaptureView: View {
             .navigationDestination(for: PdfImportRoute.self) { route in
                 PdfImportView(
                     taskId: route.taskId,
-                    onBack: { pdfTaskPath.removeAll() },
+                    onBack: { navPath = NavigationPath() },
                     onImported: { count in
-                        pdfTaskPath.removeAll()
+                        navPath = NavigationPath()
                         toast = "已导入 \(count) 篇课文"
                     }
+                )
+            }
+            // 网络目录：挑教材 PDF 下载后，在同一个栈里接着打开识别任务详情页；
+            // 详情页点「返回」回到的是本页（和 Android 端一样），不再退回目录
+            .navigationDestination(for: RemoteCatalogRoute.self) { _ in
+                RemoteCatalogView(
+                    onBack: { navPath = NavigationPath() },
+                    onOpenPdfImport: { taskId in navPath.append(PdfImportRoute(taskId: taskId)) }
                 )
             }
             .onChange(of: pickedPhotoItem) { newItem in
@@ -646,7 +655,7 @@ struct ArticleCaptureView: View {
 
     private func pdfTaskRow(_ task: PdfImportTask) -> some View {
         Button {
-            pdfTaskPath.append(PdfImportRoute(taskId: task.id))
+            navPath.append(PdfImportRoute(taskId: task.id))
         } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -673,7 +682,7 @@ struct ArticleCaptureView: View {
         .buttonStyle(.plain)
     }
 
-    /// 卡片「从哪里来？」：背诵库 / 音频转文字
+    /// 卡片「从哪里来？」：背诵库 / 音频转文字 / 网络目录
     private var sourceCard: some View {
         ArcoCard {
             Text("从哪里来？")
@@ -682,6 +691,10 @@ struct ArticleCaptureView: View {
             HStack(spacing: 10) {
                 captureTile("books.vertical", appendToArticle != nil ? "背诵库追加" : "背诵库") { showLibrarySheet = true }
                 captureTile("waveform", "音频转文字") { showAudioPicker = true }
+                // 续录模式下 PDF 走的是直接识别成正文的路（见 handlePickedDocument），不提供整本识别的网络目录
+                if appendToArticle == nil {
+                    captureTile("icloud.and.arrow.down", "网络目录") { navPath.append(RemoteCatalogRoute()) }
+                }
             }
             if audioBusy {
                 HStack(spacing: 8) {
@@ -984,7 +997,8 @@ struct ArticleCaptureView: View {
             }
             // 等系统选择器完全收起再打开详情页，避免推送被忽略
             try? await Task.sleep(nanoseconds: 400_000_000)
-            pdfTaskPath = [PdfImportRoute(taskId: task.id)]
+            navPath = NavigationPath()
+            navPath.append(PdfImportRoute(taskId: task.id))
         }
     }
 

@@ -82,6 +82,15 @@
       }
     },
     {
+      "path": "pages/reading/remote-catalog",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "",
+        "navigationBarBackgroundColor": "#F4EEE3",
+        "navigationBarTextStyle": "black"
+      }
+    },
+    {
       "path": "pages/homework/detail",
       "style": {
         "navigationStyle": "custom",

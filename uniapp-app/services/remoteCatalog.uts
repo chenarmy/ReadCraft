@@ -1,0 +1,144 @@
+import {
+  RemoteCatalogListing,
+  BAD_SOURCE_URL_MESSAGE,
+  UNSUPPORTED_LISTING_MESSAGE,
+  TOO_LARGE_PDF_MESSAGE,
+  MAX_REMOTE_PDF_BYTES,
+  downloadErrorMessage,
+  fetchErrorMessage,
+  normalizeSourceUrl,
+  parseListing
+} from '@/utils/remoteCatalogEngine.uts'
+import { fileSize, deleteFileQuietly } from '@/utils/platform.uts'
+import { NETWORK_ERROR } from '@/utils/friendlyError.uts'
+
+/**
+ * 读取用户添加的网络目录，并把选中的 PDF 下载到本机；目录和文件都由第三方提供。
+ * 规则与 Android 端的 RemoteCatalogRepository 一致：地址不合法、网络失败、GitHub 限流都转成给家长看的提示。
+ */
+
+/** GitHub 接口要求请求带上客户端标识 */
+const USER_AGENT = 'ReadCraft'
+const REQUEST_TIMEOUT_MS = 30000
+/** 教材 PDF 可能有上百 MB，下载给足 10 分钟 */
+const DOWNLOAD_TIMEOUT_MS = 600000
+
+/**
+ * 拉取任意目录地址的一层内容：GitHub 网页地址会先转成接口地址。
+ * titleHint 是调用方给这一层起的名字（目录的显示名称 / 子目录名），有就用它当标题，面包屑上才看得出是哪一级。
+ * 失败时 reject 一个带中文说明的 Error，界面直接把 message 显示给家长。
+ */
+export function fetchRemoteCatalogUrl(rawUrl: string, titleHint: string = ''): Promise<RemoteCatalogListing> {
+  return new Promise<RemoteCatalogListing>((resolve, reject) => {
+    const url = normalizeSourceUrl(rawUrl)
+    if (url.length == 0) {
+      reject(new Error(BAD_SOURCE_URL_MESSAGE))
+      return
+    }
+    uni.request({
+      url: url,
+      method: 'GET',
+      timeout: REQUEST_TIMEOUT_MS,
+      header: {
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': USER_AGENT
+      } as UTSJSONObject,
+      success: (res) => {
+        const status = res.statusCode
+        if (status < 200 || status >= 300) {
+          reject(new Error(fetchErrorMessage(status)))
+          return
+        }
+        const listing = parseListing(responseText(res.data), rawUrl)
+        if (listing == null) {
+          reject(new Error(UNSUPPORTED_LISTING_MESSAGE))
+          return
+        }
+        resolve(withTitleHint(listing, titleHint))
+      },
+      fail: () => {
+        reject(new Error(NETWORK_ERROR))
+      }
+    })
+  })
+}
+
+/** 返回的内容：运行时已经把 JSON 解析成对象时再转回文字，统一交给 parseListing 处理 */
+function responseText(data: any | null): string {
+  if (data == null) return ''
+  if (typeof data == 'string') return data as string
+  return JSON.stringify(data)
+}
+
+/** 调用方给了名字就用它当这一层的标题；没给时保留目录自己的名字（或解析时兜底的主机名） */
+function withTitleHint(listing: RemoteCatalogListing, titleHint: string): RemoteCatalogListing {
+  const hint = titleHint.trim()
+  if (hint.length == 0 || hint == listing.title) return listing
+  const renamed: RemoteCatalogListing = {
+    title: hint,
+    sourceUrl: listing.sourceUrl,
+    items: listing.items
+  }
+  return renamed
+}
+
+/**
+ * 下载一份 PDF 到临时文件，返回临时路径（由调用方复制进用户目录后建识别任务）。
+ * 进度每变化 1% 回调一次（0..100）；状态码不对、文件是空的、超过识别服务的上限都按失败处理。
+ */
+export function downloadRemotePdf(
+  url: string,
+  onProgress: ((percent: number) => void) | null = null
+): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    if (normalizeSourceUrl(url).length == 0) {
+      reject(new Error('这个文件的地址不对，请换一个试试。'))
+      return
+    }
+    try {
+      const task = uni.downloadFile({
+        url: url,
+        timeout: DOWNLOAD_TIMEOUT_MS,
+        header: {
+          'User-Agent': USER_AGENT
+        } as UTSJSONObject,
+        success: (res) => {
+          const status = res.statusCode
+          const tempPath = res.tempFilePath
+          if (status < 200 || status >= 300) {
+            deleteFileQuietly(tempPath)
+            reject(new Error(downloadErrorMessage(status)))
+            return
+          }
+          if (tempPath.length == 0) {
+            reject(new Error('下载失败：文件是空的。'))
+            return
+          }
+          fileSize(tempPath).then((bytes: number): void => {
+            if (bytes <= 0) {
+              deleteFileQuietly(tempPath)
+              reject(new Error('下载到的文件是空的，请换一个试试。'))
+            } else if (bytes > MAX_REMOTE_PDF_BYTES) {
+              deleteFileQuietly(tempPath)
+              reject(new Error(TOO_LARGE_PDF_MESSAGE))
+            } else {
+              resolve(tempPath)
+            }
+          })
+        },
+        fail: () => {
+          reject(new Error(NETWORK_ERROR))
+        }
+      })
+      if (task != null) {
+        task.onProgressUpdate((res) => {
+          if (onProgress != null) {
+            onProgress!(res.progress)
+          }
+        })
+      }
+    } catch (e) {
+      reject(new Error(NETWORK_ERROR))
+    }
+  })
+}

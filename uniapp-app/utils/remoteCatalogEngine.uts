@@ -1,0 +1,361 @@
+import { RemoteCatalogSource } from '@/types/models.uts'
+import { tagFromFileName } from '@/utils/pdfImportEngine.uts'
+
+/**
+ * 网络目录的纯逻辑：GitHub 网页地址 → 接口地址、目录 JSON → 条目、文件大小 → 显示文字、文件名 → 标签。
+ * 不依赖平台 API，便于单元测试；规则与 Android 端的 RemoteCatalogEngine 逐条一致。
+ * App 不内置任何教材目录；目录由用户自己添加，内容只在本机使用。
+ */
+
+/** 一份 PDF 超过这个大小就不下载（识别服务一次处理不了） */
+export const MAX_REMOTE_PDF_BYTES = 100 * 1024 * 1024
+/** PDF 超过上面这个大小时的提示 */
+export const TOO_LARGE_PDF_MESSAGE = '这个 PDF 超过 100 MB，识别服务一次处理不了，请换一份更小的。'
+
+/** 目录地址不是 http(s) 开头时的提示 */
+export const BAD_SOURCE_URL_MESSAGE = '目录地址不对，请粘贴完整的 http(s) 地址。'
+/** 地址能打开，但内容既不是 GitHub 目录也不是 JSON 索引时的提示 */
+export const UNSUPPORTED_LISTING_MESSAGE = '这个地址不是 GitHub 目录，也不是我们支持的 JSON 索引。'
+
+/** 网络目录里的一项：GitHub 子目录或 PDF 文件（其他文件界面不显示，解析时就丢掉） */
+export type RemoteCatalogItem = {
+  name: string
+  url: string
+  /** dir | pdf */
+  kind: string
+  /** PDF 的字节数；目录和认不出大小的文件为 0 */
+  size: number
+}
+
+/** 一个目录地址拉回来的一层内容 */
+export type RemoteCatalogListing = {
+  title: string
+  sourceUrl: string
+  items: Array<RemoteCatalogItem>
+}
+
+// ------------------------------ 地址 ------------------------------
+
+/**
+ * 把用户粘贴的地址规范化：GitHub 网页地址转成接口地址；其他 http(s) 地址原样保留；不合法返回空串。
+ * - https://github.com/owner/repo/tree/branch/path → contents 接口地址（路径逐段编码）
+ * - https://github.com/owner/repo → 仓库根目录（默认分支）
+ * - https://api.github.com/repos/owner/repo/contents/... → 原样请求
+ */
+export function normalizeSourceUrl(raw: string): string {
+  const url = raw.trim()
+  const lower = url.toLowerCase()
+  if (!lower.startsWith('http://') && !lower.startsWith('https://')) return ''
+  const tree = url.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/tree\/([^/]+)(?:\/(.*))?$/)
+  if (tree != null) {
+    const owner = groupOf(tree, 1)
+    const repoName = groupOf(tree, 2)
+    const branch = groupOf(tree, 3)
+    const encodedPath = encodeTreePath(groupOf(tree, 4))
+    if (encodedPath.length == 0) {
+      return `https://api.github.com/repos/${owner}/${repoName}/contents/?ref=${branch}`
+    }
+    return `https://api.github.com/repos/${owner}/${repoName}/contents/${encodedPath}?ref=${branch}`
+  }
+  const repo = url.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/)
+  if (repo != null) {
+    return `https://api.github.com/repos/${groupOf(repo, 1)}/${groupOf(repo, 2)}/contents`
+  }
+  const api = url.match(/^https?:\/\/api\.github\.com\/repos\/([^/]+)\/([^/]+)\/contents(\/.*)?$/)
+  if (api != null) return url
+  return url
+}
+
+/** 正则匹配里的某一组；没有这一组时为空串 */
+function groupOf(matched: RegExpMatchArray | null, index: number): string {
+  if (matched == null) return ''
+  if (matched.length <= index) return ''
+  const value = matched[index]
+  if (value == null) return ''
+  return value
+}
+
+/** 目录路径里的每一段分别做 URL 编码后用 / 连起来；空段丢掉 */
+function encodeTreePath(rawPath: string): string {
+  let out = ''
+  const segments = rawPath.split('/')
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i]
+    if (segment.trim().length == 0) continue
+    if (out.length > 0) out += '/'
+    out += encodePathSegment(segment)
+  }
+  return out
+}
+
+const HEX_DIGITS = '0123456789ABCDEF'
+
+/**
+ * 和 Android 端 URLEncoder.encode(text, "UTF-8").replace("+", "%20") 的结果一致：
+ * 字母、数字和 . - * _ 原样保留，其余按 UTF-8 逐字节写成 %XX（空格是 %20）。
+ */
+function encodePathSegment(segment: string): string {
+  let out = ''
+  let i = 0
+  while (i < segment.length) {
+    const start = i
+    const code = segment.charCodeAt(i)
+    let cp = code
+    // 代理对：两个编码单元合成一个字符
+    if (code >= 0xD800 && code <= 0xDBFF && i + 1 < segment.length) {
+      const next = segment.charCodeAt(i + 1)
+      if (next >= 0xDC00 && next <= 0xDFFF) {
+        cp = 0x10000 + ((code - 0xD800) << 10) + (next - 0xDC00)
+        i++
+      }
+    }
+    i++
+    if (cp < 128 && isUrlSafe(cp)) {
+      out += segment.substring(start, i)
+      continue
+    }
+    // 落单的代理字符编不成 UTF-8，和 Java 一样记成 ?
+    if (cp >= 0xD800 && cp <= 0xDFFF) cp = 63
+    if (cp < 0x80) {
+      out += percentByte(cp)
+    } else if (cp < 0x800) {
+      out += percentByte(0xC0 | (cp >> 6))
+      out += percentByte(0x80 | (cp & 0x3F))
+    } else if (cp < 0x10000) {
+      out += percentByte(0xE0 | (cp >> 12))
+      out += percentByte(0x80 | ((cp >> 6) & 0x3F))
+      out += percentByte(0x80 | (cp & 0x3F))
+    } else {
+      out += percentByte(0xF0 | (cp >> 18))
+      out += percentByte(0x80 | ((cp >> 12) & 0x3F))
+      out += percentByte(0x80 | ((cp >> 6) & 0x3F))
+      out += percentByte(0x80 | (cp & 0x3F))
+    }
+  }
+  return out
+}
+
+/** URLEncoder 原样保留的字符：A-Z a-z 0-9 . - * _ */
+function isUrlSafe(cp: number): boolean {
+  if (cp >= 48 && cp <= 57) return true
+  if (cp >= 65 && cp <= 90) return true
+  if (cp >= 97 && cp <= 122) return true
+  return cp == 46 || cp == 45 || cp == 42 || cp == 95
+}
+
+function percentByte(byte: number): string {
+  return '%' + HEX_DIGITS.charAt((byte >> 4) & 0xF) + HEX_DIGITS.charAt(byte & 0xF)
+}
+
+/** 地址里的主机名，取不到时为空串；只用于目录自己没有名字时兜底显示 */
+export function hostOf(url: string): string {
+  const schemeEnd = url.indexOf('://')
+  if (schemeEnd < 0) return ''
+  let authority = url.substring(schemeEnd + 3)
+  const pathStart = firstIndexAny(authority, '/?#')
+  if (pathStart >= 0) authority = authority.substring(0, pathStart)
+  const at = authority.lastIndexOf('@')
+  if (at >= 0) authority = authority.substring(at + 1)
+  const colon = authority.lastIndexOf(':')
+  if (colon >= 0 && authority.indexOf(']') < 0) authority = authority.substring(0, colon)
+  return authority
+}
+
+/** chars 里任一字符最早出现的位置；都没出现返回 -1 */
+function firstIndexAny(text: string, chars: string): number {
+  let best = -1
+  for (let i = 0; i < chars.length; i++) {
+    const at = text.indexOf(chars.charAt(i))
+    if (at >= 0 && (best < 0 || at < best)) best = at
+  }
+  return best
+}
+
+// ------------------------------ 目录 JSON → 条目 ------------------------------
+
+/**
+ * 解析目录：GitHub contents 接口返回的数组，或 {"name": "...", "items": [...]} / [...] 形式的 JSON 索引。
+ * 数组里带 type 的条目按 GitHub 接口处理，不带 type 的按 JSON 索引的一条处理；认不出返回 null。
+ */
+export function parseListing(json: string, sourceUrl: string): RemoteCatalogListing | null {
+  // 不是 { 或 [ 开头的（网页、纯文本、空内容）直接判为不支持，不必让 JSON.parse 报错
+  const text = json.trim()
+  if (!text.startsWith('[') && !text.startsWith('{')) return null
+  let root: any | null = null
+  try {
+    root = JSON.parse(text)
+  } catch (e) {
+    return null
+  }
+  if (root == null) return null
+  const items: Array<RemoteCatalogItem> = []
+  let title = ''
+  if (Array.isArray(root)) {
+    const arr = root as Array<any>
+    for (let i = 0; i < arr.length; i++) {
+      const item = parseArrayEntry(arr[i])
+      if (item != null) items.push(item)
+    }
+  } else if (root instanceof UTSJSONObject) {
+    const obj = root as UTSJSONObject
+    title = nonBlankField(obj, 'name') ?? nonBlankField(obj, 'title') ?? ''
+    const arr = obj.getArray('items')
+    if (arr == null) return null
+    for (let i = 0; i < arr.length; i++) {
+      const item = parseIndexEntry(arr[i])
+      if (item != null) items.push(item)
+    }
+  } else {
+    return null
+  }
+  const listing: RemoteCatalogListing = {
+    title: title.length > 0 ? title : hostOf(sourceUrl),
+    sourceUrl: sourceUrl,
+    items: items
+  }
+  return listing
+}
+
+/** 数组里的一项：带 type 的是 GitHub 接口的条目（只显示 dir 和 .pdf 的 file，其他类型不显示） */
+function parseArrayEntry(el: any): RemoteCatalogItem | null {
+  if (!(el instanceof UTSJSONObject)) return null
+  const obj = el as UTSJSONObject
+  const type = textField(obj, 'type')
+  if (type.length == 0) return parseIndexEntry(el)
+  const name = textField(obj, 'name')
+  const url = textField(obj, 'url')
+  if (name.length == 0 || url.length == 0) return null
+  if (type == 'dir') {
+    const dir: RemoteCatalogItem = { name: name, url: url, kind: 'dir', size: 0 }
+    return dir
+  }
+  if (type != 'file' || !name.toLowerCase().endsWith('.pdf')) return null
+  const download = textField(obj, 'download_url')
+  const pdf: RemoteCatalogItem = {
+    name: name,
+    url: download.length > 0 ? download : url,
+    kind: 'pdf',
+    size: sizeField(obj)
+  }
+  return pdf
+}
+
+/** JSON 索引里的一项：{title 或 name, url, size}；只认 .pdf 结尾的地址 */
+function parseIndexEntry(el: any): RemoteCatalogItem | null {
+  if (!(el instanceof UTSJSONObject)) return null
+  const obj = el as UTSJSONObject
+  const name = nonBlankField(obj, 'title') ?? nonBlankField(obj, 'name')
+  if (name == null) return null
+  const url = nonBlankField(obj, 'url')
+  if (url == null) return null
+  if (!url.toLowerCase().endsWith('.pdf')) return null
+  const pdf: RemoteCatalogItem = { name: name, url: url, kind: 'pdf', size: sizeField(obj) }
+  return pdf
+}
+
+/** 字符串字段去掉两头空白；不是字符串（或没有）时为空串 */
+function textField(obj: UTSJSONObject, key: string): string {
+  const value = obj.getString(key)
+  if (value == null) return ''
+  return value.trim()
+}
+
+/** 和 textField 一样，但空白的内容算没有，返回 null */
+function nonBlankField(obj: UTSJSONObject, key: string): string | null {
+  const value = textField(obj, key)
+  return value.length > 0 ? value : null
+}
+
+/** size 字段：整数（或写成整数的字符串）才算，其余一律当 0 */
+function sizeField(obj: UTSJSONObject): number {
+  const n = obj.getNumber('size')
+  if (n != null) return Math.floor(n) == n ? n : 0
+  const s = obj.getString('size')
+  if (s == null) return 0
+  return s.match(/^[+-]?[0-9]+$/) != null ? parseFloat(s) : 0
+}
+
+// ------------------------------ 界面用的整理 ------------------------------
+
+/** 子目录，按名称排序（返回新数组，不改原来的） */
+export function sortedDirs(items: Array<RemoteCatalogItem>): Array<RemoteCatalogItem> {
+  return sortedByKind(items, 'dir')
+}
+
+/** PDF 文件，按名称排序（返回新数组，不改原来的） */
+export function sortedPdfs(items: Array<RemoteCatalogItem>): Array<RemoteCatalogItem> {
+  return sortedByKind(items, 'pdf')
+}
+
+function sortedByKind(items: Array<RemoteCatalogItem>, kind: string): Array<RemoteCatalogItem> {
+  const out: Array<RemoteCatalogItem> = []
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].kind == kind) out.push(items[i])
+  }
+  out.sort((a: RemoteCatalogItem, b: RemoteCatalogItem): number => compareNames(a.name, b.name))
+  return out
+}
+
+/** 按字符编码逐位比较，和 Kotlin 的 String.compareTo 一致；相同时保持原来的先后 */
+function compareNames(a: string, b: string): number {
+  if (a == b) return 0
+  return a < b ? -1 : 1
+}
+
+/** 面包屑：各级目录名用「 / 」连起来；没有名字的那一级显示「目录」 */
+export function breadcrumbText(history: Array<RemoteCatalogListing>): string {
+  let out = ''
+  for (let i = 0; i < history.length; i++) {
+    const title = history[i].title.trim()
+    if (i > 0) out += ' / '
+    out += title.length > 0 ? title : '目录'
+  }
+  return out
+}
+
+/** 添加目录成功后存下来的一条：名称留空时用目录自己的名字，再没有就用主机名 */
+export function buildRemoteCatalogSource(
+  now: number,
+  rawUrl: string,
+  displayName: string,
+  listingTitle: string
+): RemoteCatalogSource {
+  let title = displayName.trim()
+  if (title.length == 0) title = listingTitle.trim()
+  if (title.length == 0) title = hostOf(rawUrl)
+  const source: RemoteCatalogSource = {
+    id: `catalog_${now}`,
+    title: title,
+    url: rawUrl.trim(),
+    createdAt: now
+  }
+  return source
+}
+
+// ------------------------------ 文字 ------------------------------
+
+/** 文件大小的显示文字：1 MB 以上带一位小数，1 KB 以上取整，再小的按字节；0 显示为空 */
+export function displaySize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  if (bytes >= 1024) return `${Math.floor(bytes / 1024)} KB`
+  if (bytes > 0) return `${bytes} B`
+  return ''
+}
+
+/** 文件名 → 文章标签（语文·一年级上册 …），认不出时用「PDF导入」 */
+export function tagFor(fileName: string): string {
+  return tagFromFileName(fileName)
+}
+
+/** 拉目录失败时给家长看的提示 */
+export function fetchErrorMessage(status: number): string {
+  if (status == 403) return 'GitHub 接口请求太频繁，请过一会儿再试。'
+  if (status == 404) return '目录不存在，或者这个仓库不是公开的。'
+  if (status >= 500 && status <= 599) return '目录服务暂时不可用，请稍后再试。'
+  return `读取目录失败（${status}），请检查地址。`
+}
+
+/** 下载 PDF 失败时给家长看的提示 */
+export function downloadErrorMessage(status: number): string {
+  return `下载失败（${status}），请稍后再试。`
+}

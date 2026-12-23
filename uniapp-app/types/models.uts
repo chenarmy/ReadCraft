@@ -264,6 +264,17 @@ export type PdfImportTask = {
   updatedAt: number
 }
 
+/**
+ * 用户自己添加的一个网络目录：GitHub 仓库目录，或一个列出 PDF 的 JSON 索引地址。
+ * App 不内置任何教材目录；目录只保存在本机，下载下来的 PDF 交给 PDF 识别任务。
+ */
+export type RemoteCatalogSource = {
+  id: string
+  title: string
+  url: string
+  createdAt: number
+}
+
 /** 备份文件的根结构（三端互通） */
 export type LocalDatabaseSnapshot = {
   version: string
@@ -273,4 +284,6 @@ export type LocalDatabaseSnapshot = {
   settings: AppSettings
   /** PDF 识别课文的任务队列（旧备份没有这一项时为空） */
   pdfImports: Array<PdfImportTask>
+  /** 用户自己添加的网络目录（旧备份没有这一项时为空；App 不内置教材目录） */
+  remoteCatalogs: Array<RemoteCatalogSource>
 }

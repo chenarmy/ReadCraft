@@ -25,10 +25,17 @@ const props = withDefaults(defineProps<{
   title: string
   subtitle?: string
   showBack?: boolean
+  /** 打开时点返回键不直接退页，而是抛出 back 事件，由页面自己决定（比如在目录里先退回上一级） */
+  customBack?: boolean
 }>(), {
   subtitle: '',
-  showBack: true
+  showBack: true,
+  customBack: false
 })
+
+const emit = defineEmits<{
+  (e: 'back'): void
+}>()
 
 const statusBarHeight = ref<number>(0)
 try {
@@ -37,6 +44,10 @@ try {
 } catch (e) {}
 
 function handleBack(): void {
+  if (props.customBack) {
+    emit('back')
+    return
+  }
   uni.navigateBack({
     fail: () => {
       uni.switchTab({ url: '/pages/reading/index' })

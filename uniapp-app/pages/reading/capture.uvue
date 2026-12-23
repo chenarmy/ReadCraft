@@ -22,6 +22,11 @@
               <ArcoIcon name="audio" tone="accent" :size="22" />
               <text class="tile-text">音频转文字</text>
             </view>
+            <!-- 网络目录：从自己添加的 GitHub 目录或 JSON 索引里挑教材 PDF，下载后进入 PDF 识别任务 -->
+            <view class="tile" @click="openRemoteCatalog">
+              <ArcoIcon name="cloud" tone="accent" :size="22" />
+              <text class="tile-text">网络目录</text>
+            </view>
           </view>
           <view v-if="audioBusy" class="status-row">
             <text class="status-text">{{ audioStatus }}</text>
@@ -683,6 +688,10 @@ function appendSegments(cleanSegs: Array<string>): void {
 
 function openLibrary(): void {
   uni.navigateTo({ url: '/pages/reading/library' })
+}
+
+function openRemoteCatalog(): void {
+  uni.navigateTo({ url: '/pages/reading/remote-catalog' })
 }
 
 function saveArticle(): void {

@@ -596,6 +596,35 @@ struct PdfImportTask: Codable, Identifiable, Equatable {
     }
 }
 
+// MARK: - 网络目录
+
+/// 用户自己添加的一个网络目录：GitHub 仓库目录，或一个列出 PDF 的 JSON 索引地址。
+/// App 不内置任何教材目录；目录地址只保存在本机，下载的教材由第三方提供
+struct RemoteCatalogSource: Codable, Identifiable, Equatable {
+    var id: String
+    var title: String
+    var url: String
+    var createdAt: Int64
+
+    enum CodingKeys: String, CodingKey { case id, title, url, createdAt }
+
+    init(id: String, title: String, url: String, createdAt: Int64) {
+        self.id = id
+        self.title = title
+        self.url = url
+        self.createdAt = createdAt
+    }
+
+    // 兼容旧版本或其他端写出的数据：缺失的字段取默认值，不让解码失败而丢失数据
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
+    }
+}
+
 struct LocalDatabaseSnapshot: Codable, Equatable {
     var version: String = "1.2.0"
     var articles: [ArticleItem] = []
@@ -604,8 +633,12 @@ struct LocalDatabaseSnapshot: Codable, Equatable {
     var settings: AppSettings = AppSettings()
     /// PDF 识别课文的任务队列（只保存在本机；旧备份没有这一项时为空）
     var pdfImports: [PdfImportTask] = []
+    /// 用户自己添加的网络目录（GitHub 目录或 JSON 索引）。App 不内置任何教材目录；旧备份没有这一项时为空
+    var remoteCatalogs: [RemoteCatalogSource] = []
 
-    enum CodingKeys: String, CodingKey { case version, articles, homeworks, libraryItems, settings, pdfImports }
+    enum CodingKeys: String, CodingKey {
+        case version, articles, homeworks, libraryItems, settings, pdfImports, remoteCatalogs
+    }
 
     init() {}
 
@@ -615,7 +648,8 @@ struct LocalDatabaseSnapshot: Codable, Equatable {
         homeworks: [HomeworkRecord],
         libraryItems: [LibraryItem] = [],
         settings: AppSettings,
-        pdfImports: [PdfImportTask] = []
+        pdfImports: [PdfImportTask] = [],
+        remoteCatalogs: [RemoteCatalogSource] = []
     ) {
         self.version = version
         self.articles = articles
@@ -623,9 +657,10 @@ struct LocalDatabaseSnapshot: Codable, Equatable {
         self.libraryItems = libraryItems
         self.settings = settings
         self.pdfImports = pdfImports
+        self.remoteCatalogs = remoteCatalogs
     }
 
-    // 旧版本的本地数据与备份没有 libraryItems / pdfImports 字段：缺失时取默认值，不能让解码失败而丢失数据
+    // 旧版本的本地数据与备份没有 libraryItems / pdfImports / remoteCatalogs 字段：缺失时取默认值，不能让解码失败而丢失数据
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? "1.2.0"
@@ -634,6 +669,7 @@ struct LocalDatabaseSnapshot: Codable, Equatable {
         libraryItems = try c.decodeIfPresent([LibraryItem].self, forKey: .libraryItems) ?? []
         settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
         pdfImports = try c.decodeIfPresent([PdfImportTask].self, forKey: .pdfImports) ?? []
+        remoteCatalogs = try c.decodeIfPresent([RemoteCatalogSource].self, forKey: .remoteCatalogs) ?? []
     }
 }
 

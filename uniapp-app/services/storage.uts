@@ -11,7 +11,8 @@ import {
   ReadingSession,
   PendingReadingError,
   PdfImportLesson,
-  PdfImportTask
+  PdfImportTask,
+  RemoteCatalogSource
 } from '@/types/models.uts'
 
 const KEY_ARTICLES = 'readcraft_articles_v1'
@@ -20,6 +21,7 @@ const KEY_SETTINGS = 'readcraft_settings_v1'
 const KEY_INITIALIZED = 'readcraft_init_v1'
 const KEY_LIBRARY = 'readcraft_library_v1'
 const KEY_PDF_IMPORTS = 'readcraft_pdf_imports_v1'
+const KEY_REMOTE_CATALOGS = 'readcraft_remote_catalogs_v1'
 
 // ---------------------------------------------------------------------------
 // 默认值与 JSON 解析：备份文件三端互通，缺字段一律取默认值（规则见规格第 2 节）
@@ -337,6 +339,24 @@ export function parsePdfImportList(arr: Array<any> | null): Array<PdfImportTask>
   return out
 }
 
+export function parseRemoteCatalogList(arr: Array<any> | null): Array<RemoteCatalogSource> {
+  const out: Array<RemoteCatalogSource> = []
+  const objs = jsonObjectArray(arr)
+  for (let i = 0; i < objs.length; i++) {
+    const o = objs[i]
+    const id = o.getString('id') ?? ''
+    if (id.length == 0) continue
+    const source: RemoteCatalogSource = {
+      id: id,
+      title: o.getString('title') ?? '',
+      url: o.getString('url') ?? '',
+      createdAt: o.getNumber('createdAt') ?? 0
+    }
+    out.push(source)
+  }
+  return out
+}
+
 function parseProfile(o: UTSJSONObject | null, def: LlmProfile): LlmProfile {
   if (o == null) return def
   return {
@@ -389,6 +409,7 @@ let cacheArticles: Array<ArticleItem> | null = null
 let cacheHomeworks: Array<HomeworkRecord> | null = null
 let cacheLibrary: Array<LibraryItem> | null = null
 let cachePdfImports: Array<PdfImportTask> | null = null
+let cacheRemoteCatalogs: Array<RemoteCatalogSource> | null = null
 let writeQueue: Promise<void> = Promise.resolve()
 
 function readRaw(key: string): string {
@@ -689,6 +710,49 @@ export function deletePdfImportTask(id: string): void {
   savePdfImportTasks(next)
 }
 
+// ------------------------------ 网络目录 ------------------------------
+
+/** 用户自己添加的网络目录；全新安装和老数据都是空列表（App 不内置任何目录） */
+export function loadRemoteCatalogs(): Array<RemoteCatalogSource> {
+  if (cacheRemoteCatalogs == null) {
+    cacheRemoteCatalogs = parseRemoteCatalogList(parseJsonArrayRoot(readRaw(KEY_REMOTE_CATALOGS)))
+  }
+  return copyList(cacheRemoteCatalogs!)
+}
+
+export function saveRemoteCatalogs(list: Array<RemoteCatalogSource>): void {
+  cacheRemoteCatalogs = list
+  persist(KEY_REMOTE_CATALOGS, JSON.stringify(list))
+}
+
+/** 新增或替换一个目录（按 id）；新目录排在最前面，和 Android 端一样 */
+export function upsertRemoteCatalog(source: RemoteCatalogSource): void {
+  const list = loadRemoteCatalogs()
+  let found = false
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id == source.id) {
+      list[i] = source
+      found = true
+      break
+    }
+  }
+  if (!found) {
+    list.unshift(source)
+  }
+  saveRemoteCatalogs(list)
+}
+
+export function deleteRemoteCatalog(id: string): void {
+  const list = loadRemoteCatalogs()
+  const next: Array<RemoteCatalogSource> = []
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id != id) {
+      next.push(list[i])
+    }
+  }
+  saveRemoteCatalogs(next)
+}
+
 // ------------------------------ 备份与恢复 ------------------------------
 
 export function exportAllLocalDataJson(): string {
@@ -698,7 +762,8 @@ export function exportAllLocalDataJson(): string {
     homeworks: loadHomeworks(),
     libraryItems: loadLibraryItems(),
     settings: loadSettings(),
-    pdfImports: loadPdfImportTasks()
+    pdfImports: loadPdfImportTasks(),
+    remoteCatalogs: loadRemoteCatalogs()
   }
   return JSON.stringify(payload, null, 2)
 }
@@ -728,6 +793,8 @@ export function importAllLocalDataJson(jsonText: string): boolean {
     }
     // 备份里带着哪几个 PDF 识别任务就换成哪几个；旧备份没有这一项时为空
     savePdfImportTasks(parsePdfImportList(root.getArray('pdfImports')))
+    // 网络目录同理：旧备份没有这一项时为空
+    saveRemoteCatalogs(parseRemoteCatalogList(root.getArray('remoteCatalogs')))
     uni.setStorageSync(KEY_INITIALIZED, '1')
     return true
   } catch (e) {
