@@ -250,6 +250,15 @@ private final class DownloadObserver: NSObject, URLSessionDownloadDelegate {
 
     // MARK: URLSessionDownloadDelegate
 
+    /// 进度回调；收尾用的是每个任务自己的 completionHandler，不走这个方法
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        // 使用 completionHandler 的下载任务不会走到这里；留空实现以满足协议要求
+    }
+
     func urlSession(
         _ session: URLSession,
         downloadTask: URLSessionDownloadTask,
