@@ -10,17 +10,13 @@ import org.junit.Test
 class RemoteCatalogEngineTest {
 
     @Test
-    fun normalizeSourceUrl_convertsGithubWebUrls() {
+    fun normalizeSourceUrl_keepsGithubWebAndUsesHeadForRepoRoot() {
         assertEquals(
-            "https://api.github.com/repos/TapXWorld/ChinaTextbook/contents/%E5%B0%8F%E5%AD%A6?ref=master",
-            RemoteCatalogEngine.normalizeSourceUrl("https://github.com/TapXWorld/ChinaTextbook/tree/master/小学")
+            "https://github.com/TapXWorld/ChinaTextbook/tree/master/小学/语文/统编版",
+            RemoteCatalogEngine.normalizeSourceUrl("https://github.com/TapXWorld/ChinaTextbook/tree/master/小学/语文/统编版")
         )
         assertEquals(
-            "https://api.github.com/repos/owner/repo/contents/?ref=main",
-            RemoteCatalogEngine.normalizeSourceUrl("https://github.com/owner/repo/tree/main")
-        )
-        assertEquals(
-            "https://api.github.com/repos/owner/repo/contents",
+            "https://github.com/owner/repo/tree/HEAD",
             RemoteCatalogEngine.normalizeSourceUrl("https://github.com/owner/repo")
         )
         assertEquals(
@@ -30,6 +26,27 @@ class RemoteCatalogEngineTest {
         assertEquals("https://example.com/index.json", RemoteCatalogEngine.normalizeSourceUrl(" https://example.com/index.json "))
         assertEquals("", RemoteCatalogEngine.normalizeSourceUrl("ftp://example.com/index.json"))
         assertEquals("", RemoteCatalogEngine.normalizeSourceUrl("not a url"))
+    }
+
+    @Test
+    fun parseGithubTreeHtml_readsEmbeddedTreeAndBuildsRawUrls() {
+        val html = """
+            <html><body>
+            <script type="application/json" data-target="react-app.embeddedData">{"payload":{"codeViewTreeRoute":{"path":"小学/语文/统编版","refInfo":{"name":"master","refType":"branch","currentOid":"abc123"},"tree":{"items":[{"name":"义务教育教科书·语文三年级上册.pdf","path":"小学/语文/统编版/义务教育教科书·语文三年级上册.pdf","contentType":"file"},{"name":"子目录","path":"小学/语文/统编版/子目录","contentType":"directory"}]}}}}</script>
+            </body></html>
+        """.trimIndent()
+        val listing = RemoteCatalogEngine.parseGithubTreeHtml(
+            html,
+            "https://github.com/TapXWorld/ChinaTextbook/tree/master/小学/语文/统编版"
+        )!!
+        assertEquals(2, listing.items.size)
+        assertEquals("pdf", listing.items[0].kind)
+        assertEquals("义务教育教科书·语文三年级上册.pdf", listing.items[0].name)
+        assertTrue(listing.items[0].url.startsWith("https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/abc123/"))
+        assertTrue(listing.items[0].url.endsWith(".pdf"))
+        assertEquals("dir", listing.items[1].kind)
+        assertTrue(listing.items[1].url.contains("/tree/abc123/"))
+        assertNull(RemoteCatalogEngine.parseGithubTreeHtml("<html></html>", "https://github.com/o/r/tree/master"))
     }
 
     @Test

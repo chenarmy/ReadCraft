@@ -25,25 +25,49 @@ class RemoteCatalogRepository {
     suspend fun fetchUrl(rawUrl: String, fallbackTitle: String = ""): RemoteCatalogListing = withContext(Dispatchers.IO) {
         val url = RemoteCatalogEngine.normalizeSourceUrl(rawUrl)
         require(url.isNotBlank()) { "目录地址不对，请粘贴完整的 http(s) 地址。" }
-        val req = Request.Builder()
-            .url(url)
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "ReadCraft")
-            .build()
-        client.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                error(
-                    when (resp.code) {
-                        403 -> "GitHub 接口请求太频繁，请过一会儿再试。"
-                        404 -> "目录不存在，或者这个仓库不是公开的。"
-                        in (500..599) -> "目录服务暂时不可用，请稍后再试。"
-                        else -> "读取目录失败（${resp.code}），请检查地址。"
-                    }
-                )
+        if (RemoteCatalogEngine.parseGithubWebUrl(url) != null) {
+            // GitHub 网页目录：直接读网页里嵌入的目录数据，不走有 60 次/小时限制的 API
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "text/html")
+                .header("User-Agent", "ReadCraft")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    error(
+                        when (resp.code) {
+                            429 -> "GitHub 访问太频繁，请过一会儿再试。"
+                            404 -> "目录不存在，或者这个仓库不是公开的。"
+                            in (500..599) -> "目录服务暂时不可用，请稍后再试。"
+                            else -> "读取目录失败（${resp.code}），请检查地址。"
+                        }
+                    )
+                }
+                RemoteCatalogEngine.parseGithubTreeHtml(body, url)
+                    ?: error("这个 GitHub 页面里没有读到目录数据，请确认地址是 tree 目录页。")
             }
-            RemoteCatalogEngine.parseListing(body, rawUrl)
-                ?: error("这个地址不是 GitHub 目录，也不是我们支持的 JSON 索引。")
+        } else {
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "ReadCraft")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    error(
+                        when (resp.code) {
+                            403 -> "GitHub 接口请求太频繁，请过一会儿再试。"
+                            404 -> "目录不存在，或者这个仓库不是公开的。"
+                            in (500..599) -> "目录服务暂时不可用，请稍后再试。"
+                            else -> "读取目录失败（${resp.code}），请检查地址。"
+                        }
+                    )
+                }
+                RemoteCatalogEngine.parseListing(body, url)
+                    ?: error("这个地址不是 GitHub 目录，也不是我们支持的 JSON 索引。")
+            }
         }
     }
 

@@ -5,6 +5,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 
 /** 网络目录里的一项：GitHub 目录、PDF 文件，或其他文件（界面不显示其他文件） */
@@ -30,28 +32,81 @@ object RemoteCatalogEngine {
     private val githubTree = Regex("^https?://github\\.com/([^/]+)/([^/]+?)(?:\\.git)?/tree/([^/]+)(?:/(.*))?$")
     private val githubRepo = Regex("^https?://github\\.com/([^/]+)/([^/]+?)(?:\\.git)?/?$")
     private val githubApi = Regex("^https?://api\\.github\\.com/repos/([^/]+)/([^/]+)/contents(/.*)?$")
+    private val githubEmbedded = Regex("<script[^>]*data-target=\"react-app\\.embeddedData\"[^>]*>([\\s\\S]*?)</script>")
 
-    /** 把用户粘贴的地址规范化：GitHub 网页地址转成 API 地址；其他 http(s) 地址原样保留；不合法返回空串 */
+    /** GitHub 网页目录拆出来的定位信息：仓库、分支/提交、目录路径 */
+    data class GithubWebRef(val owner: String, val repo: String, val ref: String, val path: String)
+
+    /**
+     * 把用户粘贴的地址规范化：
+     * - GitHub 仓库根 → 默认分支的 tree/HEAD 页面；
+     * - GitHub 网页目录保持网页地址（直接读网页里嵌入的目录数据，不走有限流的 API）；
+     * - GitHub API 地址和其他 http(s) 地址原样保留；
+     * - 不合法返回空串。
+     */
     fun normalizeSourceUrl(raw: String): String {
         val url = raw.trim()
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return ""
-        githubTree.find(url)?.let { m ->
-            val (owner, repo, branch) = m.destructured
-            val path = m.groupValues.getOrNull(4)?.trim('/')?.orEmpty().orEmpty()
-            val encodedPath = path.split('/').filter { it.isNotBlank() }
-                .joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
-            return if (encodedPath.isBlank()) {
-                "https://api.github.com/repos/$owner/$repo/contents/?ref=$branch"
-            } else {
-                "https://api.github.com/repos/$owner/$repo/contents/$encodedPath?ref=$branch"
-            }
-        }
         githubRepo.find(url)?.let { m ->
             val (owner, repo) = m.destructured
-            return "https://api.github.com/repos/$owner/$repo/contents"
+            return "https://github.com/$owner/$repo/tree/HEAD"
         }
-        githubApi.find(url)?.let { return url }
         return url
+    }
+
+    /** 是不是 GitHub 网页目录（tree 页面）；是的话返回仓库/分支/路径 */
+    fun parseGithubWebUrl(url: String): GithubWebRef? {
+        val m = githubTree.find(url.trim()) ?: return null
+        val (owner, repo, ref) = m.destructured
+        val path = m.groupValues.getOrNull(4)?.trim('/')?.orEmpty().orEmpty()
+        return GithubWebRef(owner = owner, repo = repo, ref = ref, path = path)
+    }
+
+    fun isGithubApiUrl(url: String): Boolean = githubApi.containsMatchIn(url.trim())
+
+    /**
+     * 解析 GitHub 网页目录里嵌入的目录数据（react-app.embeddedData）。
+     * 网页里没有文件大小，所以 size 为 0；下载地址用 raw.githubusercontent.com 拼出来。
+     */
+    fun parseGithubTreeHtml(html: String, sourceUrl: String): RemoteCatalogListing? {
+        val script = githubEmbedded.find(html)?.groupValues?.getOrNull(1)?.trim() ?: return null
+        val jsonText = script.replace("&quot;", "\"").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+        val root = runCatching { Json.parseToJsonElement(jsonText) }.getOrNull() as? JsonObject ?: return null
+        val route = root["payload"]?.jsonObject?.get("codeViewTreeRoute")?.jsonObject ?: return null
+        val refInfo = route["refInfo"]?.jsonObject
+        val webRef = parseGithubWebUrl(sourceUrl)
+        val owner = webRef?.owner ?: return null
+        val repo = webRef?.repo ?: return null
+        val ref = refInfo?.string("currentOid").orEmpty().ifBlank { refInfo?.string("name").orEmpty() }.ifBlank { webRef.ref.ifBlank { "HEAD" } }
+        val items = mutableListOf<RemoteCatalogItem>()
+        route["tree"]?.jsonObject?.get("items")?.jsonArray?.forEach { el ->
+            val obj = el as? JsonObject ?: return@forEach
+            val name = obj.string("name")
+            val path = obj.string("path")
+            val type = obj.string("contentType")
+            if (name.isBlank() || path.isBlank()) return@forEach
+            val encodedPath = encodePath(path)
+            when (type) {
+                "directory" -> items += RemoteCatalogItem(
+                    name = name,
+                    url = "https://github.com/$owner/$repo/tree/$ref/$encodedPath",
+                    kind = "dir"
+                )
+                "file" -> if (name.lowercase().endsWith(".pdf")) {
+                    items += RemoteCatalogItem(
+                        name = name,
+                        url = "https://raw.githubusercontent.com/$owner/$repo/$ref/$encodedPath",
+                        kind = "pdf"
+                    )
+                }
+            }
+        }
+        val title = webRef.path.split('/').filter { it.isNotBlank() }.lastOrNull()
+            ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+            .orEmpty()
+            .ifBlank { refInfo?.string("name").orEmpty() }
+            .ifBlank { hostOf(sourceUrl) }
+        return RemoteCatalogListing(title = title, sourceUrl = sourceUrl, items = items)
     }
 
     /** 解析目录：GitHub contents API 的数组，或 {"name": "...", "items": [...]} / [...] 形式的 JSON 索引 */
@@ -116,6 +171,10 @@ object RemoteCatalogEngine {
     }
 
     fun tagFor(fileName: String): String = PdfImportEngine.tagFromFileName(fileName)
+
+    private fun encodePath(path: String): String =
+        path.split('/').filter { it.isNotBlank() }
+            .joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
 
     private fun JsonObject.string(key: String): String = (this[key] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
     private fun JsonObject.long(key: String): Long = (this[key] as? JsonPrimitive)?.longOrNull ?: 0L

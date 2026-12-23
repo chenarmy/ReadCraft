@@ -10,9 +10,9 @@
 
 | 类型 | 例子 | 处理 |
 | --- | --- | --- |
-| GitHub 网页目录 | `https://github.com/owner/repo/tree/master/小学/语文` | 转成 `https://api.github.com/repos/owner/repo/contents/<path>?ref=<branch>`，按 API 返回的子目录逐级浏览 |
-| GitHub 仓库根 | `https://github.com/owner/repo` | 转成 contents API 根目录（默认分支） |
-| GitHub API 目录 | `https://api.github.com/repos/owner/repo/contents/path?ref=main` | 直接请求 |
+| GitHub 网页目录 | `https://github.com/owner/repo/tree/master/小学/语文` | 直接读取 tree 页面里嵌入的目录数据（`react-app.embeddedData`），不走有 60 次/小时限制的 contents API；子目录逐级浏览，文件地址用 `raw.githubusercontent.com` 拼出 |
+| GitHub 仓库根 | `https://github.com/owner/repo` | 转成 `https://github.com/owner/repo/tree/HEAD`，按默认分支浏览 |
+| GitHub API 目录 | `https://api.github.com/repos/owner/repo/contents/path?ref=main` | 仍支持，直接请求；未登录限流 60 次/小时，超限提示稍后再试 |
 | JSON 索引 | `https://example.com/catalog.json` | 见下方格式，列出 PDF 文件 |
 
 JSON 索引格式：
