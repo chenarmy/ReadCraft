@@ -63,6 +63,15 @@ object RemoteCatalogEngine {
             is JsonArray -> {
                 root.forEach { el ->
                     val obj = el as? JsonObject ?: return@forEach
+                    // 有 type 字段的是 GitHub contents API 的条目；没有的是 JSON 索引里的文件
+                    if (!obj.containsKey("type")) {
+                        val name = objString(obj, "title") ?: objString(obj, "name") ?: return@forEach
+                        val url = objString(obj, "url") ?: return@forEach
+                        if (url.lowercase().endsWith(".pdf")) {
+                            items += RemoteCatalogItem(name = name, url = url, kind = "pdf", size = objLong(obj, "size"))
+                        }
+                        return@forEach
+                    }
                     val name = obj.string("name")
                     val type = obj.string("type")
                     val url = obj.string("url")
