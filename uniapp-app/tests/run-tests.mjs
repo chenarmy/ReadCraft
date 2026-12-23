@@ -41,6 +41,8 @@ function loadUtsModule(relPath, extraScope = {}) {
   src = src.replace(/import[\s\S]*?from\s+['"][^'"]+['"]\s*/g, '');
   src = src.replace(/export\s+type\s+\w+\s*=\s*\{[\s\S]*?\}\s*/g, '');
   src = src.replace(/type\s+\w+\s*=\s*\{[\s\S]*?\}\s*/g, '');
+  // Drop single-line type aliases that are not object literals, e.g. `type ProgressCallback = (percent: number) => void`
+  src = src.replace(/^(?:export\s+)?type\s+\w+\s*=(?![^\n]*\{)[^\n]*$/gm, '');
   // Strip generic function parameters like paginateList<T>(
   src = src.replace(/function\s+(\w+)<\w+>\s*\(/g, 'function $1(');
 
@@ -61,8 +63,8 @@ function loadUtsModule(relPath, extraScope = {}) {
   src = src.replace(/\(([^()]*)\)\s*:\s*[^{;=$'"`\n]+?\s*=>/g, (_, params) => `(${splitTopLevelParams(params).map(stripParamType).join(', ')}) =>`);
   // Strip type casts: v as string / parsed as UTSJSONObject / arr as Array<any>
   src = src.replace(/\s+as\s+[A-Za-z_]\w*(?:<[^<>\n]*>)?/g, '');
-  // Strip non-null assertions: cacheSettings!.x → cacheSettings.x ; foo()!.x → foo().x
-  src = src.replace(/(\w|\))!(?=\s*[.);,\[\r\n])/g, '$1');
+  // Strip non-null assertions: cacheSettings!.x → cacheSettings.x ; foo()!.x → foo().x ; onProgress!(x) → onProgress(x)
+  src = src.replace(/(\w|\))!(?=\s*[.);,(\[\r\n])/g, '$1');
   // Strip generic arguments on constructors: new Map<string, Array<string>>() / new Promise<void>() → new Map() / new Promise()
   src = src.replace(/new\s+([A-Za-z_]\w*)<(?:[^<>]|<[^<>]*>)*>\(/g, 'new $1(');
   // Strip variable type annotations: const x: Type = ... / let x: Type = ...
@@ -1287,8 +1289,8 @@ assert.equal(pdfEngine.lessonMeta(mkLesson('a', '甲', '天地玄黄 宇宙洪�
 assert.equal(pdfEngine.lessonMeta(mkLesson('a', '甲', '天地玄黄', 0, 0)), '4 字');
 console.log('   PASSED pdfImportEngine.uts');
 
-console.log('7.6) Testing remoteCatalogEngine.uts (GitHub URL → API URL, contents API / JSON index listing, size, tag, messages)...');
-// 地址转换、目录解析、大小和标签的断言与 Android 端 RemoteCatalogEngineTest 一一对应（地址转换那条原样照搬）；
+console.log('7.6) Testing remoteCatalogEngine.uts (GitHub URL rules, GitHub page → embedded tree, contents API / JSON index listing, size, tag, messages)...');
+// 地址转换、网页目录解析、目录解析、大小和标签的断言与 Android 端 RemoteCatalogEngineTest 一一对应；
 // 目录条目都是现编的占位内容（仓库是 o/r），不放任何教材目录或教材文件。
 const remoteEngine = loadUtsModule('utils/remoteCatalogEngine.uts', {
   tagFromFileName: pdfEngine.tagFromFileName,
@@ -1296,18 +1298,16 @@ const remoteEngine = loadUtsModule('utils/remoteCatalogEngine.uts', {
   JSON: { parse: deepJsonParse, stringify: (v, a, b) => JSON.stringify(v, a, b) }
 });
 
-// normalizeSourceUrl_convertsGithubWebUrls
+// normalizeSourceUrl_keepsGithubWebAndUsesHeadForRepoRoot
 assert.equal(
-  remoteEngine.normalizeSourceUrl('https://github.com/TapXWorld/ChinaTextbook/tree/master/小学'),
-  'https://api.github.com/repos/TapXWorld/ChinaTextbook/contents/%E5%B0%8F%E5%AD%A6?ref=master'
-);
-assert.equal(
-  remoteEngine.normalizeSourceUrl('https://github.com/owner/repo/tree/main'),
-  'https://api.github.com/repos/owner/repo/contents/?ref=main'
+  remoteEngine.normalizeSourceUrl('https://github.com/TapXWorld/ChinaTextbook/tree/master/小学/语文/统编版'),
+  'https://github.com/TapXWorld/ChinaTextbook/tree/master/小学/语文/统编版',
+  'A GitHub web folder stays as it is: the page is read directly instead of the rate-limited API'
 );
 assert.equal(
   remoteEngine.normalizeSourceUrl('https://github.com/owner/repo'),
-  'https://api.github.com/repos/owner/repo/contents'
+  'https://github.com/owner/repo/tree/HEAD',
+  'A bare repository becomes the default branch page'
 );
 assert.equal(
   remoteEngine.normalizeSourceUrl('https://api.github.com/repos/owner/repo/contents/docs?ref=main'),
@@ -1317,26 +1317,231 @@ assert.equal(remoteEngine.normalizeSourceUrl(' https://example.com/index.json ')
 assert.equal(remoteEngine.normalizeSourceUrl('ftp://example.com/index.json'), '');
 assert.equal(remoteEngine.normalizeSourceUrl('not a url'), '');
 assert.equal(remoteEngine.normalizeSourceUrl(''), '');
-// 末尾斜杠、.git 后缀、http、多级中文路径：路径逐段编码（和 Java URLEncoder 一致，空格是 %20）
-assert.equal(remoteEngine.normalizeSourceUrl('https://github.com/owner/repo/tree/main/'), 'https://api.github.com/repos/owner/repo/contents/?ref=main');
-assert.equal(remoteEngine.normalizeSourceUrl('https://github.com/owner/repo.git/tree/dev'), 'https://api.github.com/repos/owner/repo/contents/?ref=dev');
-assert.equal(remoteEngine.normalizeSourceUrl('https://github.com/owner/repo.git/tree/dev/docs'), 'https://api.github.com/repos/owner/repo/contents/docs?ref=dev');
+// 末尾斜杠、.git 后缀的仓库根也进默认分支；网页目录末尾的斜杠、http、多级中文路径都原样保留
+assert.equal(remoteEngine.normalizeSourceUrl('https://github.com/owner/repo/'), 'https://github.com/owner/repo/tree/HEAD');
+assert.equal(remoteEngine.normalizeSourceUrl('https://github.com/owner/repo.git'), 'https://github.com/owner/repo/tree/HEAD');
+assert.equal(remoteEngine.normalizeSourceUrl('http://github.com/owner/repo'), 'https://github.com/owner/repo/tree/HEAD');
+assert.equal(remoteEngine.normalizeSourceUrl(' https://github.com/o/r '), 'https://github.com/o/r/tree/HEAD');
+assert.equal(remoteEngine.normalizeSourceUrl('https://github.com/owner/repo/tree/HEAD'), 'https://github.com/owner/repo/tree/HEAD');
+assert.equal(remoteEngine.normalizeSourceUrl('https://github.com/owner/repo/tree/main/'), 'https://github.com/owner/repo/tree/main/');
+assert.equal(remoteEngine.normalizeSourceUrl('https://github.com/owner/repo.git/tree/dev'), 'https://github.com/owner/repo.git/tree/dev');
+assert.equal(
+  remoteEngine.normalizeSourceUrl('  https://github.com/TapXWorld/ChinaTextbook/tree/master/小学/语文/统编版/  '),
+  'https://github.com/TapXWorld/ChinaTextbook/tree/master/小学/语文/统编版/'
+);
 assert.equal(
   remoteEngine.normalizeSourceUrl('http://github.com/o/r/tree/main/语文/一年级'),
+  'http://github.com/o/r/tree/main/语文/一年级'
+);
+assert.equal(remoteEngine.normalizeSourceUrl('https://github.com/o/r/tree/main/📚'), 'https://github.com/o/r/tree/main/📚');
+// 写成 https://api.github.com/repos/o/r/contents/path（没有 ?ref）也原样请求
+assert.equal(remoteEngine.normalizeSourceUrl('https://api.github.com/repos/o/r/contents'), 'https://api.github.com/repos/o/r/contents');
+
+// parseGithubWebUrl_splitsOwnerRepoRefAndPath
+const webRef = remoteEngine.parseGithubWebUrl('https://github.com/TapXWorld/ChinaTextbook/tree/master/小学/语文/统编版');
+assert.deepEqual(
+  { owner: webRef.owner, repo: webRef.repo, ref: webRef.ref, path: webRef.path },
+  { owner: 'TapXWorld', repo: 'ChinaTextbook', ref: 'master', path: '小学/语文/统编版' }
+);
+const headRef = remoteEngine.parseGithubWebUrl(' https://github.com/owner/repo/tree/HEAD/ ');
+assert.deepEqual(
+  { owner: headRef.owner, repo: headRef.repo, ref: headRef.ref, path: headRef.path },
+  { owner: 'owner', repo: 'repo', ref: 'HEAD', path: '' },
+  'tree/HEAD has no path; the slashes at both ends are dropped'
+);
+const dotGitRef = remoteEngine.parseGithubWebUrl('https://github.com/owner/repo.git/tree/dev/docs/');
+assert.deepEqual({ owner: dotGitRef.owner, repo: dotGitRef.repo, ref: dotGitRef.ref, path: dotGitRef.path }, { owner: 'owner', repo: 'repo', ref: 'dev', path: 'docs' });
+assert.equal(remoteEngine.parseGithubWebUrl('https://github.com/o/r/tree/main/%E4%B8%80%E5%B9%B4%E7%BA%A7').path, '%E4%B8%80%E5%B9%B4%E7%BA%A7', 'The path is taken as written; GitHub pages accept encoded paths');
+// 不是 tree 页面的地址不算 GitHub 网页目录
+assert.equal(remoteEngine.parseGithubWebUrl('https://github.com/owner/repo'), null);
+assert.equal(remoteEngine.parseGithubWebUrl('https://github.com/owner/repo/blob/main/a.pdf'), null);
+assert.equal(remoteEngine.parseGithubWebUrl('https://api.github.com/repos/owner/repo/contents/docs?ref=main'), null);
+assert.equal(remoteEngine.parseGithubWebUrl('https://example.com/index.json'), null);
+assert.equal(remoteEngine.parseGithubWebUrl(''), null);
+
+// isGithubApiUrl
+assert.equal(remoteEngine.isGithubApiUrl('https://api.github.com/repos/o/r/contents/docs?ref=main'), true);
+assert.equal(remoteEngine.isGithubApiUrl('https://api.github.com/repos/o/r/contents'), true);
+assert.equal(remoteEngine.isGithubApiUrl(' https://api.github.com/repos/o/r/contents/a/b '), true);
+assert.equal(remoteEngine.isGithubApiUrl('https://github.com/o/r/tree/main'), false);
+assert.equal(remoteEngine.isGithubApiUrl('https://raw.githubusercontent.com/o/r/main/a.pdf'), false);
+assert.equal(remoteEngine.isGithubApiUrl('https://example.com/index.json'), false);
+
+// githubApiUrlOf_buildsContentsApiUrl（只有浏览器端用得到：浏览器读不了 github.com 的网页）
+assert.equal(remoteEngine.githubApiUrlOf('https://github.com/owner/repo/tree/main'), 'https://api.github.com/repos/owner/repo/contents/?ref=main');
+assert.equal(remoteEngine.githubApiUrlOf('https://github.com/owner/repo/tree/HEAD'), 'https://api.github.com/repos/owner/repo/contents/?ref=HEAD');
+assert.equal(remoteEngine.githubApiUrlOf('https://github.com/owner/repo/tree/main/'), 'https://api.github.com/repos/owner/repo/contents/?ref=main');
+assert.equal(remoteEngine.githubApiUrlOf('https://github.com/owner/repo.git/tree/dev'), 'https://api.github.com/repos/owner/repo/contents/?ref=dev');
+assert.equal(remoteEngine.githubApiUrlOf('https://github.com/owner/repo.git/tree/dev/docs'), 'https://api.github.com/repos/owner/repo/contents/docs?ref=dev');
+assert.equal(
+  remoteEngine.githubApiUrlOf('http://github.com/o/r/tree/main/语文/一年级'),
   'https://api.github.com/repos/o/r/contents/%E8%AF%AD%E6%96%87/%E4%B8%80%E5%B9%B4%E7%BA%A7?ref=main'
 );
 // 只有字母、数字和 . - * _ 原样保留；空格 ~ ! ( ) 等都写成大写的 %XX
 assert.equal(
-  remoteEngine.normalizeSourceUrl('https://github.com/o/r/tree/main/a b/~c!/d*e(f)g.h-i_j'),
+  remoteEngine.githubApiUrlOf('https://github.com/o/r/tree/main/a b/~c!/d*e(f)g.h-i_j'),
   'https://api.github.com/repos/o/r/contents/a%20b/%7Ec%21/d*e%28f%29g.h-i_j?ref=main'
 );
 // 表情这类四字节的字符按 UTF-8 编码成 4 个字节
 assert.equal(
-  remoteEngine.normalizeSourceUrl('https://github.com/o/r/tree/main/📚'),
+  remoteEngine.githubApiUrlOf('https://github.com/o/r/tree/main/📚'),
   'https://api.github.com/repos/o/r/contents/%F0%9F%93%9A?ref=main'
 );
-// 写成 https://api.github.com/repos/o/r/contents/path（没有 ?ref）也原样请求
-assert.equal(remoteEngine.normalizeSourceUrl('https://api.github.com/repos/o/r/contents'), 'https://api.github.com/repos/o/r/contents');
+assert.equal(remoteEngine.githubApiUrlOf('https://github.com/owner/repo'), '');
+assert.equal(remoteEngine.githubApiUrlOf('https://api.github.com/repos/o/r/contents'), '');
+
+// parseGithubTreeHtml_readsEmbeddedTreeAndBuildsRawUrls
+/** 和 Java URLEncoder 一致的逐段编码，用来核对拼出来的地址 */
+const urlEncoded = text => encodeURIComponent(text).replace(/[!'()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
+/** 拼一个 GitHub 目录页：前面有别的 <script>，嵌入的目录数据在后面 */
+const githubTreePage = (embeddedJson, attributes = 'type="application/json" data-target="react-app.embeddedData"') => [
+  '<!DOCTYPE html><html lang="zh-CN"><head>',
+  '<script src="https://github.githubassets.com/assets/example-abc.js"></script>',
+  '<script type="application/json" data-target="react-partial.embeddedData">{"payload":{"something":"else &quot;quoted&quot;"}}</script>',
+  '</head><body>',
+  `<script ${attributes}>${embeddedJson}</script>`,
+  '<div class="file-wrap">示例页面</div>',
+  '</body></html>'
+].join('\n');
+const treeRouteJson = route => JSON.stringify({ payload: { codeViewTreeRoute: route } });
+const TREE_URL = 'https://github.com/o/r/tree/master/示例目录/语文/一年级';
+const treeJson = treeRouteJson({
+  path: '示例目录/语文/一年级',
+  refInfo: { name: 'master', refType: 'branch', currentOid: 'abc123' },
+  tree: {
+    items: [
+      { name: '示例教材三年级上册.pdf', path: '示例目录/语文/一年级/示例教材三年级上册.pdf', contentType: 'file' },
+      { name: '子目录', path: '示例目录/语文/一年级/子目录', contentType: 'directory' }
+    ]
+  }
+});
+const treeListing = remoteEngine.parseGithubTreeHtml(githubTreePage(treeJson), TREE_URL);
+assert.notEqual(treeListing, null);
+assert.equal(treeListing.items.length, 2);
+assert.equal(treeListing.items[0].kind, 'pdf');
+assert.equal(treeListing.items[0].name, '示例教材三年级上册.pdf');
+assert.ok(treeListing.items[0].url.startsWith('https://raw.githubusercontent.com/o/r/abc123/'));
+assert.ok(treeListing.items[0].url.endsWith('.pdf'));
+assert.equal(treeListing.items[1].kind, 'dir');
+assert.ok(treeListing.items[1].url.includes('/tree/abc123/'));
+assert.equal(remoteEngine.parseGithubTreeHtml('<html></html>', 'https://github.com/o/r/tree/master'), null);
+// 地址用提交号（不是分支名）、路径逐段编码；网页里没有文件大小，size 一律是 0；标题取地址路径的最后一段
+const treePrefix = `${urlEncoded('示例目录')}/${urlEncoded('语文')}/${urlEncoded('一年级')}`;
+assert.equal(treeListing.items[0].url, `https://raw.githubusercontent.com/o/r/abc123/${treePrefix}/${urlEncoded('示例教材三年级上册.pdf')}`);
+assert.equal(treeListing.items[1].url, `https://github.com/o/r/tree/abc123/${treePrefix}/${urlEncoded('子目录')}`);
+assert.equal(treeListing.items[0].size, 0);
+assert.equal(treeListing.items[1].size, 0);
+assert.equal(treeListing.title, '一年级');
+assert.equal(treeListing.sourceUrl, TREE_URL);
+// <script> 标签里属性的先后无所谓；这个标记必须是 <script> 标签的属性
+const swappedAttrs = remoteEngine.parseGithubTreeHtml(githubTreePage(treeJson, 'data-target="react-app.embeddedData" type="application/json"'), TREE_URL);
+assert.equal(swappedAttrs.items.length, 2, 'Attribute order inside the <script> tag does not matter');
+assert.equal(remoteEngine.parseGithubTreeHtml(`<div data-target="react-app.embeddedData">${treeJson}</div>`, TREE_URL), null);
+assert.equal(remoteEngine.parseGithubTreeHtml(`<script>var target = 'react-app.embeddedData'; var data = ${treeJson};</script>`, TREE_URL), null, 'Only the tagged script counts');
+
+// 网页把 " & < > 写成实体时先还原再解析；&amp; 最后还原，名字里本来写着 &lt; 的不会被再还原一次
+const escapeHtml = text => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escapedListing = remoteEngine.parseGithubTreeHtml(githubTreePage(`\n  ${escapeHtml(treeJson)}\n`), TREE_URL);
+assert.deepEqual(
+  escapedListing.items.map(it => [it.kind, it.name, it.url]),
+  treeListing.items.map(it => [it.kind, it.name, it.url]),
+  'Entity-escaped embedded data decodes to the same listing'
+);
+const ampJson = treeRouteJson({
+  refInfo: { name: 'master', currentOid: 'abc123' },
+  tree: {
+    items: [
+      { name: '甲 & 乙.pdf', path: 'a & b/甲 & 乙.pdf', contentType: 'file' },
+      { name: '写着 &lt; 和 &quot; 的示例.pdf', path: 'x/写着 &lt; 和 &quot; 的示例.pdf', contentType: 'file' }
+    ]
+  }
+});
+const ampListing = remoteEngine.parseGithubTreeHtml(githubTreePage(escapeHtml(ampJson)), 'https://github.com/o/r/tree/master');
+assert.deepEqual(ampListing.items.map(it => it.name), ['甲 & 乙.pdf', '写着 &lt; 和 &quot; 的示例.pdf']);
+assert.equal(ampListing.items[0].url, 'https://raw.githubusercontent.com/o/r/abc123/a%20%26%20b/%E7%94%B2%20%26%20%E4%B9%99.pdf');
+
+// 只留子目录和 .pdf 的文件：其他文件、快捷方式、子模块、缺名字 / 缺路径 / 缺类型的行、不是对象的行都跳过
+const mixedListing = remoteEngine.parseGithubTreeHtml(githubTreePage(treeRouteJson({
+  refInfo: { name: 'main', currentOid: 'fff000' },
+  tree: {
+    items: [
+      { name: '示例.pdf', path: 'a/示例.pdf', contentType: 'file' },
+      { name: '说明.md', path: 'a/说明.md', contentType: 'file' },
+      { name: '大写.PDF', path: 'a/大写.PDF', contentType: 'file' },
+      { name: '快捷方式.pdf', path: 'a/快捷方式.pdf', contentType: 'symlink' },
+      { name: '子模块', path: 'a/子模块', contentType: 'submodule' },
+      { name: '', path: 'a/没有名字.pdf', contentType: 'file' },
+      { name: '没有路径.pdf', path: '', contentType: 'file' },
+      { name: '没有类型.pdf', path: 'a/没有类型.pdf' },
+      'junk', 42, null
+    ]
+  }
+})), 'https://github.com/o/r/tree/main/a');
+assert.deepEqual(mixedListing.items.map(it => [it.kind, it.name, it.url]), [
+  ['pdf', '示例.pdf', 'https://raw.githubusercontent.com/o/r/fff000/a/%E7%A4%BA%E4%BE%8B.pdf'],
+  ['pdf', '大写.PDF', 'https://raw.githubusercontent.com/o/r/fff000/a/%E5%A4%A7%E5%86%99.PDF']
+]);
+
+// 条目地址里的 ref：提交号 → 分支名 → 地址里的那一段；标题：路径最后一段（解码）→ 分支名 → 主机名
+const oneItemJson = refInfo => treeRouteJson(Object.assign({ tree: { items: [{ name: '示例.pdf', path: '示例.pdf', contentType: 'file' }] } }, refInfo == null ? {} : { refInfo }));
+const nameOnly = remoteEngine.parseGithubTreeHtml(githubTreePage(oneItemJson({ name: 'dev', refType: 'branch' })), 'https://github.com/o/r/tree/master');
+assert.equal(nameOnly.items[0].url, 'https://raw.githubusercontent.com/o/r/dev/%E7%A4%BA%E4%BE%8B.pdf', 'Without a commit id the branch name is used');
+const urlRefOnly = remoteEngine.parseGithubTreeHtml(githubTreePage(oneItemJson(null)), 'https://github.com/o/r/tree/v1.2');
+assert.equal(urlRefOnly.items[0].url, 'https://raw.githubusercontent.com/o/r/v1.2/%E7%A4%BA%E4%BE%8B.pdf', 'Without refInfo the ref from the address is used');
+assert.equal(urlRefOnly.title, 'github.com', 'Without a path or branch name the title falls back to the host');
+const headRefOnly = remoteEngine.parseGithubTreeHtml(githubTreePage(oneItemJson(null)), 'https://github.com/o/r/tree/HEAD/');
+assert.equal(headRefOnly.items[0].url, 'https://raw.githubusercontent.com/o/r/HEAD/%E7%A4%BA%E4%BE%8B.pdf');
+const rootListing = remoteEngine.parseGithubTreeHtml(githubTreePage(treeRouteJson({
+  path: '/',
+  refInfo: { name: 'main', refType: 'branch', currentOid: 'def456' },
+  tree: { items: [{ name: '示例目录', path: '示例目录', contentType: 'directory' }], totalCount: 1 }
+})), 'https://github.com/o/r/tree/main');
+assert.equal(rootListing.title, 'main', 'The repository root has no path, so the branch name is the title');
+assert.equal(rootListing.items[0].url, 'https://github.com/o/r/tree/def456/%E7%A4%BA%E4%BE%8B%E7%9B%AE%E5%BD%95');
+// 真实的 tree/HEAD 页面：refInfo.name 是一串提交号、refType 是 tree（仓库没有给分支名），不能拿来当标题，退回主机名；
+// 条目的地址照常用这串提交号
+const HEAD_SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4';
+const headPageListing = remoteEngine.parseGithubTreeHtml(githubTreePage(treeRouteJson({
+  path: '/',
+  refInfo: { name: HEAD_SHA, refType: 'tree', currentOid: HEAD_SHA, canEdit: false },
+  tree: { items: [{ name: '示例目录', path: '示例目录', contentType: 'directory' }], totalCount: 1 }
+})), 'https://github.com/o/r/tree/HEAD');
+assert.equal(headPageListing.title, 'github.com', 'A commit id is not a title: the default branch page falls back to the host');
+assert.equal(headPageListing.items[0].url, `https://github.com/o/r/tree/${HEAD_SHA}/%E7%A4%BA%E4%BE%8B%E7%9B%AE%E5%BD%95`);
+// 地址直接写着提交号（refType 是 commit）：同样不把提交号当标题
+const commitPageListing = remoteEngine.parseGithubTreeHtml(githubTreePage(treeRouteJson({
+  refInfo: { name: HEAD_SHA, refType: 'commit', currentOid: HEAD_SHA },
+  tree: { items: [{ name: '示例目录', path: '示例目录', contentType: 'directory' }] }
+})), `https://github.com/o/r/tree/${HEAD_SHA}`);
+assert.equal(commitPageListing.title, 'github.com');
+// 写明分支的页面照旧用分支名当标题
+const branchPageListing = remoteEngine.parseGithubTreeHtml(githubTreePage(treeRouteJson({
+  refInfo: { name: 'main', refType: 'branch', currentOid: HEAD_SHA },
+  tree: { items: [{ name: '示例目录', path: '示例目录', contentType: 'directory' }] }
+})), 'https://github.com/o/r/tree/main');
+assert.equal(branchPageListing.title, 'main');
+const encodedPathListing = remoteEngine.parseGithubTreeHtml(githubTreePage(treeJson), `https://github.com/o/r/tree/master/${treePrefix}`);
+assert.equal(encodedPathListing.title, '一年级', 'A percent-encoded path is decoded for the title');
+assert.equal(remoteEngine.parseGithubTreeHtml(githubTreePage(treeJson), 'https://github.com/o/r/tree/master/100%').title, '100%', 'A broken escape does not crash: the title stays as written');
+assert.equal(remoteEngine.parseGithubTreeHtml(githubTreePage(treeJson), '  ' + TREE_URL + '  ').title, '一年级', 'Spaces around the address are ignored');
+
+// 没有这一层数据、数据坏了、地址不是 tree 页面：返回 null，界面提示「没有读到目录数据」
+// 没有 tree.items 是空目录（0 条，不是 null）
+const emptyTree = remoteEngine.parseGithubTreeHtml(githubTreePage(treeRouteJson({ refInfo: { name: 'main' }, tree: { items: [] } })), 'https://github.com/o/r/tree/main/空目录');
+assert.deepEqual(emptyTree.items, []);
+assert.equal(emptyTree.title, '空目录');
+const noTree = remoteEngine.parseGithubTreeHtml(githubTreePage(treeRouteJson({ refInfo: { name: 'main' } })), 'https://github.com/o/r/tree/main/空目录');
+assert.notEqual(noTree, null);
+assert.deepEqual(noTree.items, []);
+assert.equal(remoteEngine.parseGithubTreeHtml(githubTreePage('{"payload":{"other":1}}'), TREE_URL), null, 'payload without codeViewTreeRoute');
+assert.equal(remoteEngine.parseGithubTreeHtml(githubTreePage('{"title":"示例仓库"}'), TREE_URL), null, 'No payload at all');
+assert.equal(remoteEngine.parseGithubTreeHtml(githubTreePage('[]'), TREE_URL), null, 'The embedded data must be an object');
+assert.equal(remoteEngine.parseGithubTreeHtml(githubTreePage('{"payload":{"codeViewTreeRoute":'), TREE_URL), null, 'Broken JSON');
+assert.equal(remoteEngine.parseGithubTreeHtml(githubTreePage('not json'), TREE_URL), null);
+assert.equal(remoteEngine.parseGithubTreeHtml('', TREE_URL), null);
+assert.equal(remoteEngine.parseGithubTreeHtml(githubTreePage(treeJson), 'https://github.com/o/r'), null, 'Only tree pages carry the data');
+assert.equal(remoteEngine.parseGithubTreeHtml(githubTreePage(treeJson), 'https://api.github.com/repos/o/r/contents?ref=main'), null);
+assert.equal(remoteEngine.parseGithubTreeHtml(githubTreePage(treeJson), 'https://example.com/index.json'), null);
 
 // parseListing_readsGithubContentsApi
 const githubListing = remoteEngine.parseListing([
@@ -1470,12 +1675,185 @@ assert.equal(remoteEngine.fetchErrorMessage(403), 'GitHub 接口请求太频繁�
 assert.equal(remoteEngine.fetchErrorMessage(404), '目录不存在，或者这个仓库不是公开的。');
 assert.equal(remoteEngine.fetchErrorMessage(503), '目录服务暂时不可用，请稍后再试。');
 assert.equal(remoteEngine.fetchErrorMessage(418), '读取目录失败（418），请检查地址。');
+// GitHub 网页：太频繁是 429；403 不代表限流，按普通的读取失败说
+assert.equal(remoteEngine.fetchPageErrorMessage(429), 'GitHub 访问太频繁，请过一会儿再试。');
+assert.equal(remoteEngine.fetchPageErrorMessage(403), '读取目录失败（403），请检查地址。');
+assert.equal(remoteEngine.fetchPageErrorMessage(404), '目录不存在，或者这个仓库不是公开的。');
+assert.equal(remoteEngine.fetchPageErrorMessage(500), '目录服务暂时不可用，请稍后再试。');
+assert.equal(remoteEngine.fetchPageErrorMessage(418), '读取目录失败（418），请检查地址。');
 assert.equal(remoteEngine.downloadErrorMessage(502), '下载失败（502），请稍后再试。');
 assert.equal(remoteEngine.BAD_SOURCE_URL_MESSAGE, '目录地址不对，请粘贴完整的 http(s) 地址。');
 assert.equal(remoteEngine.UNSUPPORTED_LISTING_MESSAGE, '这个地址不是 GitHub 目录，也不是我们支持的 JSON 索引。');
+assert.equal(remoteEngine.NO_TREE_DATA_MESSAGE, '这个 GitHub 页面里没有读到目录数据，请确认地址是 tree 目录页。');
 assert.equal(remoteEngine.TOO_LARGE_PDF_MESSAGE, '这个 PDF 超过 100 MB，识别服务一次处理不了，请换一份更小的。');
 assert.equal(remoteEngine.MAX_REMOTE_PDF_BYTES, 100 * 1024 * 1024, 'Same 100 MB cap as the PDF import queue');
 console.log('   PASSED remoteCatalogEngine.uts');
+
+console.log('7.7) Testing services/remoteCatalog.uts (App reads the GitHub page itself; browsers, API URLs and JSON indexes go through JSON)...');
+// 用假的 uni.request 记下每一次请求，再按预设回应；请求地址、请求头和给家长看的提示都要对得上。
+// 目录条目都是现编的占位内容，不放任何教材目录或教材文件。
+const requestLog = [];
+let nextReply = { statusCode: 200, data: '' };
+const requestStub = (options) => {
+  requestLog.push(options);
+  if (nextReply.fail === true) {
+    options.fail({ errMsg: 'request:fail' });
+  } else {
+    options.success({ statusCode: nextReply.statusCode, data: nextReply.data, header: {} });
+  }
+  return {};
+};
+const NETWORK_ERROR_TEXT = '网络连接不上，请检查网络后再试';
+const loadRemoteService = web => loadUtsModule('services/remoteCatalog.uts', {
+  ...remoteEngine,
+  isWebPlatform: () => web,
+  fileSize: () => Promise.resolve(0),
+  deleteFileQuietly: () => {},
+  NETWORK_ERROR: NETWORK_ERROR_TEXT,
+  uni: { request: requestStub }
+});
+/** 等请求结束，失败时返回给家长看的提示，成功时返回 null */
+const failureOf = async pending => {
+  try {
+    await pending;
+    return null;
+  } catch (err) {
+    return err.message;
+  }
+};
+const appRemote = loadRemoteService(false);
+const webRemote = loadRemoteService(true);
+const PAGE_URL = 'https://github.com/o/r/tree/master/示例目录/语文/一年级';
+const API_URL = 'https://api.github.com/repos/o/r/contents/docs?ref=main';
+const contentsJson = JSON.stringify([
+  { name: '子目录', path: '子目录', type: 'dir', url: 'https://api.github.com/repos/o/r/contents/子目录?ref=main' },
+  { name: '示例.pdf', path: '示例.pdf', type: 'file', size: 2048, url: 'https://api.github.com/repos/o/r/contents/示例.pdf?ref=main', download_url: 'https://raw.githubusercontent.com/o/r/main/示例.pdf' }
+]);
+
+// App 端的 GitHub 网页目录：请求网页本身（不碰有限流的接口），读里面嵌入的数据；地址两头的空白先去掉
+requestLog.length = 0;
+nextReply = { statusCode: 200, data: githubTreePage(treeJson) };
+const viaPage = await appRemote.fetchRemoteCatalogUrl(`  ${PAGE_URL}  `, '一年级的教材');
+assert.equal(requestLog.length, 1);
+assert.equal(requestLog[0].url, PAGE_URL, 'The GitHub page itself is requested, never the rate-limited API');
+assert.equal(requestLog[0].method, 'GET');
+assert.equal(requestLog[0].timeout, 30000);
+assert.equal(requestLog[0].header.Accept, 'text/html');
+assert.equal(requestLog[0].header['User-Agent'], 'ReadCraft');
+assert.equal(requestLog[0].dataType, 'text', 'The page must come back as text instead of a JSON parse attempt');
+assert.equal(viaPage.title, '一年级的教材', 'The name given by the caller wins');
+assert.equal(viaPage.sourceUrl, PAGE_URL);
+assert.deepEqual(
+  viaPage.items.map(it => [it.kind, it.name, it.url]),
+  treeListing.items.map(it => [it.kind, it.name, it.url])
+);
+assert.equal(viaPage.items[0].size, 0, 'The page carries no file size');
+// 调用方没给名字时用目录自己的标题（地址路径的最后一段）
+nextReply = { statusCode: 200, data: githubTreePage(treeJson) };
+assert.equal((await appRemote.fetchRemoteCatalogUrl(PAGE_URL)).title, '一年级');
+// 仓库根地址：先规范成 tree/HEAD，再请求这个页面（照真实页面的样子，refInfo.name 是一串提交号）；
+// 用户没填显示名称时标题退回主机名，不会变成提交号
+const headPageData = githubTreePage(treeRouteJson({ path: '/', refInfo: { name: HEAD_SHA, refType: 'tree', currentOid: HEAD_SHA }, tree: { items: [{ name: '示例目录', path: '示例目录', contentType: 'directory' }] } }));
+requestLog.length = 0;
+nextReply = { statusCode: 200, data: headPageData };
+const repoRoot = await appRemote.fetchRemoteCatalogUrl('https://github.com/o/r', '示例仓库');
+assert.equal(requestLog[0].url, 'https://github.com/o/r/tree/HEAD');
+assert.equal(requestLog[0].header.Accept, 'text/html');
+assert.equal(repoRoot.title, '示例仓库', 'The display name given by the caller wins');
+assert.equal(repoRoot.items[0].url, `https://github.com/o/r/tree/${HEAD_SHA}/%E7%A4%BA%E4%BE%8B%E7%9B%AE%E5%BD%95`);
+nextReply = { statusCode: 200, data: headPageData };
+const unnamedRoot = await appRemote.fetchRemoteCatalogUrl('https://github.com/o/r', '');
+assert.equal(unnamedRoot.title, 'github.com', 'Without a display name the title is the host, never the commit id');
+assert.equal(unnamedRoot.sourceUrl, 'https://github.com/o/r/tree/HEAD', 'Retrying goes back to the same page');
+
+// GitHub 接口地址、JSON 索引：照旧按 JSON 请求
+requestLog.length = 0;
+nextReply = { statusCode: 200, data: contentsJson };
+const viaApi = await appRemote.fetchRemoteCatalogUrl(API_URL);
+assert.equal(requestLog[0].url, API_URL);
+assert.equal(requestLog[0].header.Accept, 'application/vnd.github+json');
+assert.equal(requestLog[0].header['User-Agent'], 'ReadCraft');
+assert.equal(requestLog[0].dataType, 'json');
+assert.equal(viaApi.sourceUrl, API_URL);
+assert.deepEqual(viaApi.items.map(it => [it.kind, it.name, it.size]), [['dir', '子目录', 0], ['pdf', '示例.pdf', 2048]]);
+// 运行时已经把 JSON 解析成对象时也认
+nextReply = { statusCode: 200, data: deepJsonParse(contentsJson) };
+assert.equal((await appRemote.fetchRemoteCatalogUrl(API_URL)).items.length, 2);
+nextReply = { statusCode: 200, data: '{"name":"我的教材","items":[{"title":"示例篇目","url":"https://e.com/a.pdf"}]}' };
+const viaIndex = await appRemote.fetchRemoteCatalogUrl(' https://example.com/index.json ');
+assert.equal(requestLog[2].url, 'https://example.com/index.json');
+assert.equal(requestLog[2].header.Accept, 'application/vnd.github+json');
+assert.equal(viaIndex.title, '我的教材');
+assert.equal(viaIndex.items[0].kind, 'pdf');
+
+// 失败：地址不对时根本不发请求；状态码、内容认不出、网络失败都变成一句给家长看的提示
+requestLog.length = 0;
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl('ftp://example.com/index.json')), remoteEngine.BAD_SOURCE_URL_MESSAGE);
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl('not a url')), remoteEngine.BAD_SOURCE_URL_MESSAGE);
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl('   ')), remoteEngine.BAD_SOURCE_URL_MESSAGE);
+assert.equal(requestLog.length, 0, 'An invalid address never reaches the network');
+
+// GitHub 网页分支：429 才是太频繁，403 按普通的读取失败说；页面里没有目录数据、网络失败各有一句提示
+requestLog.length = 0;
+nextReply = { statusCode: 429, data: '' };
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl(PAGE_URL)), 'GitHub 访问太频繁，请过一会儿再试。');
+nextReply = { statusCode: 404, data: '' };
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl(PAGE_URL)), '目录不存在，或者这个仓库不是公开的。');
+nextReply = { statusCode: 403, data: '' };
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl(PAGE_URL)), '读取目录失败（403），请检查地址。');
+nextReply = { statusCode: 503, data: '' };
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl(PAGE_URL)), '目录服务暂时不可用，请稍后再试。');
+nextReply = { statusCode: 200, data: '<html><body>不是目录的网页</body></html>' };
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl(PAGE_URL)), remoteEngine.NO_TREE_DATA_MESSAGE);
+nextReply = { statusCode: 200, data: '' };
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl(PAGE_URL)), remoteEngine.NO_TREE_DATA_MESSAGE, 'An empty page');
+nextReply = { fail: true };
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl(PAGE_URL)), NETWORK_ERROR_TEXT);
+assert.equal(requestLog.length, 7);
+assert.ok(requestLog.every(req => req.url === PAGE_URL && req.header.Accept === 'text/html'), 'Every attempt goes to the page, never to the API');
+
+// 接口 / JSON 索引分支：403 是接口的太频繁；内容认不出时说「不是我们支持的目录」
+requestLog.length = 0;
+nextReply = { statusCode: 403, data: '' };
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl(API_URL)), 'GitHub 接口请求太频繁，请过一会儿再试。');
+nextReply = { statusCode: 404, data: '' };
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl(API_URL)), '目录不存在，或者这个仓库不是公开的。');
+nextReply = { statusCode: 200, data: 'not json' };
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl(API_URL)), remoteEngine.UNSUPPORTED_LISTING_MESSAGE);
+nextReply = { statusCode: 200, data: '<html><body>不是目录的网页</body></html>' };
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl('https://example.com/index.json')), remoteEngine.UNSUPPORTED_LISTING_MESSAGE);
+nextReply = { fail: true };
+assert.equal(await failureOf(appRemote.fetchRemoteCatalogUrl('https://example.com/index.json')), NETWORK_ERROR_TEXT);
+assert.equal(requestLog.length, 5);
+
+// 浏览器端：读不了跨域的 github.com 网页，GitHub 网页目录换成 contents 接口地址；接口地址、JSON 索引照旧
+requestLog.length = 0;
+nextReply = { statusCode: 200, data: contentsJson };
+const webListing = await webRemote.fetchRemoteCatalogUrl(PAGE_URL, '一年级的教材');
+assert.equal(requestLog[0].url, `https://api.github.com/repos/o/r/contents/${treePrefix}?ref=master`, 'A browser asks the API instead of the page');
+assert.equal(requestLog[0].header.Accept, 'application/vnd.github+json');
+assert.equal(requestLog[0].dataType, 'json');
+assert.equal(webListing.title, '一年级的教材');
+assert.equal(webListing.sourceUrl, PAGE_URL, 'The listing still remembers the address the user added');
+assert.equal(webListing.items[1].url, 'https://raw.githubusercontent.com/o/r/main/示例.pdf');
+nextReply = { statusCode: 200, data: contentsJson };
+await webRemote.fetchRemoteCatalogUrl('https://github.com/o/r');
+assert.equal(requestLog[1].url, 'https://api.github.com/repos/o/r/contents/?ref=HEAD');
+nextReply = { statusCode: 200, data: contentsJson };
+await webRemote.fetchRemoteCatalogUrl(API_URL);
+assert.equal(requestLog[2].url, API_URL);
+nextReply = { statusCode: 200, data: '{"items":[]}' };
+await webRemote.fetchRemoteCatalogUrl('https://example.com/index.json');
+assert.equal(requestLog[3].url, 'https://example.com/index.json');
+// 浏览器端退回接口后被限流，说的还是接口的那句提示
+nextReply = { statusCode: 403, data: '' };
+assert.equal(await failureOf(webRemote.fetchRemoteCatalogUrl(PAGE_URL)), 'GitHub 接口请求太频繁，请过一会儿再试。');
+nextReply = { fail: true };
+assert.equal(await failureOf(webRemote.fetchRemoteCatalogUrl(PAGE_URL)), NETWORK_ERROR_TEXT);
+assert.equal(await failureOf(webRemote.fetchRemoteCatalogUrl('not a url')), remoteEngine.BAD_SOURCE_URL_MESSAGE);
+assert.equal(requestLog.length, 6);
+
+console.log('   PASSED services/remoteCatalog.uts');
 
 console.log('8) Validating uni-app x manifest.json, pages.json, TabBar PNGs & ArcoIcon SVGs...');
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));

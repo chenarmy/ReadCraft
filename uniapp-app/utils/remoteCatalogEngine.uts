@@ -2,7 +2,7 @@ import { RemoteCatalogSource } from '@/types/models.uts'
 import { tagFromFileName } from '@/utils/pdfImportEngine.uts'
 
 /**
- * 网络目录的纯逻辑：GitHub 网页地址 → 接口地址、目录 JSON → 条目、文件大小 → 显示文字、文件名 → 标签。
+ * 网络目录的纯逻辑：GitHub 网页目录 → 网页里嵌入的目录数据、GitHub 接口 / JSON 索引 → 条目、文件大小 → 显示文字、文件名 → 标签。
  * 不依赖平台 API，便于单元测试；规则与 Android 端的 RemoteCatalogEngine 逐条一致。
  * App 不内置任何教材目录；目录由用户自己添加，内容只在本机使用。
  */
@@ -16,6 +16,8 @@ export const TOO_LARGE_PDF_MESSAGE = '这个 PDF 超过 100 MB，识别服务一
 export const BAD_SOURCE_URL_MESSAGE = '目录地址不对，请粘贴完整的 http(s) 地址。'
 /** 地址能打开，但内容既不是 GitHub 目录也不是 JSON 索引时的提示 */
 export const UNSUPPORTED_LISTING_MESSAGE = '这个地址不是 GitHub 目录，也不是我们支持的 JSON 索引。'
+/** GitHub 网页打开了，但里面没有读到目录数据时的提示 */
+export const NO_TREE_DATA_MESSAGE = '这个 GitHub 页面里没有读到目录数据，请确认地址是 tree 目录页。'
 
 /** 网络目录里的一项：GitHub 子目录或 PDF 文件（其他文件界面不显示，解析时就丢掉） */
 export type RemoteCatalogItem = {
@@ -23,7 +25,7 @@ export type RemoteCatalogItem = {
   url: string
   /** dir | pdf */
   kind: string
-  /** PDF 的字节数；目录和认不出大小的文件为 0 */
+  /** PDF 的字节数；目录、认不出大小的文件、GitHub 网页里读到的文件都是 0 */
   size: number
 }
 
@@ -34,36 +36,63 @@ export type RemoteCatalogListing = {
   items: Array<RemoteCatalogItem>
 }
 
+/** GitHub 网页目录拆出来的定位信息：仓库、分支/提交、目录路径 */
+export type GithubWebRef = {
+  owner: string
+  repo: string
+  ref: string
+  path: string
+}
+
 // ------------------------------ 地址 ------------------------------
 
 /**
- * 把用户粘贴的地址规范化：GitHub 网页地址转成接口地址；其他 http(s) 地址原样保留；不合法返回空串。
- * - https://github.com/owner/repo/tree/branch/path → contents 接口地址（路径逐段编码）
- * - https://github.com/owner/repo → 仓库根目录（默认分支）
- * - https://api.github.com/repos/owner/repo/contents/... → 原样请求
+ * 把用户粘贴的地址规范化：
+ * - GitHub 网页目录保持网页地址（直接读网页里嵌入的目录数据，不走未登录只有 60 次/小时的接口）；
+ * - https://github.com/owner/repo → 默认分支的 tree/HEAD 页面；
+ * - GitHub 接口地址和其他 http(s) 地址原样保留；
+ * - 不合法返回空串。
  */
 export function normalizeSourceUrl(raw: string): string {
   const url = raw.trim()
   const lower = url.toLowerCase()
   if (!lower.startsWith('http://') && !lower.startsWith('https://')) return ''
-  const tree = url.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/tree\/([^/]+)(?:\/(.*))?$/)
-  if (tree != null) {
-    const owner = groupOf(tree, 1)
-    const repoName = groupOf(tree, 2)
-    const branch = groupOf(tree, 3)
-    const encodedPath = encodeTreePath(groupOf(tree, 4))
-    if (encodedPath.length == 0) {
-      return `https://api.github.com/repos/${owner}/${repoName}/contents/?ref=${branch}`
-    }
-    return `https://api.github.com/repos/${owner}/${repoName}/contents/${encodedPath}?ref=${branch}`
-  }
   const repo = url.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/)
   if (repo != null) {
-    return `https://api.github.com/repos/${groupOf(repo, 1)}/${groupOf(repo, 2)}/contents`
+    return `https://github.com/${groupOf(repo, 1)}/${groupOf(repo, 2)}/tree/HEAD`
   }
-  const api = url.match(/^https?:\/\/api\.github\.com\/repos\/([^/]+)\/([^/]+)\/contents(\/.*)?$/)
-  if (api != null) return url
   return url
+}
+
+/** 是不是 GitHub 网页目录（tree 页面）；是的话返回仓库 / 分支 / 路径，不是返回 null */
+export function parseGithubWebUrl(url: string): GithubWebRef | null {
+  const matched = url.trim().match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/tree\/([^/]+)(?:\/(.*))?$/)
+  if (matched == null) return null
+  const webRef: GithubWebRef = {
+    owner: groupOf(matched, 1),
+    repo: groupOf(matched, 2),
+    ref: groupOf(matched, 3),
+    path: trimSlashes(groupOf(matched, 4))
+  }
+  return webRef
+}
+
+/** 是不是 GitHub contents 接口地址 */
+export function isGithubApiUrl(url: string): boolean {
+  return url.trim().match(/^https?:\/\/api\.github\.com\/repos\/([^/]+)\/([^/]+)\/contents(\/.*)?$/) != null
+}
+
+/**
+ * GitHub 网页目录地址 → contents 接口地址（路径逐段编码）；不是 GitHub 网页目录时返回空串。
+ * 只给浏览器端用：浏览器不能跨域读 github.com 的网页，在那里只能退回接口。
+ */
+export function githubApiUrlOf(url: string): string {
+  const webRef = parseGithubWebUrl(url)
+  if (webRef == null) return ''
+  const base = `https://api.github.com/repos/${webRef.owner}/${webRef.repo}/contents/`
+  const encodedPath = encodeTreePath(webRef.path)
+  if (encodedPath.length == 0) return `${base}?ref=${webRef.ref}`
+  return `${base}${encodedPath}?ref=${webRef.ref}`
 }
 
 /** 正则匹配里的某一组；没有这一组时为空串 */
@@ -73,6 +102,15 @@ function groupOf(matched: RegExpMatchArray | null, index: number): string {
   const value = matched[index]
   if (value == null) return ''
   return value
+}
+
+/** 去掉两头的斜杠 */
+function trimSlashes(text: string): string {
+  let start = 0
+  let end = text.length
+  while (start < end && text.charAt(start) == '/') start++
+  while (end > start && text.charAt(end - 1) == '/') end--
+  return text.substring(start, end)
 }
 
 /** 目录路径里的每一段分别做 URL 编码后用 / 连起来；空段丢掉 */
@@ -169,6 +207,122 @@ function firstIndexAny(text: string, chars: string): number {
     if (at >= 0 && (best < 0 || at < best)) best = at
   }
   return best
+}
+
+// ------------------------------ GitHub 网页 → 条目 ------------------------------
+
+/**
+ * 解析 GitHub 网页目录里嵌入的目录数据（react-app.embeddedData）。
+ * 网页里没有文件大小，所以 size 为 0；子目录和 PDF 的地址按仓库、提交号、路径拼出来。
+ * 网页里没有这段数据、数据坏了、地址不是 GitHub 网页目录时返回 null。
+ */
+export function parseGithubTreeHtml(html: string, sourceUrl: string): RemoteCatalogListing | null {
+  const webRef = parseGithubWebUrl(sourceUrl)
+  if (webRef == null) return null
+  const embedded = html.match(/<script[^>]*data-target="react-app\.embeddedData"[^>]*>([\s\S]*?)<\/script>/)
+  if (embedded == null) return null
+  let root: any | null = null
+  try {
+    root = JSON.parse(decodeHtmlEntities(groupOf(embedded, 1).trim()))
+  } catch (e) {
+    return null
+  }
+  if (root == null || !(root instanceof UTSJSONObject)) return null
+  const payload = (root as UTSJSONObject).getJSON('payload')
+  if (payload == null) return null
+  const route = payload.getJSON('codeViewTreeRoute')
+  if (route == null) return null
+  const refInfo = route.getJSON('refInfo')
+  // 条目的地址用提交号最稳（分支改名也不怕）；网页没给提交号时退回分支名，再退回地址里的那一段
+  let ref = ''
+  if (refInfo != null) {
+    ref = textField(refInfo, 'currentOid')
+    if (ref.length == 0) ref = textField(refInfo, 'name')
+  }
+  if (ref.length == 0) ref = webRef.ref.length > 0 ? webRef.ref : 'HEAD'
+  const items: Array<RemoteCatalogItem> = []
+  let entries: Array<any> | null = null
+  const tree = route.getJSON('tree')
+  if (tree != null) entries = tree.getArray('items')
+  if (entries != null) {
+    for (let i = 0; i < entries.length; i++) {
+      const item = parseTreeEntry(entries[i], webRef.owner, webRef.repo, ref)
+      if (item != null) items.push(item)
+    }
+  }
+  // 标题：地址路径的最后一段；仓库根没有路径，用分支名；再没有用主机名。
+  // 默认分支页（tree/HEAD）里 refInfo.name 是一串提交号而不是分支名，这种不拿来当标题
+  let title = decodePathSegment(lastPathSegment(webRef.path))
+  if (title.trim().length == 0 && refInfo != null && !refNameIsCommit(refInfo)) {
+    title = textField(refInfo, 'name')
+  }
+  if (title.trim().length == 0) title = hostOf(sourceUrl)
+  const listing: RemoteCatalogListing = {
+    title: title,
+    sourceUrl: sourceUrl,
+    items: items
+  }
+  return listing
+}
+
+/** refInfo.name 只是提交号（没有分支名）时为 true：默认分支页 tree/HEAD 就是这样，name 和 currentOid 相同、refType 是 tree */
+function refNameIsCommit(refInfo: UTSJSONObject): boolean {
+  const name = textField(refInfo, 'name')
+  if (name.length == 0) return false
+  return textField(refInfo, 'refType') == 'tree' || name == textField(refInfo, 'currentOid')
+}
+
+/** 网页目录里的一项：directory 是子目录，file 且以 .pdf 结尾的是教材；其他文件、缺名字或缺路径的行、不是对象的行都不显示 */
+function parseTreeEntry(el: any, owner: string, repoName: string, ref: string): RemoteCatalogItem | null {
+  if (!(el instanceof UTSJSONObject)) return null
+  const obj = el as UTSJSONObject
+  const name = textField(obj, 'name')
+  const path = textField(obj, 'path')
+  const type = textField(obj, 'contentType')
+  if (name.length == 0 || path.length == 0) return null
+  const encodedPath = encodeTreePath(path)
+  if (type == 'directory') {
+    const dir: RemoteCatalogItem = {
+      name: name,
+      url: `https://github.com/${owner}/${repoName}/tree/${ref}/${encodedPath}`,
+      kind: 'dir',
+      size: 0
+    }
+    return dir
+  }
+  if (type != 'file' || !name.toLowerCase().endsWith('.pdf')) return null
+  const pdf: RemoteCatalogItem = {
+    name: name,
+    url: `https://raw.githubusercontent.com/${owner}/${repoName}/${ref}/${encodedPath}`,
+    kind: 'pdf',
+    size: 0
+  }
+  return pdf
+}
+
+/** 网页里嵌着的 JSON 会把 < > " & 写成 HTML 实体；逐个还原，其余文字原样保留 */
+function decodeHtmlEntities(text: string): string {
+  return text.split('&lt;').join('<').split('&gt;').join('>').split('&quot;').join('"').split('&amp;').join('&')
+}
+
+/** 路径的最后一段（空段不算）；没有时为空串 */
+function lastPathSegment(path: string): string {
+  const segments = path.split('/')
+  for (let i = segments.length - 1; i >= 0; i--) {
+    if (segments[i].trim().length > 0) return segments[i]
+  }
+  return ''
+}
+
+/** 地址路径里的一段还原成文字，比如 %E7%BB%9F → 统；写得不规范时原样返回 */
+function decodePathSegment(segment: string): string {
+  if (segment.indexOf('%') < 0) return segment
+  try {
+    const decoded = decodeURIComponent(segment)
+    return decoded == null ? segment : decoded
+  } catch (e) {
+    return segment
+  }
 }
 
 // ------------------------------ 目录 JSON → 条目 ------------------------------
@@ -347,9 +501,20 @@ export function tagFor(fileName: string): string {
   return tagFromFileName(fileName)
 }
 
-/** 拉目录失败时给家长看的提示 */
+/** 拉目录失败时给家长看的提示（接口地址、JSON 索引；接口用 403 表示太频繁） */
 export function fetchErrorMessage(status: number): string {
   if (status == 403) return 'GitHub 接口请求太频繁，请过一会儿再试。'
+  return fetchFailureMessage(status)
+}
+
+/** GitHub 网页目录拉不下来时给家长看的提示（网页端点用 429 表示太频繁，403 只是普通的读取失败） */
+export function fetchPageErrorMessage(status: number): string {
+  if (status == 429) return 'GitHub 访问太频繁，请过一会儿再试。'
+  return fetchFailureMessage(status)
+}
+
+/** 目录不存在、服务端出错和其余状态码的提示；「太频繁」的两种情况由上面两个函数各自处理 */
+function fetchFailureMessage(status: number): string {
   if (status == 404) return '目录不存在，或者这个仓库不是公开的。'
   if (status >= 500 && status <= 599) return '目录服务暂时不可用，请稍后再试。'
   return `读取目录失败（${status}），请检查地址。`

@@ -2,59 +2,92 @@ import {
   RemoteCatalogListing,
   BAD_SOURCE_URL_MESSAGE,
   UNSUPPORTED_LISTING_MESSAGE,
+  NO_TREE_DATA_MESSAGE,
   TOO_LARGE_PDF_MESSAGE,
   MAX_REMOTE_PDF_BYTES,
   downloadErrorMessage,
   fetchErrorMessage,
+  fetchPageErrorMessage,
+  githubApiUrlOf,
   normalizeSourceUrl,
+  parseGithubTreeHtml,
+  parseGithubWebUrl,
   parseListing
 } from '@/utils/remoteCatalogEngine.uts'
-import { fileSize, deleteFileQuietly } from '@/utils/platform.uts'
+import { fileSize, deleteFileQuietly, isWebPlatform } from '@/utils/platform.uts'
 import { NETWORK_ERROR } from '@/utils/friendlyError.uts'
 
 /**
  * 读取用户添加的网络目录，并把选中的 PDF 下载到本机；目录和文件都由第三方提供。
  * 规则与 Android 端的 RemoteCatalogRepository 一致：地址不合法、网络失败、GitHub 限流都转成给家长看的提示。
+ * 只有浏览器端不同：浏览器不能跨域读 github.com 的网页，GitHub 网页目录在那里只能退回 contents 接口。
  */
 
-/** GitHub 接口要求请求带上客户端标识 */
+/** GitHub 的接口和网页都要求请求带上客户端标识（浏览器不允许改这一项，会被自动忽略） */
 const USER_AGENT = 'ReadCraft'
 const REQUEST_TIMEOUT_MS = 30000
 /** 教材 PDF 可能有上百 MB，下载给足 10 分钟 */
 const DOWNLOAD_TIMEOUT_MS = 600000
 
 /**
- * 拉取任意目录地址的一层内容：GitHub 网页地址会先转成接口地址。
+ * 拉取任意目录地址的一层内容。
+ * GitHub 网页目录：请求网页本身，读里面嵌入的目录数据，不走未登录只有 60 次/小时的接口；
+ * GitHub 接口地址、JSON 索引（以及浏览器端的 GitHub 网页目录）：请求 JSON。
  * titleHint 是调用方给这一层起的名字（目录的显示名称 / 子目录名），有就用它当标题，面包屑上才看得出是哪一级。
  * 失败时 reject 一个带中文说明的 Error，界面直接把 message 显示给家长。
  */
 export function fetchRemoteCatalogUrl(rawUrl: string, titleHint: string = ''): Promise<RemoteCatalogListing> {
+  const url = normalizeSourceUrl(rawUrl)
+  if (url.length == 0) return failedListing(BAD_SOURCE_URL_MESSAGE)
+  // GitHub 网页目录在 App 上请求网页本身，读里面嵌入的目录数据，不走限流的接口；
+  // 浏览器读不了跨域的网页，换成 contents 接口地址；其余地址原样请求
+  const isWebTree = parseGithubWebUrl(url) != null
+  const readPage = isWebTree && !isWebPlatform()
+  let requestUrl = url
+  if (isWebTree && !readPage) requestUrl = githubApiUrlOf(url)
+  return requestListing(requestUrl, url, readPage).then((listing: RemoteCatalogListing): RemoteCatalogListing => {
+    return withTitleHint(listing, titleHint)
+  })
+}
+
+/** 地址不合法：不发请求，直接把说明传出去 */
+function failedListing(message: string): Promise<RemoteCatalogListing> {
   return new Promise<RemoteCatalogListing>((resolve, reject) => {
-    const url = normalizeSourceUrl(rawUrl)
-    if (url.length == 0) {
-      reject(new Error(BAD_SOURCE_URL_MESSAGE))
-      return
-    }
+    reject(new Error(message))
+  })
+}
+
+/**
+ * 请求一层目录并解析；状态码不对、内容认不出、网络失败都 reject 一个带中文说明的 Error。
+ * githubPage 为 true 时请求的是 GitHub 网页（要 HTML 原文），否则是接口或 JSON 索引。
+ */
+function requestListing(requestUrl: string, sourceUrl: string, githubPage: boolean): Promise<RemoteCatalogListing> {
+  return new Promise<RemoteCatalogListing>((resolve, reject) => {
     uni.request({
-      url: url,
+      url: requestUrl,
       method: 'GET',
       timeout: REQUEST_TIMEOUT_MS,
+      // 网页要原文：设成 json 运行时会先试着把它当成 JSON 解析
+      dataType: githubPage ? 'text' : 'json',
       header: {
-        'Accept': 'application/vnd.github+json',
+        'Accept': githubPage ? 'text/html' : 'application/vnd.github+json',
         'User-Agent': USER_AGENT
       } as UTSJSONObject,
       success: (res) => {
         const status = res.statusCode
         if (status < 200 || status >= 300) {
-          reject(new Error(fetchErrorMessage(status)))
+          const message = githubPage ? fetchPageErrorMessage(status) : fetchErrorMessage(status)
+          reject(new Error(message))
           return
         }
-        const listing = parseListing(responseText(res.data), rawUrl)
+        const body = responseText(res.data)
+        const listing = githubPage ? parseGithubTreeHtml(body, sourceUrl) : parseListing(body, sourceUrl)
         if (listing == null) {
-          reject(new Error(UNSUPPORTED_LISTING_MESSAGE))
+          const message = githubPage ? NO_TREE_DATA_MESSAGE : UNSUPPORTED_LISTING_MESSAGE
+          reject(new Error(message))
           return
         }
-        resolve(withTitleHint(listing, titleHint))
+        resolve(listing)
       },
       fail: () => {
         reject(new Error(NETWORK_ERROR))
@@ -82,14 +115,14 @@ function withTitleHint(listing: RemoteCatalogListing, titleHint: string): Remote
   return renamed
 }
 
+/** 下载进度的回调：每变化 1% 回调一次（0..100） */
+type ProgressCallback = (percent: number) => void
+
 /**
  * 下载一份 PDF 到临时文件，返回临时路径（由调用方复制进用户目录后建识别任务）。
  * 进度每变化 1% 回调一次（0..100）；状态码不对、文件是空的、超过识别服务的上限都按失败处理。
  */
-export function downloadRemotePdf(
-  url: string,
-  onProgress: ((percent: number) => void) | null = null
-): Promise<string> {
+export function downloadRemotePdf(url: string, onProgress: ProgressCallback | null = null): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     if (normalizeSourceUrl(url).length == 0) {
       reject(new Error('这个文件的地址不对，请换一个试试。'))

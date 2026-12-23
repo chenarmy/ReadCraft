@@ -101,10 +101,13 @@ object RemoteCatalogEngine {
                 }
             }
         }
+        val refName = refInfo?.string("name").orEmpty()
+        // 仓库根 tree/HEAD 页面里 refInfo.name 是 40 位提交号，不适合当标题
+        val cleanRefName = if (Regex("^[0-9a-fA-F]{40}$").matches(refName)) "" else refName
         val title = webRef.path.split('/').filter { it.isNotBlank() }.lastOrNull()
             ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
             .orEmpty()
-            .ifBlank { refInfo?.string("name").orEmpty() }
+            .ifBlank { cleanRefName }
             .ifBlank { hostOf(sourceUrl) }
         return RemoteCatalogListing(title = title, sourceUrl = sourceUrl, items = items)
     }

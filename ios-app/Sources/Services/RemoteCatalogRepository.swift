@@ -56,25 +56,32 @@ final class RemoteCatalogRepository: @unchecked Sendable {
         guard let normalized = RemoteCatalogEngine.normalizeSourceUrl(input) else {
             throw RemoteCatalogError.message("目录地址不对，请粘贴完整的 http(s) 地址。")
         }
-        guard let url = Self.url(from: normalized), let host = url.host, !host.isEmpty else {
+        // GitHub 网页目录：直接读 tree 页面里嵌入的目录数据，不走未登录只有 60 次/小时的 contents API；
+        // 其他地址（GitHub contents API、JSON 索引）照旧按 JSON 读
+        let isGithubPage = RemoteCatalogEngine.parseGithubWebUrl(normalized) != nil
+        let address = isGithubPage ? Self.httpsGithubUrl(normalized) : normalized
+        guard let request = Self.listingRequest(for: address, isGithubPage: isGithubPage) else {
             throw RemoteCatalogError.message("目录地址不对，请检查有没有多余的字或符号。")
         }
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        // GitHub 接口要求带 User-Agent，并建议带这个 Accept；对普通的 JSON 索引没有影响
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("ReadCraft", forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await listingSession.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {
-            throw RemoteCatalogError.message(Self.listingErrorMessage(status: code))
+            let message = isGithubPage ? Self.githubPageErrorMessage(status: code) : Self.listingErrorMessage(status: code)
+            throw RemoteCatalogError.message(message)
         }
         guard let body = String(data: data, encoding: .utf8) else {
             throw RemoteCatalogError.message("读取目录失败：返回的内容不是文字。")
         }
-        guard let listing = RemoteCatalogEngine.parseListing(body, sourceUrl: input) else {
-            throw RemoteCatalogError.message("这个地址不是 GitHub 目录，也不是我们支持的 JSON 索引。")
+        // 网页目录按实际请求的地址记来源（仓库根已经换成 tree/HEAD 页面）；JSON 索引记用户填写的那一个
+        let parsed = isGithubPage
+            ? RemoteCatalogEngine.parseGithubTreeHtml(body, sourceUrl: address)
+            : RemoteCatalogEngine.parseListing(body, sourceUrl: input)
+        guard let listing = parsed else {
+            let message = isGithubPage
+                ? "这个 GitHub 页面里没有读到目录数据，请确认地址是 tree 目录页。"
+                : "这个地址不是 GitHub 目录，也不是我们支持的 JSON 索引。"
+            throw RemoteCatalogError.message(message)
         }
         let fallback = fallbackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if fallback.isEmpty {
@@ -118,7 +125,7 @@ final class RemoteCatalogRepository: @unchecked Sendable {
 
     // MARK: - 提示文案
 
-    /// 目录接口返回非 2xx 时的提示（与 Android 端一致）
+    /// 目录接口（GitHub contents API、JSON 索引）返回非 2xx 时的提示（与 Android 端一致）
     static func listingErrorMessage(status code: Int) -> String {
         switch code {
         case 403: return "GitHub 接口请求太频繁，请过一会儿再试。"
@@ -126,6 +133,41 @@ final class RemoteCatalogRepository: @unchecked Sendable {
         case 500...599: return "目录服务暂时不可用，请稍后再试。"
         default: return "读取目录失败（\(code)），请检查地址。"
         }
+    }
+
+    /// GitHub 网页目录（tree 页面）返回非 2xx 时的提示（与 Android 端一致）
+    static func githubPageErrorMessage(status code: Int) -> String {
+        switch code {
+        case 429: return "GitHub 访问太频繁，请过一会儿再试。"
+        case 404: return "目录不存在，或者这个仓库不是公开的。"
+        case 500...599: return "目录服务暂时不可用，请稍后再试。"
+        default: return "读取目录失败（\(code)），请检查地址。"
+        }
+    }
+
+    /// GitHub 网页目录一律按 https 访问：GitHub 本身只提供 https；
+    /// 而 iOS 的安全策略默认不允许 App 发不加密的 http 请求，照原样请求会被系统直接拦下
+    static func httpsGithubUrl(_ address: String) -> String {
+        guard address.lowercased().hasPrefix("http://") else { return address }
+        return "https://" + String(address.dropFirst("http://".count))
+    }
+
+    /**
+     * 读取目录用的请求。isGithubPage 为 true 时按网页读 GitHub 的 tree 页面，
+     * 否则按 JSON 读（GitHub contents API 或 JSON 索引）。地址不合法时返回 nil
+     */
+    static func listingRequest(for address: String, isGithubPage: Bool) -> URLRequest? {
+        guard let url = Self.url(from: address), let host = url.host, !host.isEmpty else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        if isGithubPage {
+            request.setValue("text/html", forHTTPHeaderField: "Accept")
+        } else {
+            // GitHub 接口要求带 User-Agent，并建议带这个 Accept；对普通的 JSON 索引没有影响
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        }
+        request.setValue("ReadCraft", forHTTPHeaderField: "User-Agent")
+        return request
     }
 
     static func downloadErrorMessage(status code: Int) -> String {
