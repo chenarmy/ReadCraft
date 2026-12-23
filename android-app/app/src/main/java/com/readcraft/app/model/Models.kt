@@ -135,7 +135,18 @@ data class LocalDatabaseSnapshot(
     val libraryItems: List<LibraryItem> = emptyList(),
     val settings: AppSettings = AppSettings(),
     // PDF 识别课文的任务队列（只保存在本机；旧备份没有这一项时为空）
-    val pdfImports: List<PdfImportTask> = emptyList()
+    val pdfImports: List<PdfImportTask> = emptyList(),
+    // 用户自己添加的网络目录（GitHub 目录或 JSON 索引）；App 不内置任何教材目录
+    val remoteCatalogs: List<RemoteCatalogSource> = emptyList()
+)
+
+/** 用户添加的一个网络目录：GitHub 仓库目录，或一个 JSON 索引地址 */
+@Serializable
+data class RemoteCatalogSource(
+    val id: String,
+    val title: String,
+    val url: String,
+    val createdAt: Long
 )
 
 /** PDF 里识别出来的一篇课文 */

@@ -53,6 +53,7 @@ import com.readcraft.app.ui.screens.HomeworkHomeScreen
 import com.readcraft.app.ui.screens.OnboardingScreen
 import com.readcraft.app.ui.screens.PdfImportScreen
 import com.readcraft.app.ui.screens.ReadingHomeScreen
+import com.readcraft.app.ui.screens.RemoteCatalogScreen
 import com.readcraft.app.ui.screens.ReviewBookScreen
 import com.readcraft.app.ui.screens.SettingsScreen
 import com.readcraft.app.ui.theme.ArcoColors
@@ -66,6 +67,8 @@ private sealed interface ScreenRoute {
     data class Capture(val appendToArticle: ArticleItem? = null, val openLibrary: Boolean = false) : ScreenRoute
     /** PDF 识别课文：从添加篇目页的「文档」进来，按任务 id 打开 */
     data class PdfImport(val taskId: String) : ScreenRoute
+    /** 网络目录：用户自己添加的 GitHub 目录 / JSON 索引 */
+    data object RemoteCatalog : ScreenRoute
     /** openErrors：从复习本进来，直接定位到还没读准的句子 */
     data class Practice(val articleId: String, val initialPage: Int = 1, val openErrors: Boolean = false) : ScreenRoute
     data class HomeworkDetail(val homeworkId: String) : ScreenRoute
@@ -132,6 +135,7 @@ private fun ReadCraftAppRoot(
         if (current is ScreenRoute.Onboarding) finishOnboarding()
         route = when (current) {
             is ScreenRoute.PdfImport -> ScreenRoute.Capture()
+            is ScreenRoute.RemoteCatalog -> ScreenRoute.Capture()
             is ScreenRoute.Settings -> if (current.fromOnboarding) ScreenRoute.Onboarding(2) else ScreenRoute.Tabs
             else -> ScreenRoute.Tabs
         }
@@ -169,6 +173,13 @@ private fun ReadCraftAppRoot(
             onSaved = { artId, startPage ->
                 route = ScreenRoute.Practice(artId, initialPage = startPage)
             },
+            onOpenPdfImport = { taskId -> route = ScreenRoute.PdfImport(taskId) },
+            onOpenRemoteCatalog = { route = ScreenRoute.RemoteCatalog }
+        )
+
+        is ScreenRoute.RemoteCatalog -> RemoteCatalogScreen(
+            repo = repo,
+            onBack = { route = ScreenRoute.Capture() },
             onOpenPdfImport = { taskId -> route = ScreenRoute.PdfImport(taskId) }
         )
 

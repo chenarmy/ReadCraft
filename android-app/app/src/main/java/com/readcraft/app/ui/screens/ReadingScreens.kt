@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
@@ -149,7 +150,8 @@ fun ArticleCaptureScreen(
     openLibrary: Boolean = false,
     onBack: () -> Unit,
     onSaved: (String, Int) -> Unit,
-    onOpenPdfImport: (String) -> Unit = {}
+    onOpenPdfImport: (String) -> Unit = {},
+    onOpenRemoteCatalog: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -520,6 +522,12 @@ fun ArticleCaptureScreen(
                         label = "音频转文字",
                         modifier = Modifier.weight(1f),
                         onClick = { audioLauncher.launch(AUDIO_PICK_MIME_TYPES) }
+                    )
+                    CaptureActionTile(
+                        icon = Icons.Rounded.CloudDownload,
+                        label = "网络目录",
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenRemoteCatalog
                     )
                 }
                 if (audioBusy) {

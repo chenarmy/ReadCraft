@@ -167,6 +167,10 @@ tap_text "完成" 1 2
 
 # ---------- 2. 今日：空状态 ----------
 shot 05-today-empty 2
+tap_text "拍照或粘贴" 1 3
+shot 05b-capture-three-entries 2
+adb shell input keyevent 4
+sleep 1
 
 # ---------- 3. 背诵库：列表 → 预览 → 导入 ----------
 tap_text "从背诵库选一篇" 1 4
@@ -218,6 +222,10 @@ shot 20b-pdf-import-ready 2
 tap_text "返回" 1 2
 tap_text "数学练习册.pdf" 1 2
 shot 20c-pdf-import-failed 2
+tap_text "返回" 1 1
+# 网络目录：用户自己添加的目录列表
+tap_text "网络目录" 1 2
+shot 20d-remote-catalog 2
 tap_text "返回" 1 1
 adb shell input keyevent 4
 sleep 1

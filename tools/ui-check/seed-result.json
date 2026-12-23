@@ -234,5 +234,13 @@
       "createdAt": "__NOW_MINUS_2H_MS__",
       "updatedAt": "__NOW_MINUS_2H_MS__"
     }
+  ],
+  "remoteCatalogs": [
+    {
+      "id": "catalog_seed",
+      "title": "示例教材目录",
+      "url": "https://example.com/catalog.json",
+      "createdAt": "__NOW_MINUS_3H_MS__"
+    }
   ]
 }

@@ -89,6 +89,11 @@ const result = {
       tag: '数学·一年级上册', status: 'failed', stageLabel: '识别失败', error: '没有找到课文。请确认这是语文教材，或者点「再试一次」。',
       pageCount: 0, pages: [], lessons: [], createdAt: '__NOW_MINUS_2H_MS__', updatedAt: '__NOW_MINUS_2H_MS__'
     }
+  ],
+  remoteCatalogs: [
+    {
+      id: 'catalog_seed', title: '示例教材目录', url: 'https://example.com/catalog.json', createdAt: '__NOW_MINUS_3H_MS__'
+    }
   ]
 };
 

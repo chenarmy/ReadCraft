@@ -8,6 +8,7 @@ import com.readcraft.app.model.LibraryItem
 import com.readcraft.app.model.LocalDatabaseSnapshot
 import com.readcraft.app.model.PendingReadingError
 import com.readcraft.app.model.PdfImportTask
+import com.readcraft.app.model.RemoteCatalogSource
 import com.readcraft.app.model.RecitationPack
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -217,6 +218,18 @@ class LocalStoreRepository(private val context: Context) {
 
     fun deletePdfImportTask(id: String) {
         update { snap -> snap.copy(pdfImports = snap.pdfImports.filterNot { it.id == id }) }
+    }
+
+    fun upsertRemoteCatalog(source: RemoteCatalogSource) {
+        update { snap ->
+            val exists = snap.remoteCatalogs.any { it.id == source.id }
+            val next = if (exists) snap.remoteCatalogs.map { if (it.id == source.id) source else it } else listOf(source) + snap.remoteCatalogs
+            snap.copy(remoteCatalogs = next)
+        }
+    }
+
+    fun deleteRemoteCatalog(id: String) {
+        update { snap -> snap.copy(remoteCatalogs = snap.remoteCatalogs.filterNot { it.id == id }) }
     }
 
     fun exportBackupJson(): String = json.encodeToString(_state.value)
