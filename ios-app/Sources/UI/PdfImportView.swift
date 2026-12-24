@@ -5,9 +5,13 @@ struct PdfImportRoute: Hashable {
     let taskId: String
 }
 
-/// PDF 识别课文的详情页：看进度、勾选要导入的课文、批量导入
+/// PDF 识别课文的详情页：看进度、勾选要导入的课文、批量导入。
+/// 从网络目录下载的任务在这里能看到同样的几步：正在下载 → 已下载 → 识别 → 导入，每一步都有对应的操作
 struct PdfImportView: View {
     @EnvironmentObject var store: LocalStore
+    /// 下载中的任务的实时进度
+    @ObservedObject private var downloader = RemotePdfDownloader.shared
+
     /// 要打开的任务
     let taskId: String
     /// 返回添加篇目页（点返回、删除记录之后）
@@ -19,6 +23,8 @@ struct PdfImportView: View {
     /// 正在展开预览正文的课文
     @State private var expandedId: String? = nil
     @State private var confirmDelete: Bool = false
+    @State private var alertMsg: String = ""
+    @State private var showAlert: Bool = false
 
     private var task: PdfImportTask? {
         store.snapshot.pdfImports.first { $0.id == taskId }
@@ -54,11 +60,17 @@ struct PdfImportView: View {
         .alert("删除这条记录", isPresented: $confirmDelete) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
-                store.deletePdfImportTask(taskId)
+                // 还在下载的会先停掉下载
+                RemoteCatalogRepository.shared.deleteTask(taskId: taskId, store: store)
                 onBack()
             }
         } message: {
-            Text("已经识别出的文字会一起删掉，之后需要重新选择这份 PDF。")
+            Text(deleteMessage)
+        }
+        .alert("提示", isPresented: $showAlert) {
+            Button("好的", role: .cancel) {}
+        } message: {
+            Text(alertMsg)
         }
     }
 
@@ -95,45 +107,174 @@ struct PdfImportView: View {
 
     // MARK: 状态卡
 
+    /// 按任务处在哪一步显示：下载中 / 已下载 / 下载失败 / PDF 不在了 / 识别失败 / 识别中 / 已找到或已导入
     private func statusCard(_ task: PdfImportTask) -> some View {
-        ArcoCard(bgColor: Arco.primaryLight) {
-            if task.status == "failed" {
-                Text("识别没有完成")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(Arco.primary)
-                Text(task.error.isEmpty ? "请再试一次，或者换一份 PDF。" : task.error)
-                    .font(.system(size: 14))
-                    .lineSpacing(6)
-                    .foregroundColor(Arco.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) {
-                    Button("再试一次") { PdfImportQueue.shared.retry(taskId: task.id) }
-                        .buttonStyle(RcSecondaryButtonStyle())
-                    Button("删除记录") { confirmDelete = true }
-                        .buttonStyle(RcSecondaryButtonStyle(color: Arco.danger, bg: Arco.dangerLight))
-                }
+        let fileExists = RemoteCatalogRepository.pdfFileExists(atPath: task.filePath)
+        let fromCatalog = !task.sourceUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return ArcoCard(bgColor: Arco.primaryLight) {
+            if task.status == "downloading" {
+                downloadingSection(task)
+            } else if task.status == "downloaded" {
+                downloadedSection(task)
+            } else if task.status == "download_failed" {
+                downloadFailedSection(task)
+            } else if task.status == "failed" && fromCatalog && !fileExists {
+                fileMissingSection(task)
+            } else if task.status == "failed" {
+                failedSection(task)
             } else if task.processing {
-                Text(processingTitle(task.status))
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(Arco.primary)
-                progressBar(task)
-                Text(task.stageLabel.isEmpty ? PdfImportEngine.taskStatusLabel(task) : task.stageLabel)
-                    .font(.system(size: 14))
-                    .foregroundColor(Arco.textPrimary)
-                Text("可以离开这个页面，识别会继续；回来就能看到找到的课文。")
-                    .font(.system(size: 13))
-                    .lineSpacing(5)
-                    .foregroundColor(Arco.textSecondary)
+                processingSection(task)
             } else {
-                let imported = task.lessons.filter { !$0.importedArticleId.isEmpty }.count
-                Text(task.status == "done" ? "已导入 \(imported) 篇课文" : "找到 \(task.lessons.count) 篇课文")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(Arco.primary)
-                Text(task.status == "done" ? "这些课文已经在「我的篇目」里了" : "勾选要导入的篇目，可以一次导入多篇")
-                    .font(.system(size: 13))
-                    .foregroundColor(Arco.textSecondary)
+                resultSection(task)
             }
         }
+    }
+
+    /// 正在从网络目录下载：进度按百分比；下载在后台进行
+    private func downloadingSection(_ task: PdfImportTask) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let percent = downloadPercent(task)
+            Text(percent > 0 ? "正在下载 \(percent)%" : "正在下载…")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(Arco.primary)
+            progressBar(task, fraction: percent > 0 ? CGFloat(percent) / 100 : nil)
+            Text(task.startAfterDownload
+                ? "下载完会自动开始识别课文，可以离开这个页面，也可以切到后台。"
+                : "下载在后台进行，完成后标记「已下载」，可以离开这个页面，也可以切到后台。")
+                .font(.system(size: 13))
+                .lineSpacing(5)
+                .foregroundColor(Arco.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            deleteButton("删除")
+        }
+    }
+
+    /// 已下载、还没识别：PDF 一直在本机，随时可以开始，也可以删除
+    private func downloadedSection(_ task: PdfImportTask) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("已下载，还没有识别课文")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(Arco.primary)
+            Text("PDF 已经保存在这台设备上，不用重新下载。识别整本文字、拆成一篇篇课文按页计费。")
+                .font(.system(size: 13))
+                .lineSpacing(5)
+                .foregroundColor(Arco.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button("识别课文") { beginRecognition(task) }
+                    .buttonStyle(RcSecondaryButtonStyle())
+                deleteButton("删除")
+            }
+        }
+    }
+
+    /// 下载失败：原因 + 重试下载 / 删除记录
+    private func downloadFailedSection(_ task: PdfImportTask) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("下载没有完成")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(Arco.primary)
+            Text(task.error.isEmpty ? "请再试一次。" : task.error)
+                .font(.system(size: 14))
+                .lineSpacing(6)
+                .foregroundColor(Arco.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button("重试下载") { redownload(task) }
+                    .buttonStyle(RcSecondaryButtonStyle())
+                deleteButton("删除记录")
+            }
+        }
+    }
+
+    /// 识别失败，而且 PDF 已经不在了：重新下载（下完自动接着识别）/ 删除记录
+    private func fileMissingSection(_ task: PdfImportTask) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("PDF 文件不在了")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(Arco.primary)
+            Text(task.error.isEmpty ? "PDF 不在这台设备上了（可能被系统清理了）。" : task.error)
+                .font(.system(size: 14))
+                .lineSpacing(6)
+                .foregroundColor(Arco.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("重新下载后会自动接着识别" + (task.pages.isEmpty ? "。" : "，已经识别过文字的部分不用重做。"))
+                .font(.system(size: 13))
+                .lineSpacing(5)
+                .foregroundColor(Arco.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button("重新下载") { redownload(task) }
+                    .buttonStyle(RcSecondaryButtonStyle())
+                deleteButton("删除记录")
+            }
+        }
+    }
+
+    /// 识别失败（PDF 还在本机，或本机选的文件）：再试一次 / 删除记录
+    private func failedSection(_ task: PdfImportTask) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("识别没有完成")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(Arco.primary)
+            Text(task.error.isEmpty ? "请再试一次，或者换一份 PDF。" : task.error)
+                .font(.system(size: 14))
+                .lineSpacing(6)
+                .foregroundColor(Arco.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button("再试一次") { PdfImportQueue.shared.retry(taskId: task.id) }
+                    .buttonStyle(RcSecondaryButtonStyle())
+                deleteButton("删除记录")
+            }
+        }
+    }
+
+    /// 识别中：阶段文案 + 进度条
+    private func processingSection(_ task: PdfImportTask) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(processingTitle(task.status))
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(Arco.primary)
+            let fraction: CGFloat? = (task.status == "splitting" && task.progressTotal > 0)
+                ? CGFloat(min(max(task.progressCurrent, 0), task.progressTotal)) / CGFloat(task.progressTotal)
+                : nil
+            progressBar(task, fraction: fraction)
+            Text(task.stageLabel.isEmpty ? PdfImportEngine.taskStatusLabel(task) : task.stageLabel)
+                .font(.system(size: 14))
+                .foregroundColor(Arco.textPrimary)
+            Text("可以离开这个页面，识别会继续；回来就能看到找到的课文。")
+                .font(.system(size: 13))
+                .lineSpacing(5)
+                .foregroundColor(Arco.textSecondary)
+        }
+    }
+
+    /// 找到课文 / 已导入
+    private func resultSection(_ task: PdfImportTask) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let imported = task.lessons.filter { !$0.importedArticleId.isEmpty }.count
+            Text(task.status == "done" ? "已导入 \(imported) 篇课文" : "找到 \(task.lessons.count) 篇课文")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(Arco.primary)
+            Text(task.status == "done" ? "这些课文已经在「我的篇目」里了" : "勾选要导入的篇目，可以一次导入多篇")
+                .font(.system(size: 13))
+                .foregroundColor(Arco.textSecondary)
+        }
+    }
+
+    /// 删除这条记录（连同本机文件）。识别进行中的不给出这个入口
+    private func deleteButton(_ title: String) -> some View {
+        Button(title) { confirmDelete = true }
+            .buttonStyle(RcSecondaryButtonStyle(color: Arco.danger, bg: Arco.dangerLight))
+    }
+
+    private var deleteMessage: String {
+        let fromCatalog = !(task?.sourceUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if fromCatalog {
+            return "PDF 和已经识别出的文字会一起删掉，之后可以到「网络目录」里重新下载。"
+        }
+        return "已经识别出的文字会一起删掉，之后需要重新选择这份 PDF。"
     }
 
     private func processingTitle(_ status: String) -> String {
@@ -145,27 +286,61 @@ struct PdfImportView: View {
         }
     }
 
-    /// 拆分阶段按「当前块 / 总块数」显示进度条；其余阶段是不定长度的转圈
-    @ViewBuilder
-    private func progressBar(_ task: PdfImportTask) -> some View {
-        if task.status == "splitting", task.progressTotal > 0 {
-            GeometryReader { geo in
-                let fraction = CGFloat(min(max(task.progressCurrent, 0), task.progressTotal)) / CGFloat(task.progressTotal)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Arco.primary.opacity(0.18))
-                    Capsule()
-                        .fill(Arco.primary)
-                        .frame(width: max(6, geo.size.width * fraction))
+    /// 下载的百分比：优先用内存里的实时值（每 1% 更新），没有时用落盘的（每 5% 一档）；服务器没给总长度时是 0
+    private func downloadPercent(_ task: PdfImportTask) -> Int {
+        max(downloader.liveProgress[task.id]?.percent ?? task.progressCurrent, 0)
+    }
+
+    /// 进度条：给了 fraction 画确定长度；否则（长度未知、拆分以外的阶段）是不定长度的转圈
+    private func progressBar(_ task: PdfImportTask, fraction: CGFloat?) -> some View {
+        return Group {
+            if let fraction = fraction {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Arco.primary.opacity(0.18))
+                        Capsule()
+                            .fill(Arco.primary)
+                            .frame(width: max(6, geo.size.width * min(max(fraction, 0), 1)))
+                    }
                 }
+                .frame(height: 6)
+                .animation(.easeInOut(duration: 0.3), value: fraction)
+                .accessibilityLabel(task.status == "downloading" ? "下载进度" : "拆分进度")
+                .accessibilityValue(task.status == "downloading" ? "\(downloadPercent(task))%" : "\(task.progressCurrent)/\(task.progressTotal)")
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
             }
-            .frame(height: 6)
-            .animation(.easeInOut(duration: 0.3), value: task.progressCurrent)
-            .accessibilityLabel("拆分进度")
-            .accessibilityValue("\(task.progressCurrent)/\(task.progressTotal)")
-        } else {
-            ProgressView()
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+        }
+    }
+
+    // MARK: 下载相关的操作
+
+    /// 已下载的 PDF 开始识别；没填 API Key 时记录停在「已下载」，PDF 留在本机，填好后随时能开始
+    private func beginRecognition(_ task: PdfImportTask) {
+        if PdfImportQueue.shared.startRecognizing(taskId: task.id) { return }
+        let stillDownloaded = store.snapshot.pdfImports.contains { $0.id == task.id && $0.status == "downloaded" }
+        presentHint(after: 0.3, stillDownloaded
+            ? "请先在「家长中心」里填好识别服务的 API Key，再开始识别。PDF 已经下载好了，不用重新下载。"
+            : "这条任务的状态已经变了，请返回后重新打开。")
+    }
+
+    /// 下载失败后重试、PDF 不在了重新下载：复用同一条记录；之后识别失败的会自动接着识别
+    private func redownload(_ task: PdfImportTask) {
+        do {
+            try RemoteCatalogRepository.shared.redownload(taskId: task.id, store: store)
+        } catch {
+            presentHint(after: 0.3, RemoteCatalogRepository.describe(error))
+        }
+    }
+
+    /// 弹一条提示。等当前的对话框收起再弹，避免前一个还在收起时被系统忽略
+    private func presentHint(after delay: TimeInterval, _ message: String) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            alertMsg = message
+            showAlert = true
         }
     }
 

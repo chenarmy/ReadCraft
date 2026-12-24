@@ -234,8 +234,15 @@ final class PdfImportEngineTests: XCTestCase {
         XCTAssertEqual(PdfImportEngine.taskStatusLabel(task("done", imported: 1)), "已导入 1 篇")
         XCTAssertEqual(PdfImportEngine.taskStatusLabel(task("failed")), "识别失败")
         XCTAssertEqual(PdfImportEngine.taskStatusLabel(task("cancelled")), "已取消")
+        // v1.7：从网络目录下载的几步（与 Android 文案一致）
+        XCTAssertEqual(PdfImportEngine.taskStatusLabel(task("downloading")), "正在下载…")
+        XCTAssertEqual(PdfImportEngine.taskStatusLabel(task("downloading", current: 45, total: 100)), "正在下载 45%")
+        XCTAssertEqual(PdfImportEngine.taskStatusLabel(task("downloaded")), "已下载，还没有识别课文")
+        XCTAssertEqual(PdfImportEngine.taskStatusLabel(task("download_failed")), "下载失败")
+        // 认不出的状态退回阶段文案
+        XCTAssertEqual(PdfImportEngine.taskStatusLabel(task("mystery", total: 0)).isEmpty, true)
 
-        // 还在队列里的状态：排队、识别、拆分；导入中按「处理中」对待
+        // 还在队列里的状态：排队、识别、拆分；导入中按「处理中」对待；下载中不算在识别队列里，由后台下载负责
         XCTAssertTrue(task("pending").inProgress)
         XCTAssertTrue(task("ocr").inProgress)
         XCTAssertTrue(task("splitting").inProgress)
@@ -243,6 +250,11 @@ final class PdfImportEngineTests: XCTestCase {
         XCTAssertTrue(task("importing").processing)
         XCTAssertFalse(task("ready").processing)
         XCTAssertFalse(task("failed").processing)
+        XCTAssertFalse(task("downloading").inProgress)
+        XCTAssertFalse(task("downloading").processing)
+        XCTAssertTrue(task("downloading").isDownloading)
+        XCTAssertFalse(task("downloaded").isDownloading)
+        XCTAssertFalse(task("downloaded").processing)
     }
 
     // MARK: 数据兼容
@@ -281,6 +293,72 @@ final class PdfImportEngineTests: XCTestCase {
         XCTAssertEqual(sparse.updatedAt, 0)
         XCTAssertEqual(sparse.lessons.first?.selected, true)
         XCTAssertEqual(sparse.lessons.first?.importedArticleId, "art_1")
+        // v1.6.1 及更早的数据没有 sourceUrl / startAfterDownload：按空串 / false 处理
+        XCTAssertEqual(sparse.sourceUrl, "")
+        XCTAssertEqual(sparse.startAfterDownload, false)
+    }
+
+    func testPdfImportTaskDecodesDownloadFieldsAndToleratesOtherShapes() throws {
+        // Android 端写出的「下载中」的任务
+        let downloading = #"""
+        {"id":"pdf_9","fileName":"语文一年级上册.pdf","filePath":"/data/a.pdf","tag":"语文·一年级上册",
+         "sourceUrl":"https://raw.githubusercontent.com/o/r/main/a.pdf","startAfterDownload":true,"status":"downloading",
+         "progressCurrent":45,"progressTotal":100,"stageLabel":"正在下载…","error":"","createdAt":10,"updatedAt":20}
+        """#
+        let task = try JSONDecoder().decode(PdfImportTask.self, from: Data(downloading.utf8))
+        XCTAssertEqual(task.sourceUrl, "https://raw.githubusercontent.com/o/r/main/a.pdf")
+        XCTAssertEqual(task.startAfterDownload, true)
+        XCTAssertEqual(task.status, "downloading")
+        XCTAssertEqual(task.progressCurrent, 45)
+        XCTAssertEqual(task.progressTotal, 100)
+        XCTAssertEqual(task.isDownloading, true)
+
+        // 旧数据里没有这两个字段
+        let legacy = #"{"id":"pdf_1","status":"downloaded","sourceUrl":"https://example.com/a.pdf"}"#
+        let decodedLegacy = try JSONDecoder().decode(PdfImportTask.self, from: Data(legacy.utf8))
+        XCTAssertEqual(decodedLegacy.sourceUrl, "https://example.com/a.pdf")
+        XCTAssertEqual(decodedLegacy.startAfterDownload, false)
+
+        // 字段是 null，或者其他端写成了 1 / 0：也不能让解码失败（整份数据读不出来等于全丢）
+        for (json, expected) in [
+            (#""startAfterDownload":null"#, false),
+            (#""startAfterDownload":1"#, true),
+            (#""startAfterDownload":0"#, false),
+            (#""sourceUrl":null"#, false)
+        ] {
+            let text = #"{"id":"pdf_2",\#(json)}"#
+            let decoded = try JSONDecoder().decode(PdfImportTask.self, from: Data(text.utf8))
+            XCTAssertEqual(decoded.startAfterDownload, expected, json)
+            if json.hasPrefix(#""sourceUrl""#) {
+                XCTAssertEqual(decoded.sourceUrl, "")
+            }
+        }
+    }
+
+    func testPdfImportTaskRoundTripsDownloadFields() throws {
+        let task = PdfImportTask(
+            id: "pdf_4",
+            fileName: "教材.pdf",
+            filePath: "/tmp/教材.pdf",
+            tag: "PDF导入",
+            sourceUrl: "https://example.com/a.pdf",
+            startAfterDownload: true,
+            status: "downloading",
+            progressCurrent: 45,
+            progressTotal: 100,
+            stageLabel: "正在下载…",
+            createdAt: 100,
+            updatedAt: 200
+        )
+        let data = try JSONEncoder().encode(task)
+        let text = String(data: data, encoding: .utf8) ?? ""
+        // 字段名与 Android 一致（sourceUrl / startAfterDownload）
+        XCTAssertTrue(text.contains(#""sourceUrl":"https://example.com/a.pdf""#))
+        XCTAssertTrue(text.contains(#""startAfterDownload":true"#))
+        let decoded = try JSONDecoder().decode(PdfImportTask.self, from: data)
+        XCTAssertEqual(decoded, task)
+        XCTAssertEqual(decoded.sourceUrl, "https://example.com/a.pdf")
+        XCTAssertEqual(decoded.startAfterDownload, true)
     }
 
     func testPdfImportTaskRoundTripsThroughJson() throws {

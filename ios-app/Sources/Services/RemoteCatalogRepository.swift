@@ -12,9 +12,27 @@ enum RemoteCatalogError: LocalizedError {
 }
 
 /**
- * 读取用户添加的网络目录，并把选中的 PDF 下载到本机。
+ * 一次下载为什么失败：给家长看的原因，以及要不要自动重试。
+ * 网络错误、超时、5xx、429 自动重试（最多再试 2 次）；4xx、空文件、超过 100 MB 不重试。与 Android 端一致。
+ */
+struct RemoteDownloadFailure: Equatable {
+    let message: String
+    let retryable: Bool
+
+    static let network = RemoteDownloadFailure(message: "下载失败：网络连接中断，请检查网络后再试。", retryable: true)
+    static let emptyFile = RemoteDownloadFailure(message: "下载到的文件是空的，请换一个试试。", retryable: false)
+    static let tooLarge = RemoteDownloadFailure(message: "这个 PDF 超过 100 MB，识别服务一次处理不了，请换一份更小的。", retryable: false)
+    /// 下载好了却没能放进 App 的目录（比如存储空间不够）
+    static let notSaved = RemoteDownloadFailure(message: "下载的文件没能保存下来，请稍后再试。", retryable: false)
+    /// 下载任务没带错误地结束，文件却没交到我们手里
+    static let incomplete = RemoteDownloadFailure(message: "下载没有完成，请稍后再试。", retryable: false)
+}
+
+/**
+ * 读取用户添加的网络目录，并把选中的 PDF 交给后台下载。
  * 地址不合法、网络失败、GitHub 限流都转成给家长看的提示。
  * 目录和文件都由第三方提供，App 不内置任何教材目录。
+ * 下载本身在 RemotePdfDownloader（后台 URLSession）里做；这里只负责记录：开始下载（建记录）、重新下载（复用记录）、删除。
  */
 final class RemoteCatalogRepository: @unchecked Sendable {
     static let shared = RemoteCatalogRepository()
@@ -28,23 +46,12 @@ final class RemoteCatalogRepository: @unchecked Sendable {
 
     /// 拉目录用的会话
     private let listingSession: URLSession
-    /// 下载用的会话：带代理，才能收到进度
-    private let downloadObserver: DownloadObserver
-    private let downloadSession: URLSession
 
     private init() {
         let listingConfig = URLSessionConfiguration.default
         listingConfig.timeoutIntervalForRequest = 30
         listingConfig.timeoutIntervalForResource = 60
         self.listingSession = URLSession(configuration: listingConfig)
-
-        let observer = DownloadObserver()
-        self.downloadObserver = observer
-        let downloadConfig = URLSessionConfiguration.default
-        downloadConfig.timeoutIntervalForRequest = 60
-        // 整份文件最多下 30 分钟（每 60 秒内必须有数据进来）
-        downloadConfig.timeoutIntervalForResource = 1800
-        self.downloadSession = URLSession(configuration: downloadConfig, delegate: observer, delegateQueue: nil)
     }
 
     /**
@@ -90,37 +97,107 @@ final class RemoteCatalogRepository: @unchecked Sendable {
         return RemoteCatalogListing(title: fallback, sourceUrl: listing.sourceUrl, items: listing.items)
     }
 
+    // MARK: - 下载：记录先落地，再联网（联网、重试、文件搬动都在 RemotePdfDownloader）
+
     /**
-     * 下载 PDF 到临时文件，返回临时文件地址（调用方用完后删掉）。
-     * onProgress 在后台线程回调：(已下载字节数, 总字节数)，总长未知时总字节数为 -1。
-     * 下载一旦开始就跑完，不响应 Task 取消：界面已经说明可以离开页面，离开后下载照常完成。
+     * 从目录里下载一份 PDF：先写一条「下载中」的任务（带下载地址、保存路径、是否下载后自动识别），再交给后台下载。
+     * startAfterDownload 为 true（用户点的「下载并识别」）时，下载完自动开始识别。
+     * 这份 PDF 已经有记录时复用它，不另建：下载失败过、识别失败后文件不在了的接着用那一条；
+     * 已经在这台设备上、或正在下载的不再下载，直接把那条记录返回。
+     * 目录里已知大小超过 100 MB 的当场拒绝，不建记录。
      */
-    func download(_ rawUrl: String, onProgress: (@Sendable (Int64, Int64) -> Void)? = nil) async throws -> URL {
-        guard let url = Self.url(from: rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = url.host, !host.isEmpty else {
+    @MainActor
+    func startDownload(item: RemoteCatalogItem, startAfterDownload: Bool, store: LocalStore) throws -> PdfImportTask {
+        let address = item.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.downloadUrl(from: address) != nil else {
             throw RemoteCatalogError.message("下载地址不对，这个文件不是有效的 http(s) 地址。")
         }
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.setValue("ReadCraft", forHTTPHeaderField: "User-Agent")
-
-        // 收尾的闭包会在任务结束时才被调用：只捕获局部常量，不捕获 self
-        let session = downloadSession
-        let observer = downloadObserver
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
-            // 每次下载一个标记，记在 taskDescription 里；进度回调按它登记和查找
-            let token = UUID().uuidString
-            let task = session.downloadTask(with: request) { location, response, error in
-                observer.removeProgressHandler(token: token)
-                continuation.resume(with: Self.finishDownload(location: location, response: response, error: error))
-            }
-            task.taskDescription = token
-            if let onProgress = onProgress {
-                observer.setProgressHandler(token: token, handler: onProgress)
-            }
-            task.resume()
+        if item.size > Self.maxPdfBytes {
+            throw RemoteCatalogError.message(RemoteDownloadFailure.tooLarge.message)
         }
+        if let existing = RemoteCatalogEngine.findItemTask(tasks: store.snapshot.pdfImports, item: item) {
+            let state = RemoteCatalogEngine.itemState(task: existing, fileExists: Self.pdfFileExists(atPath: existing.filePath))
+            switch state {
+            case .downloadFailed, .fileMissing:
+                return try redownload(record: existing, store: store, startAfterDownload: startAfterDownload || existing.startAfterDownload)
+            case .downloading:
+                // 正在下载：不重复建；内存里已经没有这项下载的（比如被系统结束后刚恢复）就补上
+                Self.launch(task: existing)
+                return existing
+            default:
+                // 已经在这台设备上：不再下载
+                return existing
+            }
+        }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let taskId = Self.newTaskId(taken: store.snapshot.pdfImports.map { $0.id }, now: now)
+        let task = PdfImportTask(
+            id: taskId,
+            fileName: item.name.isEmpty ? "教材.pdf" : item.name,
+            filePath: Self.pdfPath(in: store.pdfImportDir, taskId: taskId),
+            tag: RemoteCatalogEngine.tagFor(fileName: item.name),
+            sourceUrl: address,
+            startAfterDownload: startAfterDownload,
+            status: "downloading",
+            progressCurrent: 0,
+            progressTotal: 100,
+            stageLabel: "正在下载…",
+            createdAt: now,
+            updatedAt: now
+        )
+        store.upsertPdfImportTask(task)
+        Self.launch(task)
+        return task
+    }
+
+    /**
+     * 重新下载一条已有的任务（下载失败后重试、识别失败后 PDF 不在了），复用同一条记录。
+     * 之前已经开始过识别的（识别失败），下完自动接着识别；「下载并识别」的下载失败后重试也一样。
+     */
+    @MainActor
+    @discardableResult
+    func redownload(taskId: String, store: LocalStore) throws -> PdfImportTask {
+        guard let record = store.snapshot.pdfImports.first(where: { $0.id == taskId }) else {
+            throw RemoteCatalogError.message("这条记录已经不在了。")
+        }
+        let recognitionStarted = ["failed", "pending", "ocr", "splitting"].contains(record.status)
+        return try redownload(record: record, store: store, startAfterDownload: record.startAfterDownload || recognitionStarted)
+    }
+
+    /// 删除一条任务和它的 PDF；还在下载的先停掉。识别进行中的记录，界面不给出删除入口
+    @MainActor
+    func deleteTask(taskId: String, store: LocalStore) {
+        RemotePdfDownloader.shared.cancel(taskId: taskId)
+        store.deletePdfImportTask(taskId)
+    }
+
+    /// 正在下载的记录不重复下载；没有可用下载地址的给出提示
+    @MainActor
+    private func redownload(record: PdfImportTask, store: LocalStore, startAfterDownload: Bool) throws -> PdfImportTask {
+        if record.status == "downloading" { return record }
+        guard let url = Self.downloadUrl(from: record.sourceUrl) else {
+            throw RemoteCatalogError.message("这条记录没有可用的下载地址，请删除后到网络目录里重新下载。")
+        }
+        var next = record
+        next.status = "downloading"
+        next.progressCurrent = 0
+        next.progressTotal = 100
+        next.stageLabel = "正在下载…"
+        next.error = ""
+        next.startAfterDownload = startAfterDownload
+        // 换过设备（恢复了备份）时记录里的路径可能已经不对：一律放回这台设备的 pdf_imports
+        next.filePath = Self.pdfPath(in: store.pdfImportDir, taskId: record.id)
+        next.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+        store.upsertPdfImportTask(next)
+        Self.launch(next, url: url)
+        return next
+    }
+
+    /// 把一条「下载中」的记录交给后台下载
+    private static func launch(_ task: PdfImportTask, url explicitUrl: URL? = nil) {
+        let url = explicitUrl ?? downloadUrl(from: task.sourceUrl)
+        guard let url = url else { return }
+        RemotePdfDownloader.shared.start(taskId: task.id, url: url, filePath: task.filePath)
     }
 
     // MARK: - 提示文案
@@ -143,6 +220,41 @@ final class RemoteCatalogRepository: @unchecked Sendable {
         case 500...599: return "目录服务暂时不可用，请稍后再试。"
         default: return "读取目录失败（\(code)），请检查地址。"
         }
+    }
+
+    /// 下载时服务器返回的状态码对应的提示（与 Android 端一致）
+    static func downloadErrorMessage(status code: Int) -> String {
+        switch code {
+        case 404: return "文件不存在（404），可能已经从目录里移走了。"
+        case 403: return "没有权限下载这个文件（403）。"
+        case 500...599: return "下载服务暂时不可用（\(code)），请稍后再试。"
+        default: return "下载失败（\(code)），请稍后再试。"
+        }
+    }
+
+    /// 状态码对应的失败：5xx 和 429 自动重试，其余 4xx 不重试
+    static func downloadFailure(status code: Int) -> RemoteDownloadFailure {
+        RemoteDownloadFailure(message: downloadErrorMessage(status: code), retryable: shouldRetry(status: code))
+    }
+
+    /// 服务器状态码要不要自动重试：5xx 和 429 重试，其余（4xx 等）不重试
+    static func shouldRetry(status code: Int) -> Bool {
+        code >= 500 || code == 429
+    }
+
+    /**
+     * 下载任务带着错误结束时的原因。网络错误、超时、被系统取消（比如用户手动划掉 App）都是 URLError：
+     * 统一成给家长看的话，并标成可以重试。地址本身不对的（ATS 拦下的明文 http、地址非法）不重试
+     */
+    static func downloadFailure(for error: Error?) -> RemoteDownloadFailure {
+        guard let error = error else { return .incomplete }
+        if let urlError = error as? URLError {
+            if urlError.code == .badURL || urlError.code == .unsupportedURL || urlError.code.rawValue == -1022 {
+                return RemoteDownloadFailure(message: networkMessage(urlError.code), retryable: false)
+            }
+            return .network
+        }
+        return RemoteDownloadFailure(message: describe(error), retryable: false)
     }
 
     /// GitHub 网页目录一律按 https 访问：GitHub 本身只提供 https；
@@ -168,10 +280,6 @@ final class RemoteCatalogRepository: @unchecked Sendable {
         }
         request.setValue("ReadCraft", forHTTPHeaderField: "User-Agent")
         return request
-    }
-
-    static func downloadErrorMessage(status code: Int) -> String {
-        "下载失败（\(code)），请稍后再试。"
     }
 
     /// 错误原因：优先用本模块给出的中文说明；系统的网络错误换成家长能看懂的话
@@ -217,98 +325,49 @@ final class RemoteCatalogRepository: @unchecked Sendable {
         return URL(string: encoded)
     }
 
-    /// 下载请求结束：网络错误原样抛出；状态码不对、文件是空的或太大都转成提示；合格的挪到约定位置
-    private static func finishDownload(location: URL?, response: URLResponse?, error: Error?) -> Result<URL, Error> {
-        if let error = error {
-            // 被取消的不算失败，界面不提示
-            if let urlError = error as? URLError, urlError.code == .cancelled {
-                return .failure(CancellationError())
-            }
-            return .failure(error)
-        }
-        guard let location = location else {
-            return .failure(RemoteCatalogError.message("下载没有完成，请稍后再试。"))
-        }
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            return .failure(RemoteCatalogError.message(downloadErrorMessage(status: http.statusCode)))
-        }
-        let size = DownloadObserver.fileSize(location.path)
-        if size <= 0 {
-            return .failure(RemoteCatalogError.message("下载到的文件是空的，请换一个试试。"))
-        }
-        if size > maxPdfBytes {
-            return .failure(RemoteCatalogError.message("这个 PDF 超过 100 MB，识别服务一次处理不了，请换一份更小的。"))
-        }
-        let destination = newTempFileUrl()
-        do {
-            try? FileManager.default.removeItem(at: destination)
-            try FileManager.default.moveItem(at: location, to: destination)
-            return .success(destination)
-        } catch {
-            return .failure(RemoteCatalogError.message("下载的文件没能保存下来，请稍后再试。"))
-        }
+    /// 可以下载的地址：只认 http(s)，而且要有主机名；不合法返回 nil
+    static func downloadUrl(from raw: String) -> URL? {
+        guard let url = url(from: raw.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        guard let host = url.host, !host.isEmpty else { return nil }
+        return url
     }
 
-    private static func newTempFileUrl() -> URL {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("remote_catalog_\(Int64(Date().timeIntervalSince1970 * 1000)).pdf")
-    }
-}
-
-/// 下载进度回调（后台线程）：(已下载字节数, 总字节数)，总长未知时总字节数为 -1
-private typealias ProgressHandler = @Sendable (Int64, Int64) -> Void
-
-/**
- * 下载会话的代理：只负责把进度转给对应的下载（按 taskDescription 里登记的标记查找）。
- * 下载的收尾走的是每个任务自己的 completionHandler，这里不参与。
- */
-private final class DownloadObserver: NSObject, URLSessionDownloadDelegate {
-    private let lock = NSLock()
-    private var progressHandlers: [String: ProgressHandler] = [:]
-
-    func setProgressHandler(token: String, handler: @escaping ProgressHandler) {
-        lock.lock()
-        defer { lock.unlock() }
-        progressHandlers[token] = handler
+    /// 任务的 PDF 在这台设备上的位置：与从「文档」选 PDF 建的任务是同一套约定（<pdf_imports>/<任务 id>.pdf）
+    static func pdfPath(in directory: URL, taskId: String) -> String {
+        directory.appendingPathComponent("\(taskId).pdf").path
     }
 
-    func removeProgressHandler(token: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        progressHandlers[token] = nil
+    /// 只凭任务 id 算出的保存位置。App 被系统因为下载事件唤醒时，事件可能先于本地数据到达，
+    /// 这时也要能把文件放到正确的位置，之后接入本地数据时按「文件已经完整存在」补上标记
+    static func canonicalPdfPath(taskId: String) -> String {
+        let fm = FileManager.default
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.temporaryDirectory
+        return pdfPath(in: support.appendingPathComponent("pdf_imports", isDirectory: true), taskId: taskId)
     }
 
-    private func progressHandler(token: String) -> ProgressHandler? {
-        lock.lock()
-        defer { lock.unlock() }
-        return progressHandlers[token]
+    /// 任务的 PDF 还在不在（存在且不是空的）
+    static func pdfFileExists(atPath path: String) -> Bool {
+        pdfFileSize(atPath: path) > 0
     }
 
-    static func fileSize(_ path: String) -> Int64 {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+    /// 文件的字节数；不存在或读不出来为 0
+    static func pdfFileSize(atPath path: String) -> Int64 {
+        guard !path.isEmpty,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: path),
               let size = attrs[.size] as? NSNumber else { return 0 }
         return size.int64Value
     }
 
-    // MARK: URLSessionDownloadDelegate
-
-    /// 进度回调；收尾用的是每个任务自己的 completionHandler，不走这个方法
-    func urlSession(
-        _ session: URLSession,
-        downloadTask: URLSessionDownloadTask,
-        didFinishDownloadingTo location: URL
-    ) {
-        // 使用 completionHandler 的下载任务不会走到这里；留空实现以满足协议要求
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        downloadTask: URLSessionDownloadTask,
-        didWriteData bytesWritten: Int64,
-        totalBytesWritten: Int64,
-        totalBytesExpectedToWrite: Int64
-    ) {
-        guard let token = downloadTask.taskDescription else { return }
-        progressHandler(token: token)?(totalBytesWritten, totalBytesExpectedToWrite)
+    /// 新任务的 id：pdf_<毫秒时间戳>；同一毫秒里已经有任务用过的话顺延 1 毫秒，保证不重复
+    static func newTaskId(taken: [String], now: Int64) -> String {
+        var stamp = now
+        var id = "pdf_\(stamp)"
+        while taken.contains(id) {
+            stamp += 1
+            id = "pdf_\(stamp)"
+        }
+        return id
     }
 }

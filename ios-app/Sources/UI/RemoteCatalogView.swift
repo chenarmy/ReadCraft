@@ -3,16 +3,31 @@ import SwiftUI
 /// 在添加篇目页的导航栈里打开「网络目录」的路由
 struct RemoteCatalogRoute: Hashable {}
 
+/// 目录里一项对应的任务、处在哪一步、下载到百分之几（每次按当前数据现算，见 RemoteCatalogView.itemInfo）
+private struct RemoteCatalogItemInfo {
+    let task: PdfImportTask?
+    let state: RemoteCatalogEngine.ItemState
+    let percent: Int
+    /// 下载已经开始收到数据（算不出百分比时也据此显示「下载中…」）
+    let started: Bool
+}
+
 /**
- * 网络目录：用户自己添加 GitHub 目录或 JSON 索引，挑教材 PDF 下载后直接进入识别课文流程。
- * 目录列表不保存，每次进入时请求；下载到临时文件后交给 PdfImportQueue 建识别任务，再打开任务详情页。
+ * 网络目录：用户自己添加 GitHub 目录或 JSON 索引，挑教材 PDF 下载到本机，再识别成课文。
+ * 目录列表不保存，每次进入时请求。
+ * 下载在后台进行（RemotePdfDownloader）：离开页面、切到后台都不停；下载过一次就标记「已下载」，
+ * 以后不用重复下载，随时可以识别。选了「下载并识别」且这一页在前台时，下载完自动打开任务详情。
  * App 不内置任何教材目录，目录地址只保存在这台设备上；界面文案与 Android 端一致。
  */
 struct RemoteCatalogView: View {
     @EnvironmentObject var store: LocalStore
+    @Environment(\.scenePhase) private var scenePhase
+    /// 下载中的任务的实时进度（内存里每 1% 更新；落盘的进度每 5% 一档）
+    @ObservedObject private var downloader = RemotePdfDownloader.shared
+
     /// 退出网络目录，回到添加篇目页
     let onBack: () -> Void
-    /// 下载完、识别任务建好后打开任务详情
+    /// 打开任务详情
     let onOpenPdfImport: (String) -> Void
 
     /// 正在浏览的目录；nil 表示停在目录列表
@@ -28,16 +43,15 @@ struct RemoteCatalogView: View {
     @State private var showAdd: Bool = false
     @State private var showDeleteConfirm: Bool = false
     @State private var deleteTarget: RemoteCatalogSource? = nil
-    /// 点了 PDF、等待确认「下载并识别」的那一项
-    @State private var confirmItem: RemoteCatalogItem? = nil
-    @State private var showConfirm: Bool = false
+    /// 点了 PDF、等待确认的那一项，以及给它的对话框标题（按点的时候处在哪一步决定）
+    @State private var dialogItem: RemoteCatalogItem? = nil
+    @State private var dialogTitle: String = ""
+    @State private var showDialog: Bool = false
 
-    /// 正在下载的那一项；同一时间只下载一份
-    @State private var downloading: RemoteCatalogItem? = nil
-    /// 下载进度 0...100；总长度未知时为 -1，只转圈
-    @State private var progress: Int = -1
     /// 这一页是否还在屏幕上：离开后下载完成不再自动跳转（下载和识别任务照常进行）
     @State private var isOnScreen: Bool = false
+    /// 上一次看到的各任务状态：用来发现「刚刚下载完」的任务
+    @State private var seenStatuses: [String: String] = [:]
 
     @State private var alertMsg: String = ""
     @State private var showAlert: Bool = false
@@ -50,9 +64,7 @@ struct RemoteCatalogView: View {
                 if !error.isEmpty {
                     errorCard
                 }
-                if let item = downloading {
-                    downloadCard(item)
-                }
+                downloadCards
                 content
             }
             .padding(.horizontal, 16)
@@ -79,7 +91,7 @@ struct RemoteCatalogView: View {
             }
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button { showAdd = true } label: {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 4) {
                         Image(systemName: "plus")
                         Text("添加目录")
                     }
@@ -91,11 +103,11 @@ struct RemoteCatalogView: View {
         .sheet(isPresented: $showAdd) {
             AddRemoteCatalogSheet(onAdded: openAdded)
         }
-        .alert("下载并识别", isPresented: $showConfirm, presenting: confirmItem) { item in
-            Button("取消", role: .cancel) {}
-            Button("下载并识别") { startDownload(item) }
+        // 点了一份 PDF：没下载过的是「下载教材」，其余按处在哪一步给出识别 / 查看 / 重试 / 重新下载 / 删除
+        .alert(dialogTitle, isPresented: $showDialog, presenting: dialogItem) { item in
+            dialogButtons(for: item)
         } message: { item in
-            Text(confirmMessage(item))
+            Text(dialogMessage(for: item))
         }
         .alert("提示", isPresented: $showAlert) {
             Button("好的", role: .cancel) {}
@@ -110,8 +122,12 @@ struct RemoteCatalogView: View {
         } message: { _ in
             Text("只删除这台设备上保存的目录地址，已经下载并识别的课文不受影响。")
         }
-        .onAppear { isOnScreen = true }
+        .onAppear {
+            isOnScreen = true
+            seenStatuses = currentStatuses()
+        }
         .onDisappear { isOnScreen = false }
+        .onChange(of: store.snapshot.pdfImports) { _ in openDetailIfJustDownloaded() }
     }
 
     // MARK: 内容
@@ -142,7 +158,7 @@ struct RemoteCatalogView: View {
             Text("从目录里挑教材")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundColor(Arco.textPrimary)
-            Text("可以添加 GitHub 仓库目录，或一个列出 PDF 的 JSON 索引。点一本教材下载后，会自动识别成一篇篇课文。目录只保存在这台设备上。")
+            Text("可以添加 GitHub 仓库目录，或一个列出 PDF 的 JSON 索引。点一本教材下载，下载过一次就会标记「已下载」，以后不用重复下载，随时可以识别成一篇篇课文。目录只保存在这台设备上。")
                 .font(.system(size: 13))
                 .lineSpacing(5)
                 .foregroundColor(Arco.textSecondary)
@@ -194,24 +210,49 @@ struct RemoteCatalogView: View {
         }
     }
 
-    private func downloadCard(_ item: RemoteCatalogItem) -> some View {
-        ArcoCard(bgColor: Arco.primaryLight) {
-            Text("正在下载\(RcText.bookTitle(item.name))…" + (progress >= 0 ? " \(progress)%" : ""))
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(Arco.primary)
-                .fixedSize(horizontal: false, vertical: true)
-            if progress >= 0 {
-                DownloadProgressBar(fraction: CGFloat(progress) / 100)
-            } else {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+    /// 正在进行的下载（不管在哪个目录里点的）：文件名和百分比；下载在后台进行，离开这个页面也不停。点开看任务详情
+    @ViewBuilder
+    private var downloadCards: some View {
+        ForEach(store.snapshot.pdfImports.filter { $0.status == "downloading" }) { task in
+            downloadCard(task)
+        }
+    }
+
+    private func downloadCard(_ task: PdfImportTask) -> some View {
+        let live = downloader.liveProgress[task.id]
+        let percent = max(live?.percent ?? task.progressCurrent, 0)
+        // 已经在收数据、但服务器没给总长度：画不出进度条，用转圈
+        let indeterminate = percent == 0 && (live?.bytesWritten ?? 0) > 0
+        return ArcoCard(bgColor: Arco.primaryLight) {
+            Button {
+                onOpenPdfImport(task.id)
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("正在下载\(RcText.bookTitle(task.fileName))…" + (percent > 0 ? " \(percent)%" : ""))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Arco.primary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if indeterminate {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    } else {
+                        DownloadProgressBar(fraction: CGFloat(percent) / 100)
+                    }
+                    Text(task.startAfterDownload
+                        ? "下载完会自动开始识别课文，可以离开这个页面。"
+                        : "下载在后台进行，完成后标记「已下载」，可以离开这个页面。")
+                        .font(.system(size: 13))
+                        .lineSpacing(4)
+                        .foregroundColor(Arco.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, minHeight: Arco.minTapSize, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            Text("下载完会自动开始识别课文，可以离开这个页面。")
-                .font(.system(size: 13))
-                .lineSpacing(4)
-                .foregroundColor(Arco.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            .buttonStyle(.plain)
+            .accessibilityLabel("正在下载\(task.fileName)")
         }
     }
 
@@ -266,17 +307,29 @@ struct RemoteCatalogView: View {
         }
     }
 
-    /// 当前这一层：面包屑、子目录、PDF 文件
+    /// 当前这一层：面包屑（右侧是「已下载 N/M」）、子目录、PDF 文件
     @ViewBuilder
     private func listingSection(_ listing: RemoteCatalogListing) -> some View {
-        Text(breadcrumb)
-            .font(.system(size: 12))
-            .foregroundColor(Arco.textMuted)
-            .lineLimit(2)
-            .truncationMode(.tail)
-            .padding(.horizontal, 4)
         let dirs = listing.items.filter { $0.kind == RemoteCatalogEngine.kindDir }.sorted { $0.name < $1.name }
         let pdfs = listing.items.filter { $0.kind == RemoteCatalogEngine.kindPdf }.sorted { $0.name < $1.name }
+        let downloaded = pdfs.filter { RemoteCatalogEngine.isDownloaded(itemInfo($0).state) }.count
+        HStack(alignment: .top, spacing: 8) {
+            Text(breadcrumb)
+                .font(.system(size: 12))
+                .foregroundColor(Arco.textMuted)
+                .lineLimit(2)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+            if downloaded > 0 {
+                Text("已下载 \(downloaded)/\(pdfs.count)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Arco.success)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(1)
+            }
+        }
+        .padding(.horizontal, 4)
         if dirs.isEmpty && pdfs.isEmpty {
             ArcoCard {
                 Text("这个目录里没有 PDF")
@@ -322,42 +375,73 @@ struct RemoteCatalogView: View {
         }
     }
 
-    /// 下载进行中时其他 PDF 暂时不能选，避免同时下两份
+    /// 一份 PDF：图标、文件名、第二行（大小和这一步的说明），右侧是标记（下载 / 下载中 45% / 已下载 / …）。
+    /// 可以同时下载多份，各自显示进度
     private func pdfRow(_ item: RemoteCatalogItem) -> some View {
-        let locked = downloading != nil
+        let task = RemoteCatalogEngine.findItemTask(tasks: store.snapshot.pdfImports, item: item)
+        let localBytes = task.map { RemoteCatalogRepository.pdfFileSize(atPath: $0.filePath) } ?? 0
+        let state = RemoteCatalogEngine.itemState(task: task, fileExists: localBytes > 0)
+        let live = task.flatMap { downloader.liveProgress[$0.id] }
+        let percent = max(live?.percent ?? (task?.progressCurrent ?? 0), 0)
+        let started = (live?.bytesWritten ?? 0) > 0
+        let presentation = RemoteCatalogEngine.itemPresentation(state: state, percent: percent, started: started)
+        let detail = RemoteCatalogEngine.itemDetail(
+            size: item.size, localBytes: localBytes, state: state, task: task, percent: percent, started: started
+        )
         return ArcoCard {
             Button {
-                confirmItem = item
-                showConfirm = true
+                openItem(item)
             } label: {
-                HStack(spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
                     Image(systemName: "doc.richtext")
                         .font(.system(size: 22))
                         .foregroundColor(Arco.primary)
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(item.name)
                             .font(.system(size: 15, weight: .medium))
                             .foregroundColor(Arco.textPrimary)
                             .lineLimit(1)
-                            .truncationMode(.middle)
-                        let size = RemoteCatalogEngine.displaySize(item.size)
-                        if !size.isEmpty {
-                            Text(size)
+                            .truncationMode(.tail)
+                        if !detail.isEmpty {
+                            Text(detail)
                                 .font(.system(size: 12))
-                                .foregroundColor(Arco.textMuted)
+                                .foregroundColor(state == .downloadFailed || state == .recognizeFailed ? Arco.danger : Arco.textMuted)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                                .truncationMode(.tail)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    Spacer(minLength: 0)
-                    Text("下载")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(Arco.primary)
+                    Spacer(minLength: 8)
+                    itemBadge(presentation)
                 }
                 .frame(minHeight: Arco.minTapSize)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(locked)
-            .opacity(locked ? 0.55 : 1)
+            .accessibilityLabel("\(item.name)，\(detail.isEmpty ? presentation.badge : detail)")
+        }
+    }
+
+    /// 右侧标记：不换行、不被压缩；文字多时留给它足够的宽度，文件名那一列用省略号
+    @ViewBuilder
+    private func itemBadge(_ presentation: RemoteCatalogEngine.ItemPresentation) -> some View {
+        switch presentation.badgeStyle {
+        case .plain:
+            Text(presentation.badge)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(Arco.primary)
+                .lineLimit(1)
+                .fixedSize()
+                .layoutPriority(1)
+        case .success:
+            ArcoTag(text: presentation.badge, bg: Arco.successLight, fg: Arco.success)
+                .fixedSize()
+                .layoutPriority(1)
+        case .danger:
+            ArcoTag(text: presentation.badge, bg: Arco.dangerLight, fg: Arco.danger)
+                .fixedSize()
+                .layoutPriority(1)
         }
     }
 
@@ -366,8 +450,18 @@ struct RemoteCatalogView: View {
         history.map { $0.title.isEmpty ? "目录" : $0.title }.joined(separator: " / ")
     }
 
-    private func confirmMessage(_ item: RemoteCatalogItem) -> String {
-        "\(RcText.bookTitle(item.name))\(RemoteCatalogEngine.displaySize(item.size))\n下载后会自动识别整本文字，再拆成一篇篇课文。识别文字按页计费。"
+    // MARK: 一项处在哪一步
+
+    /// 这一项对应的任务和它处在哪一步（按当前的数据现算）；百分比优先用内存里的实时值
+    private func itemInfo(_ item: RemoteCatalogItem) -> RemoteCatalogItemInfo {
+        let task = RemoteCatalogEngine.findItemTask(tasks: store.snapshot.pdfImports, item: item)
+        let state = RemoteCatalogEngine.itemState(
+            task: task,
+            fileExists: task.map { RemoteCatalogRepository.pdfFileExists(atPath: $0.filePath) } ?? false
+        )
+        let live = task.flatMap { downloader.liveProgress[$0.id] }
+        let percent = max(live?.percent ?? (task?.progressCurrent ?? 0), 0)
+        return RemoteCatalogItemInfo(task: task, state: state, percent: percent, started: (live?.bytesWritten ?? 0) > 0)
     }
 
     // MARK: 操作
@@ -434,7 +528,8 @@ struct RemoteCatalogView: View {
         error = ""
     }
 
-    /// 返回：正在读子目录时先停下这次读取；在子目录里退回上一层；退到最上层再回到目录列表；最后离开网络目录
+    /// 返回：正在读子目录时先停下这次读取；在子目录里退回上一层；退到最上层再回到目录列表；最后离开网络目录。
+    /// 下载在页面之外进行，离开不影响
     private func goBack() {
         if loading && !history.isEmpty {
             // 作废还在路上的请求，停在当前这一层
@@ -456,52 +551,151 @@ struct RemoteCatalogView: View {
         }
     }
 
-    /// 下载 → 复制进 App 目录并建识别任务 → 打开任务详情页
-    private func startDownload(_ item: RemoteCatalogItem) {
-        if store.snapshot.settings.deepseek.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            alertMsg = "请先在「家长中心」里填好识别服务的 API Key，再下载识别。"
-            showAlert = true
+    /// 点了一份 PDF：没下载过的弹「下载教材」；目录里已知超过 100 MB 的当场拒绝；其余按处在哪一步弹出对应的操作
+    private func openItem(_ item: RemoteCatalogItem) {
+        let info = itemInfo(item)
+        if info.state == .notDownloaded, item.size > RemoteCatalogRepository.maxPdfBytes {
+            showHint(RemoteDownloadFailure.tooLarge.message)
             return
         }
-        if item.size > RemoteCatalogRepository.maxPdfBytes {
-            alertMsg = "这个 PDF 超过 100 MB，识别服务一次处理不了，请换一份更小的。"
-            showAlert = true
+        dialogTitle = RemoteCatalogEngine.itemPresentation(state: info.state, percent: info.percent, started: info.started).dialogTitle
+        dialogItem = item
+        showDialog = true
+    }
+
+    @ViewBuilder
+    private func dialogButtons(for item: RemoteCatalogItem) -> some View {
+        let info = itemInfo(item)
+        Button("取消", role: .cancel) {}
+        ForEach(RemoteCatalogEngine.itemPresentation(state: info.state, percent: info.percent, started: info.started).actions, id: \.self) { action in
+            dialogButton(action, item: item, info: info)
+        }
+    }
+
+    @ViewBuilder
+    private func dialogButton(_ action: RemoteCatalogEngine.ItemPresentation.Action, item: RemoteCatalogItem, info: RemoteCatalogItemInfo) -> some View {
+        let task = info.task
+        switch action {
+        case .downloadOnly:
+            Button("仅下载") { beginDownload(item, startAfterDownload: false) }
+        case .downloadAndRecognize:
+            Button("下载并识别") { beginDownload(item, startAfterDownload: true) }
+        case .view:
+            Button("查看") {
+                if let task = task { onOpenPdfImport(task.id) }
+            }
+        case .startRecognize:
+            Button("识别课文") {
+                if let task = task { beginRecognition(task) }
+            }
+        case .retryRecognize:
+            // 用本机的 PDF，不重新下载；已经识别过文字的直接从拆课文接着做
+            Button("重试识别") {
+                if let task = task {
+                    PdfImportQueue.shared.retry(taskId: task.id)
+                    onOpenPdfImport(task.id)
+                }
+            }
+        case .redownload:
+            Button(info.state == .downloadFailed ? "重试下载" : "重新下载") {
+                if let task = task { redownload(task) }
+            }
+        case .delete:
+            Button("删除", role: .destructive) {
+                if let task = task { RemoteCatalogRepository.shared.deleteTask(taskId: task.id, store: store) }
+            }
+        }
+    }
+
+    /// 对话框里的说明
+    private func dialogMessage(for item: RemoteCatalogItem) -> String {
+        let info = itemInfo(item)
+        let task = info.task
+        let name = RcText.bookTitle(item.name)
+        let size = RemoteCatalogEngine.displaySize(item.size)
+        switch info.state {
+        case .notDownloaded:
+            return "\(name)\(size.isEmpty ? "" : " \(size)")\n下载在后台进行，完成后标记「已下载」，以后不用重复下载。\n「下载并识别」会在下载完自动识别整本文字，再拆成一篇篇课文（识别文字按页计费）。"
+        case .downloading:
+            return "\(name) 正在后台下载（\(info.percent)%），完成后会标记「已下载」。可以离开这个页面，也可以切到后台。"
+        case .downloaded:
+            return "\(name) 已经下载到这台设备，不用重复下载。\n接下来识别整本文字、拆成一篇篇课文（识别文字按页计费）。"
+        case .recognizing:
+            return "\(name) 正在识别课文，可以离开这个页面。"
+        case .recognized:
+            return "\(name) \(task.map { PdfImportEngine.taskStatusLabel($0) } ?? "")。"
+        case .recognizeFailed:
+            return "\(name) 识别没有完成：\(task?.error ?? "")\n重试会用本机已经下载好的 PDF，不会重新下载。"
+        case .downloadFailed:
+            return "\(name) 下载没有完成：\(task?.error ?? "")\n可以重试下载，或者删掉这条记录。"
+        case .fileMissing:
+            return "\(name) 的 PDF 不在这台设备上了（可能被系统清理了）。\n重新下载后会自动接着识别，不用重新找文件。"
+        }
+    }
+
+    /// 开始下载；目录里已知大小的先拦下超限的。「下载并识别」要先填好 API Key，没填时提示（仍可选「仅下载」）
+    private func beginDownload(_ item: RemoteCatalogItem, startAfterDownload: Bool) {
+        if startAfterDownload, store.snapshot.settings.deepseek.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            showHint("请先在「家长中心」里填好识别服务的 API Key，再下载识别。")
             return
         }
-        guard downloading == nil else { return }
-        downloading = item
-        progress = -1
-        // 非结构化的 Task 不随页面取消：离开这一页下载也照常跑完（文案里也是这么说的）
+        do {
+            try RemoteCatalogRepository.shared.startDownload(item: item, startAfterDownload: startAfterDownload, store: store)
+        } catch {
+            showHint(RemoteCatalogRepository.describe(error))
+        }
+    }
+
+    /// 已下载的 PDF 开始识别；文件一直在本机，没填 Key 时提示去填，不用重新下载
+    private func beginRecognition(_ task: PdfImportTask) {
+        if !PdfImportQueue.shared.startRecognizing(taskId: task.id),
+           store.snapshot.pdfImports.contains(where: { $0.id == task.id && $0.status == "downloaded" }) {
+            showHint("请先在「家长中心」里填好识别服务的 API Key，再开始识别。PDF 已经下载好了，不用重新下载。")
+            return
+        }
+        onOpenPdfImport(task.id)
+    }
+
+    /// 下载失败后重试、PDF 不在了重新下载：复用同一条记录
+    private func redownload(_ task: PdfImportTask) {
+        do {
+            try RemoteCatalogRepository.shared.redownload(taskId: task.id, store: store)
+        } catch {
+            showHint(RemoteCatalogRepository.describe(error))
+        }
+    }
+
+    /// 弹一条提示。等当前的对话框收起再弹，避免前一个还在收起时被系统忽略
+    private func showHint(_ message: String) {
         Task { @MainActor in
-            let fileURL: URL
-            do {
-                fileURL = try await RemoteCatalogRepository.shared.download(item.url) { done, total in
-                    let percent = total > 0 ? Int(min(max(done * 100 / total, 0), 100)) : -1
-                    DispatchQueue.main.async { progress = percent }
-                }
-            } catch {
-                downloading = nil
-                if !(error is CancellationError) {
-                    alertMsg = RemoteCatalogRepository.describe(error)
-                    showAlert = true
-                }
-                return
-            }
-            defer { try? FileManager.default.removeItem(at: fileURL) }
-            let task = await PdfImportQueue.shared.enqueuePdf(from: fileURL, fileName: item.name)
-            downloading = nil
-            progress = -1
-            guard let task = task else {
-                alertMsg = "读取下载的 PDF 失败，请换一份再试"
-                showAlert = true
-                return
-            }
-            // 已经离开这一页（比如返回了添加篇目页）就不再跳转：任务在添加篇目页的「PDF 识别任务」里能看到
-            if isOnScreen {
-                // 等确认弹窗收起再打开详情页，避免跳转被忽略
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            alertMsg = message
+            showAlert = true
+        }
+    }
+
+    // MARK: 下载完自动打开任务详情
+
+    private func currentStatuses() -> [String: String] {
+        Dictionary(store.snapshot.pdfImports.map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// 选了「下载并识别」、而且这一页正在前台：下载完自动打开任务详情
+    private func openDetailIfJustDownloaded() {
+        let previous = seenStatuses
+        seenStatuses = currentStatuses()
+        guard isOnScreen, scenePhase == .active else { return }
+        for task in store.snapshot.pdfImports {
+            guard previous[task.id] == "downloading", task.startAfterDownload,
+                  ["downloaded", "pending", "ocr", "splitting"].contains(task.status) else { continue }
+            let taskId = task.id
+            // 等对话框收起再打开详情页，避免跳转被忽略
+            Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 350_000_000)
-                onOpenPdfImport(task.id)
+                guard isOnScreen else { return }
+                onOpenPdfImport(taskId)
             }
+            break
         }
     }
 }

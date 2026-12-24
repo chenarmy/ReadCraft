@@ -220,6 +220,201 @@ enum RemoteCatalogEngine {
         PdfImportEngine.tagFromFileName(fileName)
     }
 
+    // MARK: - 下载与识别的每一步：下载过一次的 PDF 不再下载第二次
+    // 规则与 Android 端的 RemoteCatalogEngine 逐条对应（isSameRemoteFile / findItemTask / itemState / isDownloaded），
+    // 两边的测试断言相同。
+
+    /// GitHub 的文件下载地址：raw.githubusercontent.com/owner/repo/<分支或提交号>/路径
+    private static let githubRawPattern = "^https?://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)(?:/(.*))?$"
+
+    /// GitHub raw 地址拆出来的部分：path 已经去掉提交号、逐段解码
+    private struct GithubRawFile: Equatable {
+        let owner: String
+        let repo: String
+        let path: String
+        let pinnedByCommit: Bool
+    }
+
+    /**
+     * 两个地址是不是同一份远程文件。
+     * - 都是 GitHub raw 地址：只看仓库和路径。按提交号固定的地址（目录页面给的都是这种）去掉提交号再比；
+     *   另一边是分支名（接口或 JSON 索引给的）时，分支名只占一段，去掉这一段再比；
+     * - 其他地址：去掉 # 后面部分后完全相同才算同一个；任一为空则不是。
+     */
+    static func isSameRemoteFile(_ a: String, _ b: String) -> Bool {
+        let ua = a.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ub = b.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ua.isEmpty || ub.isEmpty { return false }
+        let fileA = githubRawFile(ua)
+        let fileB = githubRawFile(ub)
+        if let first = fileA, let second = fileB {
+            // 仓库相同（owner、repo 不分大小写）
+            if first.owner.caseInsensitiveCompare(second.owner) != .orderedSame { return false }
+            if first.repo.caseInsensitiveCompare(second.repo) != .orderedSame { return false }
+            if first.path == second.path { return true }
+            // 路径不同：只有一边带提交号时，去掉另一边的分支名再比
+            if first.pinnedByCommit == second.pinnedByCommit { return false }
+            let pinned = first.pinnedByCommit ? first : second
+            let branched = first.pinnedByCommit ? second : first
+            return textAfterFirstSlash(branched.path) == pinned.path
+        }
+        if fileA != nil || fileB != nil { return false }
+        return textBeforeHash(ua) == textBeforeHash(ub)
+    }
+
+    private static func githubRawFile(_ url: String) -> GithubRawFile? {
+        guard let groups = matchGroups(githubRawPattern, url), groups.count >= 3 else { return nil }
+        let rest = groups.count > 3 ? groups[3] : ""
+        let segments = rest.split(separator: "/").filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        // 接口或 JSON 索引给的地址第一段是分支名；目录页面给的按 40 位提交号固定
+        let pinned = segments.first.map { isCommitSha(String($0)) } ?? false
+        let pathSegments = pinned ? segments.dropFirst() : segments[...]
+        let path = pathSegments.map { decodePathSegment(String($0)) }.joined(separator: "/")
+        return GithubRawFile(owner: groups[1], repo: groups[2], path: path, pinnedByCommit: pinned)
+    }
+
+    /// 是不是 40 位提交号
+    private static func isCommitSha(_ text: String) -> Bool {
+        text.range(of: "^[0-9a-fA-F]{40}$", options: .regularExpression) != nil
+    }
+
+    /// 路径段做百分号解码；解码不了的原样用。地址里的 + 是字面的加号，不是空格，所以原样保留
+    private static func decodePathSegment(_ segment: String) -> String {
+        segment.removingPercentEncoding ?? segment
+    }
+
+    /**
+     * 目录里的这一项对应的识别任务（一份 PDF 一条，重新下载、重试都复用它），列表里新的在前：
+     * 先按下载地址找；旧版本建的任务（和本机选的文件）没记地址，找不到再按文件名找
+     */
+    static func findItemTask(tasks: [PdfImportTask], item: RemoteCatalogItem) -> PdfImportTask? {
+        let byUrl = tasks.first { task in
+            !task.sourceUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && isSameRemoteFile(task.sourceUrl, item.url)
+        }
+        if let byUrl = byUrl { return byUrl }
+        return tasks.first { task in
+            task.sourceUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && task.fileName == item.name
+        }
+    }
+
+    /** 目录里一项处在哪一步（与 Android 的 NOT_DOWNLOADED / DOWNLOADING / … 一一对应） */
+    enum ItemState: Equatable {
+        case notDownloaded
+        case downloading
+        case downloaded
+        case recognizing
+        case recognized
+        case recognizeFailed
+        case downloadFailed
+        case fileMissing
+    }
+
+    /**
+     * 一项现在处在哪一步。fileExists：任务的 PDF 还在不在（存在且不是空的）。
+     * 识别失败且 PDF 不在了、又有下载地址时是 fileMissing（要重新下载）；
+     * 本机选的文件没有下载地址，只能删除记录，按识别失败处理。
+     */
+    static func itemState(task: PdfImportTask?, fileExists: Bool) -> ItemState {
+        guard let task = task else { return .notDownloaded }
+        switch task.status {
+        case "downloading": return .downloading
+        case "download_failed": return .downloadFailed
+        case "failed" where !fileExists && !task.sourceUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            return .fileMissing
+        case "pending", "ocr", "splitting", "importing": return .recognizing
+        case "ready", "done": return .recognized
+        case "failed": return .recognizeFailed
+        default: return .downloaded
+        }
+    }
+
+    /// PDF 已经在这台设备上（之后识别的每一步都算已下载）；数「已下载 N/M」用
+    static func isDownloaded(_ state: ItemState) -> Bool {
+        [.downloaded, .recognizing, .recognized, .recognizeFailed].contains(state)
+    }
+
+    // MARK: - 目录列表的显示内容（纯逻辑，与 Android 端的 RemoteCatalogScreen 一致）
+
+    /// 目录列表里一项的显示内容与可做的操作
+    struct ItemPresentation: Equatable {
+        /// 右侧标记的样式：plain 是主色文字（与 Android 一致，不带底色）
+        enum BadgeStyle: Equatable { case plain, success, danger }
+        /// 点开后能做的操作（都不含「取消」）
+        enum Action: Hashable {
+            case downloadOnly, downloadAndRecognize, view, startRecognize, retryRecognize, redownload, delete
+        }
+        /// 右侧标记的文字
+        let badge: String
+        let badgeStyle: BadgeStyle
+        /// 点开后弹窗的标题
+        let dialogTitle: String
+        let actions: [Action]
+    }
+
+    /** 右侧标记、弹窗标题和操作。标记是自动的：没下载过「下载」→「下载中 45%」/「等待下载」→ 绿色「已下载」，失败是红色。
+     * started：已经开始收到数据。排队时（刚点下载、等着自动重试）是「等待下载」；已经开始了但还算不出百分比的
+     * （服务器没给总长度）是「下载中…」，免得整个下载过程都显示成在排队 */
+    static func itemPresentation(state: ItemState, percent: Int, started: Bool = false) -> ItemPresentation {
+        switch state {
+        case .notDownloaded:
+            return ItemPresentation(badge: "下载", badgeStyle: .plain, dialogTitle: "下载教材", actions: [.downloadOnly, .downloadAndRecognize])
+        case .downloading:
+            let badge = percent > 0 ? "下载中 \(percent)%" : (started ? "下载中…" : "等待下载")
+            return ItemPresentation(badge: badge, badgeStyle: .plain, dialogTitle: "正在下载", actions: [.view])
+        case .downloaded:
+            return ItemPresentation(badge: "已下载", badgeStyle: .success, dialogTitle: "已经下载过", actions: [.startRecognize])
+        case .recognizing:
+            return ItemPresentation(badge: "已下载", badgeStyle: .success, dialogTitle: "正在识别", actions: [.view])
+        case .recognized:
+            return ItemPresentation(badge: "已下载", badgeStyle: .success, dialogTitle: "已经识别过", actions: [.view])
+        case .recognizeFailed:
+            return ItemPresentation(badge: "已下载", badgeStyle: .success, dialogTitle: "识别没有完成", actions: [.retryRecognize])
+        case .downloadFailed:
+            return ItemPresentation(badge: "下载失败", badgeStyle: .danger, dialogTitle: "下载没有完成", actions: [.redownload, .delete])
+        case .fileMissing:
+            return ItemPresentation(badge: "需重新下载", badgeStyle: .danger, dialogTitle: "PDF 文件不在了", actions: [.redownload, .delete])
+        }
+    }
+
+    /**
+     * 列表每一行的第二行：大小 + 这一步的说明，用「 · 」连起来（没有的不显示）。
+     * 目录没给大小（size 为 0）、但已经下载过的，用本机文件的大小 localBytes
+     */
+    static func itemDetail(
+        size: Int64,
+        localBytes: Int64,
+        state: ItemState,
+        task: PdfImportTask?,
+        percent: Int,
+        started: Bool = false
+    ) -> String {
+        let bytes = size > 0 ? size : ((task != nil && state != .notDownloaded && state != .downloading) ? localBytes : 0)
+        let status: String
+        switch state {
+        case .notDownloaded:
+            status = ""
+        case .downloading:
+            status = percent > 0 ? "正在下载… \(percent)%" : (started ? "正在下载…" : "等待下载…")
+        case .downloadFailed, .recognizeFailed:
+            status = task?.error ?? ""
+        default:
+            status = task.map { PdfImportEngine.taskStatusLabel($0) } ?? ""
+        }
+        return [displaySize(bytes), status].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// `#` 前面的部分；没有 `#` 就是整段
+    private static func textBeforeHash(_ text: String) -> String {
+        guard let hash = text.firstIndex(of: "#") else { return text }
+        return String(text[..<hash])
+    }
+
+    /// 第一个 `/` 后面的部分；没有 `/` 就是空串
+    private static func textAfterFirstSlash(_ text: String) -> String {
+        guard let slash = text.firstIndex(of: "/") else { return "" }
+        return String(text[text.index(after: slash)...])
+    }
+
     // MARK: - 内部工具
 
     /// JSON 索引里的一个条目：title（或 name）+ url，只收 PDF。缺标题、缺地址或不是 PDF 的返回 nil

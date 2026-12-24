@@ -521,13 +521,19 @@ struct PdfImportLesson: Codable, Identifiable, Equatable {
     }
 }
 
-/// 一次 PDF 导入任务：识别 → 拆分课文 → 勾选 → 入库，状态与进度都持久化，退出 App 后可以继续
+/// 一次 PDF 导入任务：下载 → 识别 → 拆分课文 → 勾选 → 入库，状态与进度都持久化，退出 App 后可以继续。
+/// 从网络目录下载的任务从「下载中」起就有记录，一份 PDF 一条，重新下载、重试都复用它
 struct PdfImportTask: Codable, Identifiable, Equatable {
     var id: String
     var fileName: String
     var filePath: String
     var tag: String = "PDF导入"
-    // pending | ocr | splitting | ready | importing | done | failed | cancelled
+    /// v1.7：从网络目录下载时记下下载地址，目录里据此标记「已下载」；本机选的文件、v1.6.1 及更早建的任务为空
+    var sourceUrl: String = ""
+    /// v1.7：用户点的是「下载并识别」，下载完自动开始识别
+    var startAfterDownload: Bool = false
+    // downloading | downloaded | download_failed | pending | ocr | splitting | ready | importing | done | failed | cancelled
+    // downloading 时 progressCurrent 是百分比（0..100），progressTotal 是 100
     var status: String = "pending"
     var progressCurrent: Int = 0
     var progressTotal: Int = 0
@@ -540,7 +546,7 @@ struct PdfImportTask: Codable, Identifiable, Equatable {
     var updatedAt: Int64
 
     enum CodingKeys: String, CodingKey {
-        case id, fileName, filePath, tag, status, progressCurrent, progressTotal, stageLabel, error
+        case id, fileName, filePath, tag, sourceUrl, startAfterDownload, status, progressCurrent, progressTotal, stageLabel, error
         case pageCount, pages, lessons, createdAt, updatedAt
     }
 
@@ -549,6 +555,8 @@ struct PdfImportTask: Codable, Identifiable, Equatable {
         fileName: String,
         filePath: String,
         tag: String = "PDF导入",
+        sourceUrl: String = "",
+        startAfterDownload: Bool = false,
         status: String = "pending",
         progressCurrent: Int = 0,
         progressTotal: Int = 0,
@@ -564,6 +572,8 @@ struct PdfImportTask: Codable, Identifiable, Equatable {
         self.fileName = fileName
         self.filePath = filePath
         self.tag = tag
+        self.sourceUrl = sourceUrl
+        self.startAfterDownload = startAfterDownload
         self.status = status
         self.progressCurrent = progressCurrent
         self.progressTotal = progressTotal
@@ -583,6 +593,9 @@ struct PdfImportTask: Codable, Identifiable, Equatable {
         fileName = try c.decodeIfPresent(String.self, forKey: .fileName) ?? ""
         filePath = try c.decodeIfPresent(String.self, forKey: .filePath) ?? ""
         tag = try c.decodeIfPresent(String.self, forKey: .tag) ?? "PDF导入"
+        // v1.7 新增的两个字段：旧数据里没有时按空串 / false 处理
+        sourceUrl = try c.decodeIfPresent(String.self, forKey: .sourceUrl) ?? ""
+        startAfterDownload = PdfImportTask.decodeFlag(c, .startAfterDownload)
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? "pending"
         progressCurrent = try c.decodeIfPresent(Int.self, forKey: .progressCurrent) ?? 0
         progressTotal = try c.decodeIfPresent(Int.self, forKey: .progressTotal) ?? 0
@@ -593,6 +606,18 @@ struct PdfImportTask: Codable, Identifiable, Equatable {
         lessons = try c.decodeIfPresent([PdfImportLesson].self, forKey: .lessons) ?? []
         createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
         updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? createdAt
+    }
+
+    /// 宽松地读一个布尔字段：正常是 true / false；其他端万一写成 1 / 0，也按布尔读，不让整份数据解码失败。
+    /// 没有这个字段（旧数据）时为 false
+    private static func decodeFlag(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Bool {
+        if let flag = try? c.decodeIfPresent(Bool.self, forKey: key) {
+            return flag
+        }
+        if let number = try? c.decodeIfPresent(Int.self, forKey: key) {
+            return number != 0
+        }
+        return false
     }
 }
 

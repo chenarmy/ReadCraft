@@ -2,7 +2,8 @@ import XCTest
 @testable import ReadCraft
 
 /**
- * 网络目录：GitHub 地址规范化、GitHub tree 页面解析、目录 JSON 解析、JSON 索引解析、大小文案、数据兼容、仓库层的请求和提示文案。
+ * 网络目录：GitHub 地址规范化、GitHub tree 页面解析、目录 JSON 解析、JSON 索引解析、大小文案、
+ * 同一份文件 / 一项对应的任务 / 一项的状态、列表的显示内容、数据兼容、仓库层的请求和提示文案。
  * 与 Android 端 RemoteCatalogEngineTest 对应的几组用例断言相同，后面是 iOS 端补充的边界用例。
  * 夹具里的目录内容都是为测试现写的中性数据：App 不内置任何教材目录，这里也不放。
  */
@@ -345,6 +346,271 @@ final class RemoteCatalogEngineTests: XCTestCase {
         XCTAssertEqual(RemoteCatalogEngine.hostOf(""), "")
     }
 
+    // MARK: 同一份文件、一项对应的任务、一项的状态（与 Android 的 RemoteCatalogEngineTest 断言一致）
+
+    /// 与 Android 测试相同的夹具
+    private var remoteSha: String { "e2b3f62213c77bb8c33c5be355f97625ea1b8b61" }
+    private var remoteOtherSha: String { "0000000000000000000000000000000000000000" }
+    private var pinnedUrl: String {
+        "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/\(remoteSha)/%E5%B0%8F%E5%AD%A6/%E8%AF%AD%E6%96%87/a.pdf"
+    }
+
+    /// 测试用的任务（与 Android 测试的 task(...) 相同）
+    private func remoteTask(
+        _ id: String,
+        fileName: String = "语文一年级上册.pdf",
+        sourceUrl: String = "",
+        status: String = "downloaded",
+        error: String = "",
+        progress: Int = 0,
+        lessons: Int = 0
+    ) -> PdfImportTask {
+        PdfImportTask(
+            id: id,
+            fileName: fileName,
+            filePath: "/pdf_imports/\(id).pdf",
+            sourceUrl: sourceUrl,
+            status: status,
+            progressCurrent: progress,
+            progressTotal: status == "downloading" ? 100 : 0,
+            error: error,
+            lessons: (0..<lessons).map { PdfImportLesson(id: "l\($0)", title: "篇目\($0)", text: "正文内容") },
+            createdAt: 1,
+            updatedAt: 1
+        )
+    }
+
+    func testIsSameRemoteFileIgnoresCommitAndDecodesPath() {
+        let pinnedAgain = "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/\(remoteOtherSha)/%E5%B0%8F%E5%AD%A6/%E8%AF%AD%E6%96%87/a.pdf"
+        let byBranch = "https://raw.githubusercontent.com/tapxworld/chinatextbook/master/小学/语文/a.pdf"
+        let otherFile = "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/\(remoteSha)/%E5%B0%8F%E5%AD%A6/%E6%95%B0%E5%AD%A6/a.pdf"
+        let otherRepo = "https://raw.githubusercontent.com/other/ChinaTextbook/\(remoteSha)/%E5%B0%8F%E5%AD%A6/%E8%AF%AD%E6%96%87/a.pdf"
+        // 仓库一更新提交号就变：同一个文件按仓库 + 路径认
+        XCTAssertTrue(RemoteCatalogEngine.isSameRemoteFile(pinnedUrl, pinnedAgain))
+        // 一边按提交号固定、一边是分支名：分支名只占一段，去掉再比（接口给的是没编码的中文）
+        XCTAssertTrue(RemoteCatalogEngine.isSameRemoteFile(pinnedUrl, byBranch))
+        XCTAssertTrue(RemoteCatalogEngine.isSameRemoteFile(byBranch, pinnedUrl))
+        XCTAssertFalse(RemoteCatalogEngine.isSameRemoteFile(pinnedUrl, otherFile))
+        XCTAssertFalse(RemoteCatalogEngine.isSameRemoteFile(pinnedUrl, otherRepo))
+        // 其他地址：去掉 # 后面部分后完全相同才算同一个
+        XCTAssertTrue(RemoteCatalogEngine.isSameRemoteFile("https://example.com/a.pdf#top", "https://example.com/a.pdf"))
+        XCTAssertFalse(RemoteCatalogEngine.isSameRemoteFile("https://example.com/a.pdf", "https://example.com/b.pdf"))
+        XCTAssertFalse(RemoteCatalogEngine.isSameRemoteFile("", "https://example.com/a.pdf"))
+        XCTAssertFalse(RemoteCatalogEngine.isSameRemoteFile("https://example.com/a.pdf", ""))
+        XCTAssertFalse(RemoteCatalogEngine.isSameRemoteFile(pinnedUrl, "https://example.com/a.pdf"))
+    }
+
+    // iOS 端补充的边界用例
+    func testIsSameRemoteFileEdgeCases() {
+        XCTAssertTrue(RemoteCatalogEngine.isSameRemoteFile(pinnedUrl, pinnedUrl))
+        // 两边都是分支名：分支不同就不是同一份
+        XCTAssertFalse(RemoteCatalogEngine.isSameRemoteFile(
+            "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/小学/语文/a.pdf",
+            "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/main/小学/语文/a.pdf"
+        ))
+        // 地址里的 + 是字面的加号，不是空格：%2B 和 + 是同一个路径
+        XCTAssertTrue(RemoteCatalogEngine.isSameRemoteFile(
+            "https://raw.githubusercontent.com/o/r/main/a+b.pdf",
+            "https://raw.githubusercontent.com/o/r/main/a%2Bb.pdf"
+        ))
+        // 解码不了的编码原样比较
+        XCTAssertTrue(RemoteCatalogEngine.isSameRemoteFile(
+            "https://raw.githubusercontent.com/o/r/\(remoteSha)/a%zz.pdf",
+            "https://raw.githubusercontent.com/o/r/\(remoteOtherSha)/a%zz.pdf"
+        ))
+        // 首尾空白不算
+        XCTAssertTrue(RemoteCatalogEngine.isSameRemoteFile(" https://example.com/a.pdf ", "https://example.com/a.pdf"))
+        // # 以外的部分必须完全相同
+        XCTAssertFalse(RemoteCatalogEngine.isSameRemoteFile("https://example.com/a.pdf?x=1", "https://example.com/a.pdf"))
+        XCTAssertFalse(RemoteCatalogEngine.isSameRemoteFile("https://example.com/a.pdf", "https://example.org/a.pdf"))
+        XCTAssertFalse(RemoteCatalogEngine.isSameRemoteFile("", ""))
+        XCTAssertFalse(RemoteCatalogEngine.isSameRemoteFile("   ", "https://example.com/a.pdf"))
+    }
+
+    func testFindItemTaskPrefersSourceUrlThenLegacyFileName() {
+        let item = RemoteCatalogItem(name: "语文三年级上册.pdf", url: pinnedUrl, kind: "pdf")
+        let byUrl = remoteTask(
+            "t_url",
+            fileName: "随便叫什么.pdf",
+            sourceUrl: "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/\(remoteOtherSha)/%E5%B0%8F%E5%AD%A6/%E8%AF%AD%E6%96%87/a.pdf"
+        )
+        let legacy = remoteTask("t_legacy", fileName: "语文三年级上册.pdf", status: "ready")
+        let unrelated = remoteTask("t_other", fileName: "数学.pdf", sourceUrl: "https://example.com/math.pdf", status: "ready")
+        // 先按下载地址找；找不到再按文件名找（v1.6.1 及更早建的任务没记下载地址）
+        XCTAssertEqual(RemoteCatalogEngine.findItemTask(tasks: [unrelated, legacy, byUrl], item: item)?.id, "t_url")
+        XCTAssertEqual(RemoteCatalogEngine.findItemTask(tasks: [unrelated, legacy], item: item)?.id, "t_legacy")
+        XCTAssertNil(RemoteCatalogEngine.findItemTask(tasks: [unrelated], item: item))
+        XCTAssertNil(RemoteCatalogEngine.findItemTask(tasks: [], item: item))
+        // 记了别的地址的任务，即使文件名相同也不算
+        let sameNameOtherUrl = remoteTask("t_x", fileName: "语文三年级上册.pdf", sourceUrl: "https://example.com/语文三年级上册.pdf")
+        XCTAssertNil(RemoteCatalogEngine.findItemTask(tasks: [sameNameOtherUrl], item: item))
+    }
+
+    func testItemStateCoversEveryStep() {
+        typealias State = RemoteCatalogEngine.ItemState
+        XCTAssertEqual(RemoteCatalogEngine.itemState(task: nil, fileExists: false), State.notDownloaded)
+        let expectations: [(String, State)] = [
+            ("downloading", .downloading),
+            ("download_failed", .downloadFailed),
+            ("pending", .recognizing),
+            ("ocr", .recognizing),
+            ("splitting", .recognizing),
+            ("importing", .recognizing),
+            ("ready", .recognized),
+            ("done", .recognized),
+            ("failed", .recognizeFailed),
+            ("downloaded", .downloaded),
+            ("cancelled", .downloaded)
+        ]
+        for (status, expected) in expectations {
+            let task = remoteTask("t", sourceUrl: "https://example.com/a.pdf", status: status)
+            // 课文已经存在任务里：ready / done 时 PDF 不在了也算已识别
+            let fileExists = status != "ready" && status != "done"
+            XCTAssertEqual(RemoteCatalogEngine.itemState(task: task, fileExists: fileExists), expected, status)
+        }
+        // 识别失败、PDF 不在了、又有下载地址：要重新下载
+        let failed = remoteTask("t", sourceUrl: "https://example.com/a.pdf", status: "failed")
+        XCTAssertEqual(RemoteCatalogEngine.itemState(task: failed, fileExists: false), State.fileMissing)
+        // 识别失败但 PDF 还在：识别失败（重试识别用本机的 PDF）
+        XCTAssertEqual(RemoteCatalogEngine.itemState(task: failed, fileExists: true), State.recognizeFailed)
+        // 本机选的文件没有下载地址，PDF 不在了也只能按识别失败处理
+        XCTAssertEqual(RemoteCatalogEngine.itemState(task: remoteTask("t", status: "failed"), fileExists: false), State.recognizeFailed)
+        XCTAssertEqual(
+            RemoteCatalogEngine.itemState(task: remoteTask("t", sourceUrl: "  ", status: "failed"), fileExists: false),
+            State.recognizeFailed
+        )
+    }
+
+    func testIsDownloadedCountsEveryStepAfterDownload() {
+        typealias State = RemoteCatalogEngine.ItemState
+        for state in [State.downloaded, .recognizing, .recognized, .recognizeFailed] {
+            XCTAssertTrue(RemoteCatalogEngine.isDownloaded(state), "\(state)")
+        }
+        for state in [State.notDownloaded, .downloading, .downloadFailed, .fileMissing] {
+            XCTAssertFalse(RemoteCatalogEngine.isDownloaded(state), "\(state)")
+        }
+    }
+
+    // MARK: 目录列表的显示内容（与 Android 端的 RemoteCatalogScreen 一致）
+
+    func testItemPresentationMatchesAndroidWording() {
+        typealias State = RemoteCatalogEngine.ItemState
+
+        let fresh = RemoteCatalogEngine.itemPresentation(state: .notDownloaded, percent: 0)
+        XCTAssertEqual(fresh.badge, "下载")
+        XCTAssertEqual(fresh.badgeStyle, .plain)
+        XCTAssertEqual(fresh.dialogTitle, "下载教材")
+        XCTAssertEqual(fresh.actions, [.downloadOnly, .downloadAndRecognize])
+
+        XCTAssertEqual(RemoteCatalogEngine.itemPresentation(state: .downloading, percent: 0).badge, "等待下载")
+        // 已经开始收到数据、但算不出百分比的（服务器没给总长度）：「下载中…」，不算排队
+        XCTAssertEqual(RemoteCatalogEngine.itemPresentation(state: .downloading, percent: 0, started: true).badge, "下载中…")
+        XCTAssertEqual(RemoteCatalogEngine.itemPresentation(state: .downloading, percent: 45, started: true).badge, "下载中 45%")
+        let downloading = RemoteCatalogEngine.itemPresentation(state: .downloading, percent: 45)
+        XCTAssertEqual(downloading.badge, "下载中 45%")
+        XCTAssertEqual(downloading.badgeStyle, .plain)
+        XCTAssertEqual(downloading.dialogTitle, "正在下载")
+        XCTAssertEqual(downloading.actions, [.view])
+
+        // 下载完成之后，识别的每一步都一直显示「已下载」
+        let downloaded = RemoteCatalogEngine.itemPresentation(state: .downloaded, percent: 100)
+        XCTAssertEqual(downloaded.badge, "已下载")
+        XCTAssertEqual(downloaded.badgeStyle, .success)
+        XCTAssertEqual(downloaded.dialogTitle, "已经下载过")
+        XCTAssertEqual(downloaded.actions, [.startRecognize])
+
+        let recognizing = RemoteCatalogEngine.itemPresentation(state: .recognizing, percent: 100)
+        XCTAssertEqual(recognizing.badge, "已下载")
+        XCTAssertEqual(recognizing.badgeStyle, .success)
+        XCTAssertEqual(recognizing.dialogTitle, "正在识别")
+        XCTAssertEqual(recognizing.actions, [.view])
+
+        let recognized = RemoteCatalogEngine.itemPresentation(state: .recognized, percent: 100)
+        XCTAssertEqual(recognized.badge, "已下载")
+        XCTAssertEqual(recognized.dialogTitle, "已经识别过")
+        XCTAssertEqual(recognized.actions, [.view])
+
+        let recognizeFailed = RemoteCatalogEngine.itemPresentation(state: .recognizeFailed, percent: 100)
+        XCTAssertEqual(recognizeFailed.badge, "已下载")
+        XCTAssertEqual(recognizeFailed.badgeStyle, .success)
+        XCTAssertEqual(recognizeFailed.dialogTitle, "识别没有完成")
+        XCTAssertEqual(recognizeFailed.actions, [.retryRecognize])
+
+        let downloadFailed = RemoteCatalogEngine.itemPresentation(state: .downloadFailed, percent: 0)
+        XCTAssertEqual(downloadFailed.badge, "下载失败")
+        XCTAssertEqual(downloadFailed.badgeStyle, .danger)
+        XCTAssertEqual(downloadFailed.dialogTitle, "下载没有完成")
+        XCTAssertEqual(downloadFailed.actions, [.redownload, .delete])
+
+        let fileMissing = RemoteCatalogEngine.itemPresentation(state: .fileMissing, percent: 0)
+        XCTAssertEqual(fileMissing.badge, "需重新下载")
+        XCTAssertEqual(fileMissing.badgeStyle, .danger)
+        XCTAssertEqual(fileMissing.dialogTitle, "PDF 文件不在了")
+        XCTAssertEqual(fileMissing.actions, [.redownload, .delete])
+
+        // 下载中的标记：百分之几
+        XCTAssertEqual(RemoteCatalogEngine.itemPresentation(state: State.downloading, percent: 100).badge, "下载中 100%")
+    }
+
+    func testItemDetailJoinsSizeAndStepDescription() {
+        typealias State = RemoteCatalogEngine.ItemState
+        // 没下载过：只有大小
+        XCTAssertEqual(
+            RemoteCatalogEngine.itemDetail(size: 10_926_278, localBytes: 0, state: .notDownloaded, task: nil, percent: 0),
+            "10.4 MB"
+        )
+        XCTAssertEqual(RemoteCatalogEngine.itemDetail(size: 0, localBytes: 0, state: .notDownloaded, task: nil, percent: 0), "")
+        // 下载中：等待 / 正在下载
+        let downloading = remoteTask("d", sourceUrl: "https://example.com/a.pdf", status: "downloading")
+        XCTAssertEqual(
+            RemoteCatalogEngine.itemDetail(size: 10_926_278, localBytes: 500, state: .downloading, task: downloading, percent: 0),
+            "10.4 MB · 等待下载…"
+        )
+        // 已经开始收到数据、但算不出百分比的：「正在下载…」
+        XCTAssertEqual(
+            RemoteCatalogEngine.itemDetail(size: 10_926_278, localBytes: 500, state: .downloading, task: downloading, percent: 0, started: true),
+            "10.4 MB · 正在下载…"
+        )
+        XCTAssertEqual(
+            RemoteCatalogEngine.itemDetail(size: 10_926_278, localBytes: 500, state: .downloading, task: downloading, percent: 45),
+            "10.4 MB · 正在下载… 45%"
+        )
+        // 目录没给大小、已经下载过的：用本机文件的大小
+        let downloaded = remoteTask("o", sourceUrl: "https://example.com/a.pdf", status: "downloaded", progress: 100)
+        XCTAssertEqual(
+            RemoteCatalogEngine.itemDetail(size: 0, localBytes: 2_048_000, state: .downloaded, task: downloaded, percent: 100),
+            "2.0 MB · 已下载，还没有识别课文"
+        )
+        let recognizing = remoteTask("r", sourceUrl: "https://example.com/a.pdf", status: "ocr")
+        XCTAssertEqual(
+            RemoteCatalogEngine.itemDetail(size: 0, localBytes: 2_048_000, state: .recognizing, task: recognizing, percent: 100),
+            "2.0 MB · 正在识别文字…"
+        )
+        let recognized = remoteTask("k", sourceUrl: "https://example.com/a.pdf", status: "ready", lessons: 2)
+        XCTAssertEqual(
+            RemoteCatalogEngine.itemDetail(size: 0, localBytes: 2_048_000, state: .recognized, task: recognized, percent: 100),
+            "2.0 MB · 找到 2 篇课文"
+        )
+        // 失败：给家长看的原因
+        let downloadFailed = remoteTask(
+            "f", sourceUrl: "https://example.com/a.pdf", status: "download_failed", error: "文件不存在（404），可能已经从目录里移走了。"
+        )
+        XCTAssertEqual(
+            RemoteCatalogEngine.itemDetail(size: 10_926_278, localBytes: 0, state: .downloadFailed, task: downloadFailed, percent: 0),
+            "10.4 MB · 文件不存在（404），可能已经从目录里移走了。"
+        )
+        let recognizeFailed = remoteTask("g", sourceUrl: "https://example.com/a.pdf", status: "failed", error: "识别没有完成：网络超时")
+        XCTAssertEqual(
+            RemoteCatalogEngine.itemDetail(size: 0, localBytes: 2_048_000, state: .recognizeFailed, task: recognizeFailed, percent: 0),
+            "2.0 MB · 识别没有完成：网络超时"
+        )
+        // 识别失败且 PDF 不在了：第二行是这一步的说明（标记是「需重新下载」），原因在弹窗里
+        XCTAssertEqual(
+            RemoteCatalogEngine.itemDetail(size: 0, localBytes: 0, state: State.fileMissing, task: recognizeFailed, percent: 0),
+            "识别失败"
+        )
+    }
+
     // MARK: 数据兼容
 
     func testSnapshotWithoutRemoteCatalogsFieldDecodesAsEmpty() throws {
@@ -416,8 +682,94 @@ final class RemoteCatalogEngineTests: XCTestCase {
         XCTAssertEqual(RemoteCatalogRepository.listingErrorMessage(status: 404), "目录不存在，或者这个仓库不是公开的。")
         XCTAssertEqual(RemoteCatalogRepository.listingErrorMessage(status: 503), "目录服务暂时不可用，请稍后再试。")
         XCTAssertEqual(RemoteCatalogRepository.listingErrorMessage(status: 401), "读取目录失败（401），请检查地址。")
-        XCTAssertEqual(RemoteCatalogRepository.downloadErrorMessage(status: 404), "下载失败（404），请稍后再试。")
         XCTAssertEqual(RemoteCatalogRepository.maxPdfBytes, 100 * 1024 * 1024)
+    }
+
+    // MARK: 下载的提示文案与重试规则（与 Android 端一致）
+
+    func testRepositoryDownloadMessagesMatchAndroidWording() {
+        XCTAssertEqual(RemoteCatalogRepository.downloadErrorMessage(status: 404), "文件不存在（404），可能已经从目录里移走了。")
+        XCTAssertEqual(RemoteCatalogRepository.downloadErrorMessage(status: 403), "没有权限下载这个文件（403）。")
+        XCTAssertEqual(RemoteCatalogRepository.downloadErrorMessage(status: 418), "下载失败（418），请稍后再试。")
+        XCTAssertEqual(RemoteCatalogRepository.downloadErrorMessage(status: 500), "下载服务暂时不可用（500），请稍后再试。")
+        XCTAssertEqual(RemoteCatalogRepository.downloadErrorMessage(status: 503), "下载服务暂时不可用（503），请稍后再试。")
+
+        // 网络错误、超时、5xx、429 自动重试；4xx、空文件、超过 100 MB 不重试
+        XCTAssertTrue(RemoteCatalogRepository.shouldRetry(status: 500))
+        XCTAssertTrue(RemoteCatalogRepository.shouldRetry(status: 503))
+        XCTAssertTrue(RemoteCatalogRepository.shouldRetry(status: 429))
+        XCTAssertFalse(RemoteCatalogRepository.shouldRetry(status: 404))
+        XCTAssertFalse(RemoteCatalogRepository.shouldRetry(status: 403))
+        XCTAssertFalse(RemoteCatalogRepository.shouldRetry(status: 418))
+        XCTAssertFalse(RemoteCatalogRepository.shouldRetry(status: 302))
+
+        XCTAssertEqual(
+            RemoteCatalogRepository.downloadFailure(status: 503),
+            RemoteDownloadFailure(message: "下载服务暂时不可用（503），请稍后再试。", retryable: true)
+        )
+        XCTAssertEqual(RemoteCatalogRepository.downloadFailure(status: 429).retryable, true)
+        XCTAssertEqual(
+            RemoteCatalogRepository.downloadFailure(status: 404),
+            RemoteDownloadFailure(message: "文件不存在（404），可能已经从目录里移走了。", retryable: false)
+        )
+
+        XCTAssertEqual(RemoteDownloadFailure.network.message, "下载失败：网络连接中断，请检查网络后再试。")
+        XCTAssertTrue(RemoteDownloadFailure.network.retryable)
+        XCTAssertEqual(RemoteDownloadFailure.emptyFile.message, "下载到的文件是空的，请换一个试试。")
+        XCTAssertFalse(RemoteDownloadFailure.emptyFile.retryable)
+        XCTAssertEqual(RemoteDownloadFailure.tooLarge.message, "这个 PDF 超过 100 MB，识别服务一次处理不了，请换一份更小的。")
+        XCTAssertFalse(RemoteDownloadFailure.tooLarge.retryable)
+    }
+
+    func testRepositoryTurnsDownloadErrorsIntoFailures() {
+        // 网络错误、超时、被取消（用户手动划掉 App 后系统补送的回调）：都是可以重试的网络失败
+        XCTAssertEqual(RemoteCatalogRepository.downloadFailure(for: URLError(.networkConnectionLost)), .network)
+        XCTAssertEqual(RemoteCatalogRepository.downloadFailure(for: URLError(.timedOut)), .network)
+        XCTAssertEqual(RemoteCatalogRepository.downloadFailure(for: URLError(.cancelled)), .network)
+        XCTAssertEqual(RemoteCatalogRepository.downloadFailure(for: URLError(.notConnectedToInternet)), .network)
+        XCTAssertEqual(RemoteCatalogRepository.downloadFailure(for: URLError(.cannotConnectToHost)), .network)
+        // 没带错误却也没拿到文件
+        XCTAssertEqual(RemoteCatalogRepository.downloadFailure(for: nil), .incomplete)
+        // 地址本身不对的：说明原因，不重试
+        XCTAssertEqual(
+            RemoteCatalogRepository.downloadFailure(for: URLError(.appTransportSecurityRequiresSecureConnection)),
+            RemoteDownloadFailure(message: "系统不允许连接不加密的 http 地址，请换一个 https 的地址。", retryable: false)
+        )
+        XCTAssertEqual(
+            RemoteCatalogRepository.downloadFailure(for: RemoteCatalogError.message("下载目录不对")),
+            RemoteDownloadFailure(message: "下载目录不对", retryable: false)
+        )
+        // 读取目录用的说明不受影响
+        XCTAssertEqual(RemoteCatalogRepository.describe(URLError(.cancelled)), "已取消")
+    }
+
+    func testRepositoryDownloadUrlOnlyAcceptsHttpWithHost() {
+        XCTAssertEqual(RemoteCatalogRepository.downloadUrl(from: " https://example.com/a.pdf ")?.absoluteString, "https://example.com/a.pdf")
+        XCTAssertEqual(RemoteCatalogRepository.downloadUrl(from: "http://example.com/a.pdf")?.scheme, "http")
+        // 带中文的地址：补百分号编码
+        XCTAssertEqual(RemoteCatalogRepository.downloadUrl(from: "https://example.com/目录/a.pdf")?.path, "/目录/a.pdf")
+        XCTAssertNil(RemoteCatalogRepository.downloadUrl(from: "ftp://example.com/a.pdf"))
+        XCTAssertNil(RemoteCatalogRepository.downloadUrl(from: "example.com/a.pdf"))
+        XCTAssertNil(RemoteCatalogRepository.downloadUrl(from: "https:///a.pdf"))
+        XCTAssertNil(RemoteCatalogRepository.downloadUrl(from: ""))
+        XCTAssertNil(RemoteCatalogRepository.downloadUrl(from: "   "))
+    }
+
+    func testRepositoryBuildsUniqueTaskIdsAndCanonicalPdfPath() {
+        XCTAssertEqual(RemoteCatalogRepository.newTaskId(taken: [], now: 100), "pdf_100")
+        XCTAssertEqual(RemoteCatalogRepository.newTaskId(taken: ["pdf_100"], now: 100), "pdf_101")
+        XCTAssertEqual(RemoteCatalogRepository.newTaskId(taken: ["pdf_100", "pdf_101"], now: 100), "pdf_102")
+        XCTAssertEqual(RemoteCatalogRepository.newTaskId(taken: ["pdf_99"], now: 100), "pdf_100")
+        // 保存位置与从「文档」选 PDF 建的任务同一套约定：<pdf_imports>/<任务 id>.pdf
+        XCTAssertEqual(RemoteCatalogRepository.canonicalPdfPath(taskId: "pdf_7").hasSuffix("/pdf_imports/pdf_7.pdf"), true)
+        XCTAssertEqual(
+            RemoteCatalogRepository.pdfPath(in: URL(fileURLWithPath: "/tmp", isDirectory: true), taskId: "pdf_7"),
+            "/tmp/pdf_7.pdf"
+        )
+        // 不存在的文件、空路径都算「不在」
+        XCTAssertFalse(RemoteCatalogRepository.pdfFileExists(atPath: ""))
+        XCTAssertFalse(RemoteCatalogRepository.pdfFileExists(atPath: "/no/such/readcraft/file.pdf"))
+        XCTAssertEqual(RemoteCatalogRepository.pdfFileSize(atPath: ""), 0)
     }
 
     func testRepositoryGithubPageTurnsHttpStatusIntoParentFriendlyMessages() {

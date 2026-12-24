@@ -630,12 +630,13 @@ struct ArticleCaptureView: View {
         .rcToast($toast)
     }
 
-    /// 「PDF 识别任务」：选了教材 PDF 后在这里显示进度，点进去可以勾选要导入的课文
+    /// 「PDF 识别任务」：选了教材 PDF、或从网络目录下载后在这里显示进度，点进去可以勾选要导入的课文
     @ViewBuilder
     private var pdfTasksCard: some View {
         let tasks = store.snapshot.pdfImports
         if !tasks.isEmpty {
-            let active = tasks.filter { $0.inProgress }.count
+            // 识别中的和下载中的都算进行中
+            let active = tasks.filter { $0.inProgress || $0.isDownloading }.count
             ArcoCard {
                 HStack {
                     Text("PDF 识别任务")
@@ -663,12 +664,14 @@ struct ArticleCaptureView: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(Arco.textPrimary)
                         .lineLimit(1)
+                    // 与任务详情页同一套文案：正在下载 45% / 已下载，还没有识别课文 / 等待识别 / 找到 n 篇课文 / 识别失败 / 下载失败 …
                     Text(PdfImportEngine.taskStatusLabel(task))
                         .font(.system(size: 13))
-                        .foregroundColor(task.status == "failed" ? Arco.danger : Arco.textSecondary)
+                        .foregroundColor(Self.pdfTaskStatusColor(task.status))
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                if task.inProgress {
+                if task.inProgress || task.isDownloading {
                     ProgressView().scaleEffect(0.7)
                 } else {
                     Text("查看")
@@ -680,6 +683,15 @@ struct ArticleCaptureView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    /// 任务卡片上状态文字的颜色：两类失败是红色，已下载待识别是深绿，其余是次要文字色
+    private static func pdfTaskStatusColor(_ status: String) -> Color {
+        switch status {
+        case "failed", "download_failed": return Arco.danger
+        case "downloaded": return Arco.successDeep
+        default: return Arco.textSecondary
+        }
     }
 
     /// 卡片「从哪里来？」：背诵库 / 音频转文字 / 网络目录

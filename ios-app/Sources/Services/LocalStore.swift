@@ -245,7 +245,7 @@ final class LocalStore: ObservableObject {
         persist(next)
     }
 
-    /// 删除一条任务，连同它在 pdf_imports 里的 PDF 副本
+    /// 删除一条任务，连同它在 pdf_imports 里的 PDF 副本（半截的 .part 也一起清掉）
     func deletePdfImportTask(_ id: String) {
         let target = snapshot.pdfImports.first { $0.id == id }
         var next = snapshot
@@ -254,6 +254,7 @@ final class LocalStore: ObservableObject {
         persist(next)
         if let target = target {
             deleteFileIfOwned(target.filePath, in: pdfImportDir)
+            deleteFileIfOwned(target.filePath + ".part", in: pdfImportDir)
         }
     }
 

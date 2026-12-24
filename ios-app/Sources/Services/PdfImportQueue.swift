@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 
 /**
  * PDF 识别课文的任务队列：一次只跑一个任务（整本识别 → 分块拆课文），其余排队。
@@ -32,6 +33,8 @@ final class PdfImportQueue: ObservableObject {
         self.aiClient = aiClient
         installed = true
         restoreInterruptedTasks()
+        // 上次没下完的 PDF 接着下；下完只是没来得及标记「已下载」的补上标记（选了「下载并识别」的会因此进入排队）
+        RemotePdfDownloader.shared.install(store: store)
         kick()
     }
 
@@ -99,6 +102,25 @@ final class PdfImportQueue: ObservableObject {
         kick()
     }
 
+    /// 已下载的 PDF 开始识别课文（网络目录里点「识别课文」、任务详情页点「识别课文」）。
+    /// 没填 API Key 时不动记录、返回 false：界面提示去家长中心填写，PDF 留在本机，填好后随时能开始。
+    /// 任务已经不在了、或已经不在「已下载」这一步时也返回 false
+    @discardableResult
+    func startRecognizing(taskId: String) -> Bool {
+        guard let store = store else { return false }
+        guard store.snapshot.pdfImports.contains(where: { $0.id == taskId && $0.status == "downloaded" }) else { return false }
+        guard !store.snapshot.settings.deepseek.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        store.updatePdfImportTask(taskId) {
+            $0.status = "pending"
+            $0.stageLabel = "等待识别…"
+            $0.error = ""
+            $0.progressCurrent = 0
+            $0.progressTotal = 0
+        }
+        kick()
+        return true
+    }
+
     /// App 退到后台时暂停，回到前台后继续
     func setPaused(_ newPaused: Bool) {
         if newPaused && requestInFlight {
@@ -139,7 +161,10 @@ final class PdfImportQueue: ObservableObject {
     }
 
     private func waitWhilePaused() async {
-        while paused {
+        // paused：退到后台时由 scenePhase 置上的。
+        // App 的状态本身是后台：App 被系统在后台唤醒（比如处理教材 PDF 的下载事件）时 scenePhase 的变化还没通知到，
+        // 这时从网络目录下载完、选了「下载并识别」的任务会进入排队，要等回到前台再开始识别
+        while paused || UIApplication.shared.applicationState == .background {
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
     }
@@ -173,14 +198,20 @@ final class PdfImportQueue: ObservableObject {
         guard let store = store, let aiClient = aiClient,
               let task = store.snapshot.pdfImports.first(where: { $0.id == taskId }) else { return }
         let settings = store.snapshot.settings
+        // 从网络目录下载的 PDF 已经在本机：没填 Key、文件不在了都说明该怎么办（与 Android 文案一致）
+        let fromCatalog = !task.sourceUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if settings.deepseek.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            fail(taskId, "请先在「家长中心」里填好识别服务的 API Key，再重新识别。")
+            fail(taskId, fromCatalog
+                ? "请先在「家长中心」里填好识别服务的 API Key，再点「重试识别」。PDF 已经下载好了，不用重新下载。"
+                : "请先在「家长中心」里填好识别服务的 API Key，再重新识别。")
             return
         }
         let fileURL = URL(fileURLWithPath: task.filePath)
         let fileSize = Self.fileSize(task.filePath)
         if fileSize <= 0 {
-            fail(taskId, "PDF 文件不在了，请重新选择一次。")
+            fail(taskId, fromCatalog
+                ? "PDF 文件不在了（可能被系统清理了）。重新下载后可以接着识别，不用再识别整本文字。"
+                : "PDF 文件不在了，请重新选择一次。")
             return
         }
         if fileSize > 100 * 1024 * 1024 {

@@ -1,8 +1,22 @@
 import SwiftUI
 import UIKit
 
+/// 后台下载（URLSession background）需要一个 UIApplicationDelegate：
+/// 系统因为下载事件唤醒 App 时先调这里——记下系统给的 completionHandler、确保下载会话已经建好，系统才会把事件送过来。
+/// 事件都送完后在 RemotePdfDownloader 的 urlSessionDidFinishEvents 里回到主线程调用那个 completionHandler
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        RemotePdfDownloader.shared.handleBackgroundEvents(identifier: identifier, completionHandler: completionHandler)
+    }
+}
+
 @main
 struct ReadCraftApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = LocalStore()
     private let aiClient = AiClient()
     private let appUpdater = AppUpdater()
@@ -119,11 +133,16 @@ struct MainTabView: View {
             }
         }
         // 退到后台时同步落盘一次：平时的写入排在后台队列里，系统可能随时结束后台中的 App；
-        // 同时暂停 PDF 识别队列（iOS 没有系统级后台），回到前台后接着跑
+        // 同时暂停 PDF 识别队列（iOS 没有系统级后台），回到前台后接着跑。教材 PDF 的下载不受影响，由系统在后台接着下
         .onChange(of: scenePhase) { newPhase in
             PdfImportQueue.shared.setPaused(newPhase == .background)
             if newPhase == .background {
                 store.flushToDiskNow()
+            } else if newPhase == .active {
+                // App 在后台被系统唤醒去处理下载事件时，界面可能还没出现、识别队列和下载器都还没接入本地数据：
+                // 回到前台再接入一次（已经接入过的什么都不做），并把排队的任务跑起来
+                installPdfImportQueue()
+                PdfImportQueue.shared.kick()
             }
         }
         .alert("发现新版本 \(startupUpdate?.tag ?? "")", isPresented: Binding(

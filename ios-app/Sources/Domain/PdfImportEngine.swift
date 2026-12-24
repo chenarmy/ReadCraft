@@ -196,6 +196,10 @@ enum PdfImportEngine {
         case "done": return "已导入 \(task.lessons.filter { !$0.importedArticleId.isEmpty }.count) 篇"
         case "failed": return "识别失败"
         case "cancelled": return "已取消"
+        // v1.7：从网络目录下载的几步（与 Android 端文案一致）
+        case "downloading": return task.progressCurrent > 0 ? "正在下载 \(task.progressCurrent)%" : "正在下载…"
+        case "downloaded": return "已下载，还没有识别课文"
+        case "download_failed": return "下载失败"
         default: return task.stageLabel
         }
     }
@@ -262,4 +266,6 @@ extension PdfImportTask {
     var inProgress: Bool { PdfImportEngine.activeStatuses.contains(status) }
     /// 界面上按「处理中」对待的状态（勾选框不可改、不能导入）
     var processing: Bool { inProgress || status == "importing" }
+    /// 正在从网络目录下载。识别队列不认这一步，由后台下载（RemotePdfDownloader）负责
+    var isDownloading: Bool { status == "downloading" }
 }
