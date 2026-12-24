@@ -73,8 +73,8 @@ import java.io.File
 @Composable
 fun RemoteCatalogScreen(
     repo: LocalStoreRepository,
-    onBack: () -> Void,
-    onOpenPdfImport: (String) -> Void
+    onBack: () -> Unit,
+    onOpenPdfImport: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val snapshot by repo.state.collectAsState()
