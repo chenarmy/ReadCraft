@@ -61,6 +61,10 @@ object RemoteCatalogRepository {
     private val _progress = MutableStateFlow<Map<String, Int>>(emptyMap())
     val progress: StateFlow<Map<String, Int>> = _progress.asStateFlow()
 
+    /** 此刻正在联网下载的任务 id（等着自动重试的不算）：界面据此区分「下载中」和「等待下载」 */
+    private val _active = MutableStateFlow<Set<String>>(emptySet())
+    val active: StateFlow<Set<String>> = _active.asStateFlow()
+
     /** 网络目录页是不是正在显示；在的话，下载并识别的任务下载完直接打开任务页 */
     var pageVisible: Boolean = false
 
@@ -275,6 +279,7 @@ object RemoteCatalogRepository {
         part.delete()
         val call = client.newCall(Request.Builder().url(task.sourceUrl).header("User-Agent", "ReadCraft").build())
         calls[task.id] = call
+        _active.update { it + task.id }
         val outcome = runCatching {
             call.execute().use { resp ->
                 if (!resp.isSuccessful) {
@@ -316,6 +321,7 @@ object RemoteCatalogRepository {
             dest
         }
         calls.remove(task.id)
+        _active.update { it - task.id }
         if (outcome.isFailure) part.delete()
         // 网络中断、超时、被取消都是 IOException：统一成给家长看的话，并标成可以重试
         outcome.exceptionOrNull()?.let { if (it is IOException) throw DownloadException(NETWORK_ERROR, retryable = true) }

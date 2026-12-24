@@ -81,6 +81,7 @@ fun RemoteCatalogScreen(
     val sources = snapshot.remoteCatalogs
     val pdfTasks = snapshot.pdfImports
     val downloadProgress by RemoteCatalogRepository.progress.collectAsState()
+    val activeDownloads by RemoteCatalogRepository.active.collectAsState()
 
     var selectedSource by remember { mutableStateOf<RemoteCatalogSource?>(null) }
     var history by remember { mutableStateOf<List<RemoteCatalogListing>>(emptyList()) }
@@ -150,7 +151,7 @@ fun RemoteCatalogScreen(
             return false
         }
         if (startAfterDownload && snapshot.settings.deepseek.apiKey.isBlank()) {
-            actionError = "请先在「家长中心」里填好识别服务的 API Key，再下载识别。也可以先「仅下载」，填好后再识别。"
+            actionError = "请先在「家长中心」里填好识别服务的 API Key，再下载识别。"
             return false
         }
         RemoteCatalogRepository.enqueueDownload(item, startAfterDownload)
@@ -234,10 +235,11 @@ fun RemoteCatalogScreen(
             // 正在进行的下载（不管在哪个目录里点的）：文件名和百分比；下载在后台进行，离开这个页面也不停
             val downloadingTasks = pdfTasks.filter { it.status == "downloading" }
             items(downloadingTasks, key = { "dl_" + it.id }) { task ->
-                val percent = downloadProgress[task.id] ?: task.progressCurrent
+                val isActive = task.id in activeDownloads
+                val percent = if (isActive) (downloadProgress[task.id] ?: task.progressCurrent) else task.progressCurrent
                 ArcoCard(containerColor = ArcoColors.PrimaryLight) {
                     Text(
-                        "正在下载《${task.fileName}》… $percent%",
+                        if (isActive) "正在下载《${task.fileName}》… $percent%" else "《${task.fileName}》下载中断了，马上重试…",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = ArcoColors.Primary,
@@ -379,7 +381,11 @@ fun RemoteCatalogScreen(
                     }
                     items(pdfs, key = { "f_" + it.url }) { item ->
                         val (task, state) = itemStates[item] ?: (null to ItemState.NOT_DOWNLOADED)
-                        val percent = task?.let { downloadProgress[it.id] } ?: (task?.progressCurrent ?: 0)
+                        // 正在联网下载才算「下载中」；等着自动重试的那几秒显示「等待下载」
+                        val isActive = task != null && task.id in activeDownloads
+                        val percent = task?.let { t ->
+                            if (t.id in activeDownloads) (downloadProgress[t.id] ?: t.progressCurrent) else t.progressCurrent
+                        } ?: 0
                         ArcoCard(onClick = { actionError = ""; dialogItem = item }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = ArcoColors.Primary, modifier = Modifier.size(22.dp))
@@ -393,7 +399,7 @@ fun RemoteCatalogScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    val detail = remoteItemDetail(item, task, state, percent)
+                                    val detail = remoteItemDetail(item, task, state, percent, isActive)
                                     if (detail.isNotBlank()) {
                                         Text(
                                             detail,
@@ -406,7 +412,7 @@ fun RemoteCatalogScreen(
                                     }
                                 }
                                 Spacer(Modifier.width(8.dp))
-                                RemoteItemBadge(state, percent)
+                                RemoteItemBadge(state, percent, isActive)
                             }
                         }
                     }
@@ -598,8 +604,8 @@ fun RemoteCatalogScreen(
     }
 }
 
-/** 第二行：大小（目录没给大小、但已经下载过的用本机文件的大小）+ 这一步的说明 */
-private fun remoteItemDetail(item: RemoteCatalogItem, task: PdfImportTask?, state: ItemState, percent: Int): String {
+/** 第二行：大小（目录没给大小、但已经下载过的用本机文件的大小）+ 这一步的说明。[isActive]：此刻正在联网下载 */
+private fun remoteItemDetail(item: RemoteCatalogItem, task: PdfImportTask?, state: ItemState, percent: Int, isActive: Boolean): String {
     val bytes = if (item.size > 0) {
         item.size
     } else if (task != null && state != ItemState.NOT_DOWNLOADED && state != ItemState.DOWNLOADING) {
@@ -609,20 +615,28 @@ private fun remoteItemDetail(item: RemoteCatalogItem, task: PdfImportTask?, stat
     }
     val status = when (state) {
         ItemState.NOT_DOWNLOADED -> ""
-        ItemState.DOWNLOADING -> if (percent > 0) "正在下载… $percent%" else "等待下载…"
+        // 已经在收数据但算不出百分比（服务器没给总长度）也是「正在下载…」，不显示成排队
+        ItemState.DOWNLOADING -> downloadActivityLabel(percent, isActive, "正在下载…", "等待下载…")
         ItemState.DOWNLOAD_FAILED, ItemState.RECOGNIZE_FAILED -> task?.error.orEmpty()
         else -> task?.let { PdfImportEngine.taskStatusLabel(it) }.orEmpty()
     }
     return listOf(RemoteCatalogEngine.displaySize(bytes), status).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
+/** 下载中的说法：有百分比用百分比；没有百分比时正在下载是「下载中」，等着重试是「等待」 */
+private fun downloadActivityLabel(percent: Int, isActive: Boolean, downloading: String, waiting: String): String = when {
+    isActive && percent > 0 -> "$downloading $percent%"
+    isActive -> downloading
+    else -> waiting
+}
+
 /** 右侧标记：没下载过是「下载」，下载中是百分比，下载过之后一直是绿色「已下载」，失败是红色 */
 @Composable
-private fun RemoteItemBadge(state: ItemState, percent: Int) {
+private fun RemoteItemBadge(state: ItemState, percent: Int, isActive: Boolean) {
     when (state) {
         ItemState.NOT_DOWNLOADED -> Text("下载", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ArcoColors.Primary, maxLines = 1, softWrap = false)
         ItemState.DOWNLOADING -> Text(
-            if (percent > 0) "下载中 $percent%" else "等待下载",
+            downloadActivityLabel(percent, isActive, downloading = "下载中", waiting = "等待下载"),
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             color = ArcoColors.Primary,

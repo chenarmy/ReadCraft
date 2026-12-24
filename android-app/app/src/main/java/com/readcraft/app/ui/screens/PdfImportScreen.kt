@@ -67,6 +67,7 @@ fun PdfImportScreen(
     val context = LocalContext.current
     val snapshot by repo.state.collectAsState()
     val downloadProgress by RemoteCatalogRepository.progress.collectAsState()
+    val activeDownloads by RemoteCatalogRepository.active.collectAsState()
     val task = snapshot.pdfImports.firstOrNull { it.id == taskId }
     var saveToLibrary by remember { mutableStateOf(true) }
     var expandedId by remember { mutableStateOf<String?>(null) }
@@ -127,15 +128,29 @@ fun PdfImportScreen(
                 when {
                     // 从网络目录来的任务：下载 → 已下载 → 识别，每一步都能接着做
                     task.status == "downloading" -> {
-                        val percent = downloadProgress[task.id] ?: task.progressCurrent
-                        Text("正在下载… $percent%", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ArcoColors.Primary)
-                        Spacer(Modifier.height(8.dp))
-                        LinearProgressIndicator(
-                            progress = { percent / 100f },
-                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
-                            color = ArcoColors.Primary,
-                            trackColor = ArcoColors.Primary.copy(alpha = 0.18f)
+                        val isActive = task.id in activeDownloads
+                        val percent = if (isActive) (downloadProgress[task.id] ?: task.progressCurrent) else task.progressCurrent
+                        Text(
+                            if (isActive) "正在下载… $percent%" else "下载中断了，马上重试…",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ArcoColors.Primary
                         )
+                        Spacer(Modifier.height(8.dp))
+                        if (isActive) {
+                            LinearProgressIndicator(
+                                progress = { percent / 100f },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
+                                color = ArcoColors.Primary,
+                                trackColor = ArcoColors.Primary.copy(alpha = 0.18f)
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
+                                color = ArcoColors.Primary,
+                                trackColor = ArcoColors.Primary.copy(alpha = 0.18f)
+                            )
+                        }
                         Spacer(Modifier.height(8.dp))
                         Text(
                             if (task.startAfterDownload) "下载在后台进行，可以离开这个页面。下载完会自动开始识别课文。"
@@ -144,6 +159,8 @@ fun PdfImportScreen(
                             color = ArcoColors.TextPrimary,
                             lineHeight = 21.sp
                         )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(onClick = { RemoteCatalogRepository.deleteTask(task); onBack() }) { Text("删除") }
                     }
 
                     task.status == "downloaded" -> {
