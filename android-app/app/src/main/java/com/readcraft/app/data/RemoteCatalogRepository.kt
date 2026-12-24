@@ -255,7 +255,8 @@ object RemoteCatalogRepository {
             }
             PdfImportService.notifyFinished(appContext, "《${task.fileName}》下载完成", "已标记「已下载」，以后不用重复下载；随时可以识别成课文")
         }
-        if (pageVisible) onDownloadFinished?.invoke(task.id)
+        // 用户点的是「下载并识别」、而且网络目录页还开着时，直接打开任务页；「仅下载」的留在目录里继续挑
+        if (task.startAfterDownload && pageVisible) onDownloadFinished?.invoke(task.id)
     }
 
     private fun failDownload(task: PdfImportTask, message: String) {
@@ -317,7 +318,7 @@ object RemoteCatalogRepository {
         calls.remove(task.id)
         if (outcome.isFailure) part.delete()
         // 网络中断、超时、被取消都是 IOException：统一成给家长看的话，并标成可以重试
-        outcome.exceptionOrNull()?.let { if (it is IOException && it !is DownloadException) throw DownloadException(NETWORK_ERROR, retryable = true) }
+        outcome.exceptionOrNull()?.let { if (it is IOException) throw DownloadException(NETWORK_ERROR, retryable = true) }
         outcome.getOrThrow()
     }
 
