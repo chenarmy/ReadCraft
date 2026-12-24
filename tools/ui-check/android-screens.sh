@@ -65,6 +65,8 @@ elif mode == 'prefix':
     print('NOT FOUND prefix:', want)
 elif mode == 'has':
     sys.exit(0 if any(match(n) for n in nodes) else 1)
+elif mode == 'hasprefix':
+    sys.exit(0 if any((attr(n, 'text') or '').startswith(want) for n in nodes) else 1)
 # 没找到时把当前屏幕上的文字打出来，方便排查走到了哪一屏
 seen = []
 for n in nodes:
@@ -89,6 +91,32 @@ tap_prefix() {
 
 has_text() {
   dump_xml | python3 "$TAP_PY" has "$1" >/dev/null 2>&1
+}
+
+# 当前屏有没有以这段文字开头的节点（比如「下载中 45%」）
+has_prefix() {
+  dump_xml | python3 "$TAP_PY" hasprefix "$1" >/dev/null 2>&1
+}
+
+# 功能检查：找到文字记 PASS，找不到记 FAIL；脚本最后有 FAIL 就以失败退出
+FAILS=0
+check() {
+  if has_text "$2"; then
+    log "CHECK PASS: $1"
+  else
+    log "CHECK FAIL: $1（当前屏没有「$2」）"
+    FAILS=$((FAILS + 1))
+  fi
+}
+
+# 等一段文字出现（最多等 $2 轮，每轮读一次界面树再等 1 秒），到了返回 0
+wait_text() {
+  local i
+  for i in $(seq 1 "${2:-10}"); do
+    has_text "$1" && return 0
+    sleep 1
+  done
+  return 1
 }
 
 # 当前屏没有这段文字时先往下滑几次再点（结果态的「展开」通常在错句卡片下面）
@@ -134,6 +162,9 @@ seed_db() {
       -e "s/__NOW_MINUS_6D_MS__/$((now_ms - 518400000))/g" \
       -e "s/__NOW_MINUS_7D_MS__/$((now_ms - 604800000))/g" \
       -e "s/__NOW_MINUS_10D_MS__/$((now_ms - 864000000))/g" \
+      -e "s/__NOW_MINUS_30M_MS__/$((now_ms - 1800000))/g" \
+      -e "s/__NOW_MINUS_40M_MS__/$((now_ms - 2400000))/g" \
+      -e "s/__NOW_MINUS_50M_MS__/$((now_ms - 3000000))/g" \
       "$1" | adb exec-in run-as "$PKG" sh -c 'cat > files/readcraft_db.json'
   adb shell run-as "$PKG" sh -c "rm -f files/readcraft_db.json.tmp"
   log "seeded db from $(basename "$1")"
@@ -223,9 +254,41 @@ tap_text "返回" 1 2
 tap_text "数学练习册.pdf" 1 2
 shot 20c-pdf-import-failed 2
 tap_text "返回" 1 1
-# 网络目录：用户自己添加的目录列表
+# 网络目录：目录列表 → 浏览（已下载 / 下载失败 / 旧版本建的任务按文件名认出来）→ 后台下载一份
 tap_text "网络目录" 1 2
 shot 20d-remote-catalog 2
+# 本机起一个目录服务（模拟器里用 10.0.2.2:8765 访问）；/slow/ 下的 PDF 故意下得慢，好截「下载中」和通知栏进度
+python3 "$ROOT/tools/ui-check/serve-fixtures.py" "$ROOT/tools/ui-check/fixtures" 8765 >/tmp/fixtures.log 2>&1 &
+FIXTURES_PID=$!
+sleep 1
+tap_text "本机测试目录" 1 3
+shot 20e-remote-catalog-marks 2
+check "已下载的标记和计数" "已下载 2/5"
+tap_text "语文三年级上册.pdf" 1 2 && { shot 20f-remote-catalog-downloaded-dialog 2; tap_text "取消" 1 1; }
+tap_text "英语三年级上册.pdf" 1 2 && { shot 20g-remote-catalog-failed-dialog 2; tap_text "取消" 1 1; }
+tap_text "数学四年级下册.pdf" 1 2 && { shot 20h-remote-catalog-download-dialog 2; tap_text "仅下载" 1 1; }
+sleep 3
+shot 20i-remote-catalog-downloading 1
+# 下载时界面一直在变，读界面树经常读不到，所以这一条只记一行日志，不算失败；以截图为准
+if has_prefix "下载中"; then log "CHECK PASS: 下载中显示百分比"; else log "CHECK INFO: 没读到「下载中」（下载时界面一直在变，以截图 20i 为准）"; fi
+# 回到桌面：下载靠前台服务在后台继续，通知栏能看到进度
+adb shell input keyevent 3
+sleep 4
+adb shell cmd statusbar expand-notifications
+shot 20k-download-notification 2
+adb shell cmd statusbar collapse
+# 回到 App（不重启）：下载还在进行
+sleep 2
+adb shell am start -n "$PKG/.MainActivity" >/dev/null 2>&1
+sleep 3
+shot 20j-remote-catalog-after-background 2
+# 等下完：标记变成「已下载」，计数加一
+wait_text "已下载 3/5" 40
+shot 20l-remote-catalog-downloaded 2
+check "后台下载完成后标记已下载" "已下载 3/5"
+# 下载失败的重试：地址已经不存在，重试后还是失败，行上显示原因
+tap_text "英语三年级上册.pdf" 1 2 && { tap_text "重试下载" 1 3; shot 20m-remote-catalog-retry-failed 2; check "重试失败后仍是下载失败" "下载失败"; }
+kill "$FIXTURES_PID" 2>/dev/null
 tap_text "返回" 1 1
 adb shell input keyevent 4
 sleep 1
@@ -270,5 +333,6 @@ tap_text "更多" && { shot 35-stress-large-font-more; tap_text "关闭" || adb 
 adb shell settings put system font_scale 1.0
 
 rm -f "$TAP_PY"
-log "done: $(ls "$OUT" | wc -l) screenshots"
+log "done: $(ls "$OUT" | wc -l) screenshots, $FAILS check(s) failed"
 ls -la "$OUT"
+[ "$FAILS" -eq 0 ]

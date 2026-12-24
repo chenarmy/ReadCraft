@@ -554,7 +554,7 @@ fun ArticleCaptureScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("PDF 识别任务", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextPrimary)
                         Spacer(Modifier.weight(1f))
-                        val active = pdfTasks.count { it.status in setOf("pending", "ocr", "splitting") }
+                        val active = pdfTasks.count { it.status in setOf("downloading", "pending", "ocr", "splitting") }
                         Text(
                             if (active > 0) "$active 个进行中" else "都可以查看了",
                             fontSize = 13.sp,
@@ -587,7 +587,7 @@ fun ArticleCaptureScreen(
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
-                            if (task.status in setOf("pending", "ocr", "splitting")) {
+                            if (task.status in setOf("downloading", "pending", "ocr", "splitting")) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ArcoColors.Primary)
                             } else {
                                 Text("查看", fontSize = 13.sp, color = ArcoColors.Primary)

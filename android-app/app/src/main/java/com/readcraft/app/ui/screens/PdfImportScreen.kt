@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.widget.Toast
 import com.readcraft.app.data.LocalStoreRepository
+import com.readcraft.app.data.RemoteCatalogRepository
 import com.readcraft.app.domain.PdfImportEngine
 import com.readcraft.app.domain.RecitationLibrary
 import com.readcraft.app.model.AppSettings
@@ -54,9 +55,8 @@ import com.readcraft.app.pdf.PdfImportQueue
 import com.readcraft.app.ui.components.ArcoCard
 import com.readcraft.app.ui.components.ArcoTag
 import com.readcraft.app.ui.theme.ArcoColors
-import java.io.File
 
-/** PDF 识别课文的详情页：看进度、勾选要导入的课文、批量导入 */
+/** PDF 识别课文的详情页：看下载和识别的进度、开始识别、勾选要导入的课文、批量导入 */
 @Composable
 fun PdfImportScreen(
     repo: LocalStoreRepository,
@@ -66,6 +66,7 @@ fun PdfImportScreen(
 ) {
     val context = LocalContext.current
     val snapshot by repo.state.collectAsState()
+    val downloadProgress by RemoteCatalogRepository.progress.collectAsState()
     val task = snapshot.pdfImports.firstOrNull { it.id == taskId }
     var saveToLibrary by remember { mutableStateOf(true) }
     var expandedId by remember { mutableStateOf<String?>(null) }
@@ -112,7 +113,8 @@ fun PdfImportScreen(
             return
         }
 
-        val processing = task.status in setOf("pending", "ocr", "splitting", "importing")
+        val processing = task.status in setOf("downloading", "pending", "ocr", "splitting", "importing")
+        val apiKeyReady = settings.deepseek.apiKey.isNotBlank()
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -123,29 +125,76 @@ fun PdfImportScreen(
             // 状态卡
             ArcoCard(containerColor = ArcoColors.PrimaryLight) {
                 when {
+                    // 从网络目录来的任务：下载 → 已下载 → 识别，每一步都能接着做
+                    task.status == "downloading" -> {
+                        val percent = downloadProgress[task.id] ?: task.progressCurrent
+                        Text("正在下载… $percent%", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ArcoColors.Primary)
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { percent / 100f },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
+                            color = ArcoColors.Primary,
+                            trackColor = ArcoColors.Primary.copy(alpha = 0.18f)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            if (task.startAfterDownload) "下载在后台进行，可以离开这个页面。下载完会自动开始识别课文。"
+                            else "下载在后台进行，可以离开这个页面，也可以切到后台。完成后标记「已下载」，随时可以识别成课文。",
+                            fontSize = 14.sp,
+                            color = ArcoColors.TextPrimary,
+                            lineHeight = 21.sp
+                        )
+                    }
+
+                    task.status == "downloaded" -> {
+                        Text("已下载", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ArcoColors.Success)
+                        Text(
+                            "PDF 已经在这台设备上，不用重新下载。随时可以识别整本文字、拆成一篇篇课文（识别文字按页计费）。",
+                            fontSize = 13.sp,
+                            color = ArcoColors.TextSecondary,
+                            lineHeight = 19.sp
+                        )
+                        if (!apiKeyReady) {
+                            Spacer(Modifier.height(8.dp))
+                            Text("请先在「家长中心」里填好识别服务的 API Key，再开始识别。", fontSize = 13.sp, color = ArcoColors.Danger, lineHeight = 19.sp)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Button(
+                                onClick = { PdfImportQueue.startRecognition(task.id) },
+                                enabled = apiKeyReady,
+                                colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
+                                shape = RoundedCornerShape(10.dp)
+                            ) { Text("识别课文") }
+                            OutlinedButton(onClick = { RemoteCatalogRepository.deleteTask(task); onBack() }) { Text("删除") }
+                        }
+                    }
+
+                    task.status == "download_failed" -> {
+                        Text("下载没有完成", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ArcoColors.Danger)
+                        Spacer(Modifier.height(6.dp))
+                        Text(task.error.ifBlank { "请再试一次，或者换一份 PDF。" }, fontSize = 14.sp, color = ArcoColors.TextPrimary, lineHeight = 21.sp)
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(onClick = { RemoteCatalogRepository.redownload(task) }) { Text("重试下载") }
+                            OutlinedButton(onClick = { RemoteCatalogRepository.deleteTask(task); onBack() }) { Text("删除记录") }
+                        }
+                    }
+
                     task.status == "failed" -> {
+                        // 识别失败后 PDF 还在：直接再试一次；PDF 被清理掉了：重新下载（下完自动接着识别）
+                        val needRedownload = task.sourceUrl.isNotBlank() && !RemoteCatalogRepository.pdfFileExists(task)
                         Text("识别没有完成", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ArcoColors.Primary)
                         Spacer(Modifier.height(6.dp))
                         Text(task.error.ifBlank { "请再试一次，或者换一份 PDF。" }, fontSize = 14.sp, color = ArcoColors.TextPrimary, lineHeight = 21.sp)
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(onClick = {
-                                repo.updatePdfImportTask(task.id) {
-                                    it.copy(
-                                        status = if (it.pages.isNotEmpty()) "splitting" else "pending",
-                                        error = "",
-                                        lessons = emptyList(),
-                                        progressCurrent = 0,
-                                        progressTotal = 0
-                                    )
-                                }
-                                PdfImportQueue.kick()
-                            }) { Text("再试一次") }
-                            OutlinedButton(onClick = {
-                                File(task.filePath).delete()
-                                repo.deletePdfImportTask(task.id)
-                                onBack()
-                            }) { Text("删除记录") }
+                            if (needRedownload) {
+                                OutlinedButton(onClick = { RemoteCatalogRepository.redownload(task) }) { Text("重新下载") }
+                            } else {
+                                OutlinedButton(onClick = { PdfImportQueue.retryRecognition(task.id) }) { Text("再试一次") }
+                            }
+                            OutlinedButton(onClick = { RemoteCatalogRepository.deleteTask(task); onBack() }) { Text("删除记录") }
                         }
                     }
 

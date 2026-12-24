@@ -31,15 +31,17 @@ PdfImportLesson(
 
 PdfImportTask(
   id, fileName, filePath, tag,
-  status,                     // pending | ocr | splitting | ready | importing | done | failed | cancelled
-  progressCurrent, progressTotal, stageLabel, error,
+  sourceUrl = "",             // v1.7：从网络目录下载时记下下载地址，目录里据此标记「已下载」；本机选的文件为空
+  startAfterDownload = false, // v1.7：用户点的是「下载并识别」，下载完自动开始识别
+  status,                     // downloading | downloaded | download_failed | pending | ocr | splitting | ready | importing | done | failed | cancelled
+  progressCurrent, progressTotal, stageLabel, error,   // downloading 时 progressCurrent 是百分比（0..100）
   pageCount, pages,           // OCR 按页文字，保留用于重试
   lessons,
   createdAt, updatedAt
 )
 ```
 
-`LocalDatabaseSnapshot.pdfImports` 是新字段；旧备份没有它时按空数组处理。备份里会带上任务列表，但 `filePath` 是本机路径，换设备后文件不存在时任务会标记失败并提示重新选择。
+`LocalDatabaseSnapshot.pdfImports` 是新字段；旧备份没有它时按空数组处理。`sourceUrl` / `startAfterDownload` 是 v1.7 新增，旧数据缺这两个字段时按空串 / false 处理。从网络目录下载的任务从 `downloading` 起就有记录，下载这一步的规则见 `remote-catalog.md`。备份里会带上任务列表，但 `filePath` 是本机路径，换设备后文件不存在时任务会标记失败并提示重新选择。
 
 ## 4. 识别与拆分
 

@@ -1,5 +1,6 @@
 package com.readcraft.app.domain
 
+import com.readcraft.app.model.PdfImportTask
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -174,6 +175,83 @@ object RemoteCatalogEngine {
     }
 
     fun tagFor(fileName: String): String = PdfImportEngine.tagFromFileName(fileName)
+
+    // ---------- 下载与识别的每一步：下载过一次的 PDF 不再下载第二次 ----------
+
+    /** GitHub 的文件下载地址：raw.githubusercontent.com/owner/repo/<分支或提交号>/路径 */
+    private val githubRaw = Regex("^https?://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)(?:/(.*))?$")
+    private val commitSha = Regex("^[0-9a-fA-F]{40}$")
+
+    /** GitHub raw 地址拆出来的部分：path 已经去掉提交号、逐段解码 */
+    private data class GithubRawFile(val owner: String, val repo: String, val path: String, val pinnedByCommit: Boolean)
+
+    /**
+     * 两个地址是不是同一份远程文件。
+     * - 都是 GitHub raw 地址：只看仓库和路径。按提交号固定的地址（目录页面给的都是这种）去掉提交号再比；
+     *   另一边是分支名（接口或 JSON 索引给的）时，分支名只占一段，去掉这一段再比；
+     * - 其他地址：去掉 # 后面部分后完全相同才算同一个；任一为空则不是。
+     */
+    fun isSameRemoteFile(a: String, b: String): Boolean {
+        val ua = a.trim()
+        val ub = b.trim()
+        if (ua.isBlank() || ub.isBlank()) return false
+        val files = listOfNotNull(githubRawFile(ua), githubRawFile(ub))
+        if (files.size == 2) {
+            val (first, second) = files
+            if (!first.owner.equals(second.owner, true) || !first.repo.equals(second.repo, true)) return false
+            if (first.path == second.path) return true
+            val pinnedIndex = files.indexOfFirst { it.pinnedByCommit }
+            if (pinnedIndex < 0) return false
+            val pinned = files[pinnedIndex]
+            val branched = files[1 - pinnedIndex]
+            return !branched.pinnedByCommit && branched.path.substringAfter('/', "") == pinned.path
+        }
+        if (githubRaw.containsMatchIn(ua) || githubRaw.containsMatchIn(ub)) return false
+        return ua.substringBefore('#') == ub.substringBefore('#')
+    }
+
+    private fun githubRawFile(url: String): GithubRawFile? {
+        val m = githubRaw.find(url) ?: return null
+        val (owner, repo, rest) = m.destructured
+        val segments = rest.split('/').filter { it.isNotBlank() }
+        val pinned = segments.firstOrNull()?.let { commitSha.matches(it) } == true
+        val path = (if (pinned) segments.drop(1) else segments).joinToString("/") { decodeSegment(it) }
+        return GithubRawFile(owner = owner, repo = repo, path = path, pinnedByCommit = pinned)
+    }
+
+    private fun decodeSegment(segment: String): String =
+        runCatching { java.net.URLDecoder.decode(segment.replace("+", "%2B"), "UTF-8") }.getOrDefault(segment)
+
+    /**
+     * 目录里的这一项对应的识别任务（一份 PDF 一条，重新下载、重试都复用它），新的在前：
+     * 按下载地址找；旧版本建的任务（和本机选的文件）没记地址，按文件名找。
+     */
+    fun findItemTask(tasks: List<PdfImportTask>, item: RemoteCatalogItem): PdfImportTask? =
+        // 先按下载地址找（新的在前）；旧版本建的任务没记地址，再按文件名找
+        tasks.firstOrNull { it.sourceUrl.isNotBlank() && isSameRemoteFile(it.sourceUrl, item.url) }
+            ?: tasks.firstOrNull { it.sourceUrl.isBlank() && it.fileName == item.name }
+
+    /** 目录里一项处在哪一步 */
+    enum class ItemState { NOT_DOWNLOADED, DOWNLOADING, DOWNLOADED, RECOGNIZING, RECOGNIZED, RECOGNIZE_FAILED, DOWNLOAD_FAILED, FILE_MISSING }
+
+    /**
+     * 一项现在处在哪一步。[fileExists]：任务的 PDF 还在不在（存在且不是空的）。
+     * 识别失败且 PDF 不在了、又有下载地址时是 FILE_MISSING（要重新下载）；本机选的文件没有下载地址，只能删除记录，按识别失败处理。
+     */
+    fun itemState(task: PdfImportTask?, fileExists: Boolean): ItemState = when {
+        task == null -> ItemState.NOT_DOWNLOADED
+        task.status == "downloading" -> ItemState.DOWNLOADING
+        task.status == "download_failed" -> ItemState.DOWNLOAD_FAILED
+        task.status == "failed" && !fileExists && task.sourceUrl.isNotBlank() -> ItemState.FILE_MISSING
+        task.status in setOf("pending", "ocr", "splitting", "importing") -> ItemState.RECOGNIZING
+        task.status in setOf("ready", "done") -> ItemState.RECOGNIZED
+        task.status == "failed" -> ItemState.RECOGNIZE_FAILED
+        else -> ItemState.DOWNLOADED
+    }
+
+    /** PDF 已经在这台设备上（之后识别的每一步都算已下载）；数「已下载 N/M」用 */
+    fun isDownloaded(state: ItemState): Boolean =
+        state in setOf(ItemState.DOWNLOADED, ItemState.RECOGNIZING, ItemState.RECOGNIZED, ItemState.RECOGNIZE_FAILED)
 
     private fun encodePath(path: String): String =
         path.split('/').filter { it.isNotBlank() }

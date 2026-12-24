@@ -3,6 +3,7 @@ package com.readcraft.app
 import com.readcraft.app.domain.PdfImportEngine
 import com.readcraft.app.model.LocalDatabaseSnapshot
 import com.readcraft.app.model.PdfImportLesson
+import com.readcraft.app.model.PdfImportTask
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -102,5 +103,31 @@ class PdfImportEngineTest {
         val old = """{"version":"1.0.0","articles":[],"homeworks":[],"settings":{}}"""
         val decoded = Json { ignoreUnknownKeys = true }.decodeFromString<LocalDatabaseSnapshot>(old)
         assertTrue(decoded.pdfImports.isEmpty())
+    }
+
+    @Test
+    fun task_fromOldVersionDecodesWithoutSourceUrlAndStartAfterDownload() {
+        // v1.6.1 及更早的任务没有 sourceUrl / startAfterDownload：按空串 / false 处理，其余字段原样保留
+        val old = """
+            {"version":"1.0.0","articles":[],"homeworks":[],"settings":{},"pdfImports":[
+              {"id":"pdf_1","fileName":"语文三年级上册.pdf","filePath":"/data/pdf_1.pdf","tag":"语文·三年级上册",
+               "status":"ready","pageCount":12,"lessons":[],"createdAt":1,"updatedAt":2}
+            ]}
+        """.trimIndent()
+        val task = Json { ignoreUnknownKeys = true }.decodeFromString<LocalDatabaseSnapshot>(old).pdfImports.single()
+        assertEquals("", task.sourceUrl)
+        assertEquals(false, task.startAfterDownload)
+        assertEquals("语文三年级上册.pdf", task.fileName)
+    }
+
+    @Test
+    fun taskStatusLabel_coversDownloadSteps() {
+        fun task(status: String, progress: Int = 0) =
+            PdfImportTask(id = "t", fileName = "x.pdf", filePath = "/data/t.pdf", status = status, progressCurrent = progress, progressTotal = 100, createdAt = 1L, updatedAt = 1L)
+        assertEquals("正在下载…", PdfImportEngine.taskStatusLabel(task("downloading")))
+        assertEquals("正在下载 45%", PdfImportEngine.taskStatusLabel(task("downloading", 45)))
+        assertEquals("已下载，还没有识别课文", PdfImportEngine.taskStatusLabel(task("downloaded", 100)))
+        assertEquals("下载失败", PdfImportEngine.taskStatusLabel(task("download_failed")))
+        assertEquals("等待识别", PdfImportEngine.taskStatusLabel(task("pending")))
     }
 }

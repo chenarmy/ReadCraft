@@ -1,12 +1,15 @@
 package com.readcraft.app
 
 import com.readcraft.app.domain.RemoteCatalogEngine
+import com.readcraft.app.domain.RemoteCatalogItem
+import com.readcraft.app.model.PdfImportTask
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 网络目录：GitHub 地址转换、目录 JSON 解析、JSON 索引解析 */
+/** 网络目录：GitHub 地址转换、目录 JSON 解析、JSON 索引解析、下载与识别每一步的判断 */
 class RemoteCatalogEngineTest {
 
     @Test
@@ -96,5 +99,79 @@ class RemoteCatalogEngineTest {
         assertEquals("500 B", RemoteCatalogEngine.displaySize(500))
         assertEquals("", RemoteCatalogEngine.displaySize(0))
         assertEquals("语文·一年级上册", RemoteCatalogEngine.tagFor("义务教育教科书·语文一年级上册.pdf"))
+    }
+
+    // ---------- 下载与识别的每一步 ----------
+
+    private val sha = "e2b3f62213c77bb8c33c5be355f97625ea1b8b61"
+    private val otherSha = "0000000000000000000000000000000000000000"
+    private val pinnedUrl = "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/$sha/%E5%B0%8F%E5%AD%A6/%E8%AF%AD%E6%96%87/a.pdf"
+
+    @Test
+    fun isSameRemoteFile_ignoresCommitAndDecodesPath() {
+        val pinnedAgain = "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/$otherSha/%E5%B0%8F%E5%AD%A6/%E8%AF%AD%E6%96%87/a.pdf"
+        val byBranch = "https://raw.githubusercontent.com/tapxworld/chinatextbook/master/小学/语文/a.pdf"
+        val otherFile = "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/$sha/%E5%B0%8F%E5%AD%A6/%E6%95%B0%E5%AD%A6/a.pdf"
+        val otherRepo = "https://raw.githubusercontent.com/other/ChinaTextbook/$sha/%E5%B0%8F%E5%AD%A6/%E8%AF%AD%E6%96%87/a.pdf"
+        // 仓库一更新提交号就变：同一个文件按仓库 + 路径认
+        assertTrue(RemoteCatalogEngine.isSameRemoteFile(pinnedUrl, pinnedAgain))
+        // 一边按提交号固定、一边是分支名：分支名只占一段，去掉再比（接口给的是没编码的中文）
+        assertTrue(RemoteCatalogEngine.isSameRemoteFile(pinnedUrl, byBranch))
+        assertTrue(RemoteCatalogEngine.isSameRemoteFile(byBranch, pinnedUrl))
+        assertFalse(RemoteCatalogEngine.isSameRemoteFile(pinnedUrl, otherFile))
+        assertFalse(RemoteCatalogEngine.isSameRemoteFile(pinnedUrl, otherRepo))
+        // 其他地址：去掉 # 后面部分后完全相同才算同一个
+        assertTrue(RemoteCatalogEngine.isSameRemoteFile("https://example.com/a.pdf#top", "https://example.com/a.pdf"))
+        assertFalse(RemoteCatalogEngine.isSameRemoteFile("https://example.com/a.pdf", "https://example.com/b.pdf"))
+        assertFalse(RemoteCatalogEngine.isSameRemoteFile("", "https://example.com/a.pdf"))
+        assertFalse(RemoteCatalogEngine.isSameRemoteFile("https://example.com/a.pdf", ""))
+        assertFalse(RemoteCatalogEngine.isSameRemoteFile(pinnedUrl, "https://example.com/a.pdf"))
+    }
+
+    private fun task(id: String, fileName: String, status: String, sourceUrl: String = "") =
+        PdfImportTask(id = id, fileName = fileName, filePath = "/data/files/pdf_imports/$id.pdf", status = status, sourceUrl = sourceUrl, createdAt = 1L, updatedAt = 1L)
+
+    private val item = RemoteCatalogItem("语文三年级上册.pdf", pinnedUrl, "pdf")
+
+    @Test
+    fun findItemTask_prefersSourceUrlThenLegacyFileName() {
+        val byUrl = task("t_url", "随便叫什么.pdf", "downloaded", sourceUrl = "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/$otherSha/%E5%B0%8F%E5%AD%A6/%E8%AF%AD%E6%96%87/a.pdf")
+        val legacy = task("t_legacy", "语文三年级上册.pdf", "ready")
+        val unrelated = task("t_other", "数学.pdf", "ready", sourceUrl = "https://example.com/math.pdf")
+        assertEquals(byUrl, RemoteCatalogEngine.findItemTask(listOf(unrelated, legacy, byUrl), item))
+        // v1.6.1 及更早建的任务没记下载地址：按文件名认
+        assertEquals(legacy, RemoteCatalogEngine.findItemTask(listOf(unrelated, legacy), item))
+        assertNull(RemoteCatalogEngine.findItemTask(listOf(unrelated), item))
+    }
+
+    @Test
+    fun itemState_coversEveryStep() {
+        assertEquals(RemoteCatalogEngine.ItemState.NOT_DOWNLOADED, RemoteCatalogEngine.itemState(null, fileExists = true))
+        assertEquals(RemoteCatalogEngine.ItemState.DOWNLOADING, RemoteCatalogEngine.itemState(task("a", "x", "downloading"), false))
+        assertEquals(RemoteCatalogEngine.ItemState.DOWNLOADED, RemoteCatalogEngine.itemState(task("b", "x", "downloaded"), false))
+        assertEquals(RemoteCatalogEngine.ItemState.DOWNLOAD_FAILED, RemoteCatalogEngine.itemState(task("c", "x", "download_failed"), false))
+        for (status in listOf("pending", "ocr", "splitting", "importing")) {
+            assertEquals(RemoteCatalogEngine.ItemState.RECOGNIZING, RemoteCatalogEngine.itemState(task("d", "x", status), true))
+        }
+        for (status in listOf("ready", "done")) {
+            // 课文已经存在任务里，PDF 不在了也算已识别
+            assertEquals(RemoteCatalogEngine.ItemState.RECOGNIZED, RemoteCatalogEngine.itemState(task("e", "x", status), false))
+        }
+        assertEquals(RemoteCatalogEngine.ItemState.RECOGNIZE_FAILED, RemoteCatalogEngine.itemState(task("f", "x", "failed"), true))
+        // 识别失败且 PDF 不在了：有下载地址的要重新下载；本机选的文件没有下载地址，只能删除记录
+        assertEquals(
+            RemoteCatalogEngine.ItemState.FILE_MISSING,
+            RemoteCatalogEngine.itemState(task("g", "x", "failed", sourceUrl = pinnedUrl), false)
+        )
+        assertEquals(RemoteCatalogEngine.ItemState.RECOGNIZE_FAILED, RemoteCatalogEngine.itemState(task("h", "x", "failed"), false))
+    }
+
+    @Test
+    fun isDownloaded_countsEveryStepAfterDownload() {
+        val states = RemoteCatalogEngine.ItemState.values().associateWith { RemoteCatalogEngine.isDownloaded(it) }
+        assertEquals(
+            setOf(RemoteCatalogEngine.ItemState.DOWNLOADED, RemoteCatalogEngine.ItemState.RECOGNIZING, RemoteCatalogEngine.ItemState.RECOGNIZED, RemoteCatalogEngine.ItemState.RECOGNIZE_FAILED),
+            states.filterValues { it }.keys
+        )
     }
 }

@@ -169,7 +169,12 @@ data class PdfImportTask(
     val fileName: String,
     val filePath: String,
     val tag: String = "PDF导入",
-    // pending | ocr | splitting | ready | importing | done | failed | cancelled
+    // 从网络目录下载时记下下载地址，目录里据此标记「已下载」；本机选的文件和旧版本建的任务为空
+    val sourceUrl: String = "",
+    // 从网络目录下载时用户点的是「下载并识别」：下载完自动开始识别
+    val startAfterDownload: Boolean = false,
+    // downloading | downloaded | download_failed | pending | ocr | splitting | ready | importing | done | failed | cancelled
+    // downloading 时 progressCurrent 是百分比（0..100）
     val status: String = "pending",
     val progressCurrent: Int = 0,
     val progressTotal: Int = 0,

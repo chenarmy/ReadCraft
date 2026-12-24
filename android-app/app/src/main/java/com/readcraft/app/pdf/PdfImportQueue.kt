@@ -40,17 +40,22 @@ object PdfImportQueue {
                 repo.updatePdfImportTask(task.id) { it.copy(status = "ready", stageLabel = "找到 ${it.lessons.size} 篇课文") }
             }
             scope.launch {
+                var holdsService = false
                 try {
                     while (true) {
                         val task = nextTask() ?: break
+                        // 有任务要跑才开前台服务（没有任务时开了又立刻停，个别系统版本会报错）
+                        if (!holdsService) {
+                            PdfImportService.acquire(appContext)
+                            holdsService = true
+                        }
                         process(task.id)
                     }
                 } finally {
                     running.set(false)
+                    if (holdsService) PdfImportService.release(appContext)
                     if (nextTask() != null) {
                         kick()
-                    } else {
-                        PdfImportService.stop(appContext)
                     }
                 }
             }
@@ -59,6 +64,28 @@ object PdfImportQueue {
 
     private fun nextTask(): PdfImportTask? =
         repo.state.value.pdfImports.firstOrNull { it.status in setOf("pending", "ocr", "splitting") }
+
+    /** 下载成功的 PDF 开始识别课文 */
+    fun startRecognition(taskId: String) {
+        repo.updatePdfImportTask(taskId) {
+            it.copy(status = "pending", error = "", stageLabel = "等待识别…", progressCurrent = 0, progressTotal = 0)
+        }
+        kick()
+    }
+
+    /** 识别失败后再试一次：已经识别过文字的不再重复上传，直接接着拆课文 */
+    fun retryRecognition(taskId: String) {
+        repo.updatePdfImportTask(taskId) {
+            it.copy(
+                status = if (it.pages.isNotEmpty()) "splitting" else "pending",
+                error = "",
+                lessons = emptyList(),
+                progressCurrent = 0,
+                progressTotal = 0
+            )
+        }
+        kick()
+    }
 
     private fun fail(task: PdfImportTask, message: String) {
         repo.updatePdfImportTask(task.id) {
@@ -70,19 +97,26 @@ object PdfImportQueue {
         val task = repo.state.value.pdfImports.firstOrNull { it.id == taskId } ?: return
         val settings = repo.state.value.settings
         if (settings.deepseek.apiKey.isBlank()) {
-            fail(task, "请先在「家长中心」里填好识别服务的 API Key，再重新识别。")
+            fail(
+                task,
+                if (task.sourceUrl.isNotBlank()) "请先在「家长中心」里填好识别服务的 API Key，再点「重试识别」。PDF 已经下载好了，不用重新下载。"
+                else "请先在「家长中心」里填好识别服务的 API Key，再重新识别。"
+            )
             return
         }
         val file = File(task.filePath)
         if (!file.exists() || file.length() == 0L) {
-            fail(task, "PDF 文件不在了，请重新选择一次。")
+            fail(
+                task,
+                if (task.sourceUrl.isNotBlank()) "PDF 文件不在了（可能被系统清理了）。重新下载后可以接着识别，不用再识别整本文字。"
+                else "PDF 文件不在了，请重新选择一次。"
+            )
             return
         }
         if (file.length() > 100L * 1024 * 1024) {
             fail(task, "PDF 超过 100 MB，识别服务一次处理不了。请先把它拆成几份再导入。")
             return
         }
-        PdfImportService.start(appContext)
         try {
             // 已经识别过文字（上次在拆分阶段被打断）就不再重复上传，直接接着拆课文
             var pages = task.pages

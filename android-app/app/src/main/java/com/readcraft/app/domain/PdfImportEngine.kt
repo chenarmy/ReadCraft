@@ -175,6 +175,9 @@ object PdfImportEngine {
     }
 
     fun taskStatusLabel(task: PdfImportTask): String = when (task.status) {
+        "downloading" -> if (task.progressCurrent > 0) "正在下载 ${task.progressCurrent}%" else "正在下载…"
+        "downloaded" -> "已下载，还没有识别课文"
+        "download_failed" -> "下载失败"
         "pending" -> "等待识别"
         "ocr" -> "正在识别文字…"
         "splitting" -> if (task.progressTotal > 0) "正在拆分课文 ${task.progressCurrent}/${task.progressTotal}" else "正在拆分课文…"

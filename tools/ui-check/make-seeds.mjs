@@ -88,11 +88,28 @@ const result = {
       id: 'pdf_seed_failed', fileName: '数学练习册.pdf', filePath: '/data/data/com.readcraft.app/files/pdf_imports/pdf_seed_failed.pdf',
       tag: '数学·一年级上册', status: 'failed', stageLabel: '识别失败', error: '没有找到课文。请确认这是语文教材，或者点「再试一次」。',
       pageCount: 0, pages: [], lessons: [], createdAt: '__NOW_MINUS_2H_MS__', updatedAt: '__NOW_MINUS_2H_MS__'
+    },
+    // 从网络目录来的：一份下载成功（等用户点「识别课文」）、一份下载失败；本机测试目录里同名的两项会显示对应的标记
+    {
+      id: 'pdf_seed_downloaded', fileName: '语文三年级上册.pdf', filePath: '/data/data/com.readcraft.app/files/pdf_imports/pdf_seed_downloaded.pdf',
+      tag: '语文·三年级上册', sourceUrl: 'http://10.0.2.2:8765/语文三年级上册.pdf', status: 'downloaded',
+      stageLabel: '下载成功', progressCurrent: 100, progressTotal: 100,
+      pageCount: 0, pages: [], lessons: [], createdAt: '__NOW_MINUS_40M_MS__', updatedAt: '__NOW_MINUS_40M_MS__'
+    },
+    {
+      id: 'pdf_seed_download_failed', fileName: '英语三年级上册.pdf', filePath: '/data/data/com.readcraft.app/files/pdf_imports/pdf_seed_download_failed.pdf',
+      tag: '英语·三年级上册', sourceUrl: 'http://10.0.2.2:8765/missing.pdf', status: 'download_failed',
+      stageLabel: '下载失败', error: '文件不存在（404），可能已经从目录里移走了。',
+      pageCount: 0, pages: [], lessons: [], createdAt: '__NOW_MINUS_30M_MS__', updatedAt: '__NOW_MINUS_30M_MS__'
     }
   ],
   remoteCatalogs: [
     {
       id: 'catalog_seed', title: '示例教材目录', url: 'https://example.com/catalog.json', createdAt: '__NOW_MINUS_3H_MS__'
+    },
+    {
+      // 截图脚本在本机 8765 端口起了一个目录服务（serve-fixtures.py），模拟器里用 10.0.2.2 访问
+      id: 'catalog_seed_local', title: '本机测试目录', url: 'http://10.0.2.2:8765/catalog.json', createdAt: '__NOW_MINUS_50M_MS__'
     }
   ]
 };
