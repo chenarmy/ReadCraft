@@ -35,6 +35,66 @@ function stripParamType(p) {
   return name + ' ' + rest.slice(eq).trim();
 }
 
+/**
+ * 同 stripParamType，但认得参数类型里的尖括号和箭头函数：
+ * `mutator: (task: PdfImportTask) => PdfImportTask` → `mutator`（`=>` 的等号不是默认值）。
+ */
+function stripParamTypeDeep(p) {
+  let depth = 0;
+  let colon = -1;
+  let eq = -1;
+  for (let i = 0; i < p.length; i++) {
+    const ch = p[i];
+    if (ch === '(' || ch === '[' || ch === '{' || ch === '<') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}' || ch === '>') depth--;
+    else if (ch === '=' && p[i + 1] === '>') { i++; continue; }
+    else if (ch === ':' && depth === 0 && colon < 0) colon = i;
+    else if (ch === '=' && depth === 0 && eq < 0) eq = i;
+  }
+  if (colon < 0) return p.trim();
+  const name = p.slice(0, colon).trim();
+  if (eq < 0) return name;
+  return name + ' ' + p.slice(eq).trim();
+}
+
+/**
+ * 去掉函数声明里的参数类型和返回类型，参数里可以再套括号 / 箭头函数：
+ * `function f(id: string, mutator: (t: Task) => Task): void {` → `function f(id, mutator) {`
+ */
+function stripFunctionDeclarations(src) {
+  const re = /\bfunction\s+[A-Za-z_$][\w$]*\s*(?:<[^<>]*>)?\s*\(/g;
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    const open = m.index + m[0].length - 1;
+    let depth = 0;
+    let close = -1;
+    for (let i = open; i < src.length; i++) {
+      const ch = src[i];
+      if (ch === '(') depth++;
+      else if (ch === ')') {
+        depth--;
+        if (depth === 0) {
+          close = i;
+          break;
+        }
+      }
+    }
+    if (close < 0) continue;
+    const cleaned = splitTopLevelParams(src.slice(open + 1, close)).map(stripParamTypeDeep).join(', ');
+    let bodyStart = close + 1;
+    if (/^\s*:/.test(src.slice(bodyStart))) {
+      const brace = src.indexOf('{', bodyStart);
+      if (brace >= 0) bodyStart = brace;
+    }
+    out += src.slice(last, open + 1) + cleaned + ')';
+    last = bodyStart;
+    re.lastIndex = bodyStart;
+  }
+  return out + src.slice(last);
+}
+
 function loadUtsModule(relPath, extraScope = {}) {
   let src = fs.readFileSync(path.join(ROOT, relPath), 'utf8');
   // Remove import statements & object-literal type declarations
@@ -53,6 +113,8 @@ function loadUtsModule(relPath, extraScope = {}) {
   ];
   src = src.replace(/export\s+function\s+/g, 'function ');
   src = src.replace(/export\s+const\s+/g, 'const ');
+  // 先处理参数里带括号的函数声明，再用通用规则扫一遍其余的函数和箭头函数
+  src = stripFunctionDeclarations(src);
 
   // Strip parameter types and return types of function declarations
   src = src.replace(/\(([^)]*)\)\s*:\s*[^{;=$'"`\n]+?\s*\{/g, (_, params) => {
@@ -61,6 +123,8 @@ function loadUtsModule(relPath, extraScope = {}) {
   });
   // Strip typed arrow functions: (a: T): R => {  →  (a) => {
   src = src.replace(/\(([^()]*)\)\s*:\s*[^{;=$'"`\n]+?\s*=>/g, (_, params) => `(${splitTopLevelParams(params).map(stripParamType).join(', ')}) =>`);
+  // Typed arrow functions without a return type: (a: T, b: U) => {  →  (a, b) => {
+  src = src.replace(/\(([^()]*)\)\s*=>/g, (whole, params) => params.includes(':') ? `(${splitTopLevelParams(params).map(stripParamTypeDeep).join(', ')}) =>` : whole);
   // Strip type casts: v as string / parsed as UTSJSONObject / arr as Array<any>
   src = src.replace(/\s+as\s+[A-Za-z_]\w*(?:<[^<>\n]*>)?/g, '');
   // Strip non-null assertions: cacheSettings!.x → cacheSettings.x ; foo()!.x → foo().x ; onProgress!(x) → onProgress(x)
@@ -984,6 +1048,37 @@ assert.equal(restoredPdf[0].filePath, '');
 assert.equal(restoredPdf[0].updatedAt, 0);
 assert.deepEqual(restoredPdf[0].pages, []);
 assert.deepEqual(restoredPdf[0].lessons, []);
+// v1.6.1 及更早的备份没有下载地址和「下载并识别」标记：按空串 / false 处理
+// （Android 端 PdfImportTask 的 sourceUrl = ""、startAfterDownload = false）
+assert.equal(restoredPdf[0].sourceUrl, '', 'Old backups without sourceUrl decode as an empty string');
+assert.equal(restoredPdf[0].startAfterDownload, false, 'Old backups without startAfterDownload decode as false');
+// v1.7：从网络目录下载的任务带着下载地址和标记一起存、一起备份、一起恢复；新状态 downloading / downloaded / download_failed 原样保存
+const storedDownload = storageMod.parsePdfImportTaskJson(new FakeJSONObject({
+  id: 'pdf_dl', fileName: '示例.pdf', filePath: '/data/pdf_imports/pdf_dl.pdf', sourceUrl: 'https://e.com/a.pdf', startAfterDownload: true,
+  status: 'downloading', progressCurrent: 45, progressTotal: 100, stageLabel: '正在下载…', createdAt: 1, updatedAt: 2
+}));
+assert.equal(storedDownload.sourceUrl, 'https://e.com/a.pdf');
+assert.equal(storedDownload.startAfterDownload, true);
+assert.equal(storedDownload.status, 'downloading');
+assert.equal(storedDownload.progressTotal, 100);
+storageMod.upsertPdfImportTask(storedDownload);
+assert.equal(storageMod.getPdfImportTaskById('pdf_dl').sourceUrl, 'https://e.com/a.pdf');
+assert.equal(storageMod.getPdfImportTaskById('pdf_dl').startAfterDownload, true);
+const exportedDownload = JSON.parse(storageMod.exportAllLocalDataJson());
+const exportedDownloadTask = exportedDownload.pdfImports.find(t => t.id === 'pdf_dl');
+assert.equal(exportedDownloadTask.sourceUrl, 'https://e.com/a.pdf', 'Backups carry the download address');
+assert.equal(exportedDownloadTask.startAfterDownload, true, 'Backups carry the download-and-recognize flag');
+assert.equal(exportedDownloadTask.status, 'downloading');
+// 换一台设备恢复：标记还在，文件不在了（路径是原来那台设备的）
+assert.equal(storageMod.importAllLocalDataJson(JSON.stringify({
+  version: '1.0.0',
+  pdfImports: [{ id: 'pdf_r', fileName: '别的设备.pdf', filePath: '/other/pdf_imports/pdf_r.pdf', sourceUrl: 'https://e.com/r.pdf', startAfterDownload: true, status: 'downloaded', createdAt: 5 }]
+})), true);
+const restoredDownload = storageMod.loadPdfImportTasks();
+assert.equal(restoredDownload.length, 1);
+assert.equal(restoredDownload[0].status, 'downloaded');
+assert.equal(restoredDownload[0].sourceUrl, 'https://e.com/r.pdf');
+assert.equal(restoredDownload[0].startAfterDownload, true);
 // 旧备份没有 pdfImports 字段：恢复后任务为空
 assert.equal(storageMod.importAllLocalDataJson(JSON.stringify({
   version: '1.0.0', articles: [], homeworks: [], libraryItems: [], settings: {}
@@ -1269,8 +1364,22 @@ assert.equal(pdfEngine.taskStatusLabel(mkTask('done', { lessons: afterImport }))
 assert.equal(pdfEngine.taskStatusLabel(mkTask('failed')), '识别失败');
 assert.equal(pdfEngine.taskStatusLabel(mkTask('cancelled')), '已取消');
 assert.equal(pdfEngine.taskStatusLabel(mkTask('whatever', { stageLabel: '别的阶段' })), '别的阶段');
+// v1.7 下载的几步，与 Android 端 taskStatusLabel 一致：进度大于 0 是百分比，否则「正在下载…」
+assert.equal(pdfEngine.taskStatusLabel(mkTask('downloading')), '正在下载…');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('downloading', { progressCurrent: 45 })), '正在下载 45%');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('downloaded')), '已下载，还没有识别课文');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('download_failed')), '下载失败');
+assert.equal(pdfEngine.taskStatusLabel(mkTask('download_failed', { stageLabel: '下载失败', error: '别的原因' })), '下载失败', 'The status label wins over the stage label');
 assert.deepEqual(['pending', 'ocr', 'splitting', 'importing'].map(s => pdfEngine.isPdfImportProcessing(s)), [true, true, true, true]);
 assert.deepEqual(['ready', 'done', 'failed', 'cancelled'].map(s => pdfEngine.isPdfImportProcessing(s)), [false, false, false, false]);
+// 下载中不交给识别队列，但也在进行中（列表里转圈）
+assert.deepEqual(['downloading', 'downloaded', 'download_failed', 'pending'].map(s => pdfEngine.isPdfDownloading(s)), [true, false, false, false]);
+assert.deepEqual(['downloading', 'downloaded', 'download_failed'].map(s => pdfEngine.isPdfImportProcessing(s)), [false, false, false]);
+assert.equal(pdfEngine.processingTitle('downloading'), '正在下载…');
+// 拷贝任务时新的两个字段也要带上（否则重试一次就把下载地址丢了，目录里会再下载一遍）
+const copiedDownloadTask = pdfEngine.copyPdfImportTask({ ...pdfTask, sourceUrl: 'https://e.com/a.pdf', startAfterDownload: true });
+assert.equal(copiedDownloadTask.sourceUrl, 'https://e.com/a.pdf');
+assert.equal(copiedDownloadTask.startAfterDownload, true);
 // 进行中的标题与进度
 assert.equal(pdfEngine.processingTitle('pending'), '准备开始识别…');
 assert.equal(pdfEngine.processingTitle('ocr'), '正在识别整本文字…');
@@ -1281,6 +1390,12 @@ assert.equal(pdfEngine.progressPercent(mkTask('splitting', { progressCurrent: 7,
 assert.equal(pdfEngine.progressPercent(mkTask('splitting', { progressCurrent: 0, progressTotal: 0 })), 0, 'No total yet: the bar is indeterminate');
 assert.equal(pdfEngine.progressPercent(mkTask('ocr')), 0);
 assert.equal(pdfEngine.progressPercent(mkTask('splitting', { progressCurrent: -3, progressTotal: 5 })), 0);
+// 下载阶段：进度就是记录里的百分比，夹在 0..100；还没开始（0）时界面画来回走的一段
+assert.equal(pdfEngine.progressPercent(mkTask('downloading', { progressCurrent: 37 })), 37);
+assert.equal(pdfEngine.progressPercent(mkTask('downloading', { progressCurrent: 150 })), 100);
+assert.equal(pdfEngine.progressPercent(mkTask('downloading', { progressCurrent: -4 })), 0);
+assert.equal(pdfEngine.progressPercent(mkTask('downloading', { progressCurrent: 12.9 })), 12);
+assert.equal(pdfEngine.progressPercent(mkTask('downloading')), 0);
 // 课文一行的信息
 assert.equal(pdfEngine.pageLabel(mkLesson('a', '甲', '甲。', 2, 3)), '第 2–3 页');
 assert.equal(pdfEngine.pageLabel(mkLesson('a', '甲', '甲。', 5, 5)), '第 5 页');
@@ -1294,6 +1409,7 @@ console.log('7.6) Testing remoteCatalogEngine.uts (GitHub URL rules, GitHub page
 // 目录条目都是现编的占位内容（仓库是 o/r），不放任何教材目录或教材文件。
 const remoteEngine = loadUtsModule('utils/remoteCatalogEngine.uts', {
   tagFromFileName: pdfEngine.tagFromFileName,
+  taskStatusLabel: pdfEngine.taskStatusLabel,
   UTSJSONObject: FakeJSONObject,
   JSON: { parse: deepJsonParse, stringify: (v, a, b) => JSON.stringify(v, a, b) }
 });
@@ -1681,7 +1797,177 @@ assert.equal(remoteEngine.fetchPageErrorMessage(403), '读取目录失败（403�
 assert.equal(remoteEngine.fetchPageErrorMessage(404), '目录不存在，或者这个仓库不是公开的。');
 assert.equal(remoteEngine.fetchPageErrorMessage(500), '目录服务暂时不可用，请稍后再试。');
 assert.equal(remoteEngine.fetchPageErrorMessage(418), '读取目录失败（418），请检查地址。');
-assert.equal(remoteEngine.downloadErrorMessage(502), '下载失败（502），请稍后再试。');
+// 下载失败的原因（v1.7）：404、403 各有一句，5xx 说服务暂时不可用，其余 4xx 和没见过的状态码是通用的一句
+assert.equal(remoteEngine.downloadErrorMessage(502), '下载服务暂时不可用（502），请稍后再试。');
+assert.equal(remoteEngine.downloadErrorMessage(500), '下载服务暂时不可用（500），请稍后再试。');
+assert.equal(remoteEngine.downloadErrorMessage(599), '下载服务暂时不可用（599），请稍后再试。');
+assert.equal(remoteEngine.downloadErrorMessage(404), '文件不存在（404），可能已经从目录里移走了。');
+assert.equal(remoteEngine.downloadErrorMessage(403), '没有权限下载这个文件（403）。');
+assert.equal(remoteEngine.downloadErrorMessage(418), '下载失败（418），请稍后再试。');
+assert.equal(remoteEngine.downloadErrorMessage(400), '下载失败（400），请稍后再试。');
+assert.equal(remoteEngine.downloadErrorMessage(429), '下载失败（429），请稍后再试。');
+assert.equal(remoteEngine.downloadErrorMessage(302), '下载失败（302），请稍后再试。');
+assert.equal(remoteEngine.DOWNLOAD_NETWORK_ERROR_MESSAGE, '下载失败：网络连接中断，请检查网络后再试。');
+assert.equal(remoteEngine.EMPTY_DOWNLOAD_MESSAGE, '下载到的文件是空的，请换一个试试。');
+assert.equal(remoteEngine.BAD_FILE_URL_MESSAGE, '这个文件的地址不对，请换一个试试。');
+assert.equal(remoteEngine.DOWNLOAD_QUEUED_LABEL, '等待下载');
+assert.equal(remoteEngine.DOWNLOAD_RUNNING_LABEL, '正在下载…');
+assert.equal(remoteEngine.DOWNLOADED_LABEL, '已下载，还没有识别课文');
+assert.equal(remoteEngine.DOWNLOAD_FAILED_LABEL, '下载失败');
+// 值得自动重试的：网络断了 / 超时（没有状态码，按 0 算）、5xx、429；其余 4xx 重试也没用
+assert.deepEqual([0, -1, 429, 500, 502, 503, 599].filter(s => remoteEngine.isRetryableDownloadStatus(s)), [0, -1, 429, 500, 502, 503, 599]);
+assert.deepEqual([200, 301, 400, 401, 403, 404, 418, 600].filter(s => remoteEngine.isRetryableDownloadStatus(s)), []);
+// 只认 http(s)
+assert.deepEqual(['https://e.com/a.pdf', ' http://e.com/a.pdf ', 'HTTPS://e.com'].map(u => remoteEngine.isHttpUrl(u)), [true, true, true]);
+assert.deepEqual(['ftp://e.com/a.pdf', 'e.com/a.pdf', '', '   '].map(u => remoteEngine.isHttpUrl(u)), [false, false, false, false]);
+
+// isSameRemoteFile（规格 6.1，与 Android 端逐句一致）：地址都是现编的占位内容，仓库是 o/r
+const SHA2 = '00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff';
+const raw = (ref, path) => `https://raw.githubusercontent.com/o/r/${ref}${path.length > 0 ? '/' + path : ''}`;
+const sameFile = remoteEngine.isSameRemoteFile;
+assert.equal(sameFile(raw(HEAD_SHA, 'a/b.pdf'), raw(HEAD_SHA, 'a/b.pdf')), true, 'The same commit-pinned address');
+assert.equal(sameFile(`  ${raw(HEAD_SHA, 'a/b.pdf')}  `, `${raw(HEAD_SHA, 'a/b.pdf')}  `), true, 'Spaces at both ends are ignored');
+// 按提交号固定的地址和带分支名的地址是同一份（目录页面给的下载地址按提交号固定，仓库一更新提交号就变）
+assert.equal(sameFile(raw(HEAD_SHA, 'a/b.pdf'), raw('main', 'a/b.pdf')), true, 'Pinned vs branch name');
+assert.equal(sameFile(raw('main', 'a/b.pdf'), raw(HEAD_SHA, 'a/b.pdf')), true, 'Either order');
+assert.equal(sameFile(raw(HEAD_SHA, 'x/y/z.pdf'), raw('dev', 'x/y/z.pdf')), true, 'Branch names take exactly one segment');
+assert.equal(sameFile(raw(HEAD_SHA, 'x/y.pdf'), raw('main', 'y.pdf')), false, 'Removing the branch name must leave the same path');
+assert.equal(sameFile(raw(HEAD_SHA, 'a.pdf'), raw('main', 'main/a.pdf')), false);
+assert.equal(sameFile(raw(HEAD_SHA, 'x/y.pdf'), raw('release-1.0', 'x/y.pdf')), true, 'A branch name may contain dots and dashes');
+// 两边都是分支名：路径必须完全一样
+assert.equal(sameFile(raw('main', 'a/b.pdf'), raw('main', 'a/b.pdf')), true);
+assert.equal(sameFile(raw('main', 'a/b.pdf'), raw('dev', 'a/b.pdf')), false);
+// 两边按不同的提交号固定、路径一样：算同一份
+assert.equal(sameFile(raw(HEAD_SHA, 'a.pdf'), raw(SHA2, 'a.pdf')), true);
+// 仓库不分大小写，路径分大小写
+assert.equal(sameFile(`https://raw.githubusercontent.com/O/R/${HEAD_SHA}/a/b.pdf`, raw(HEAD_SHA, 'a/b.pdf')), true);
+assert.equal(sameFile(raw(HEAD_SHA, 'a/B.pdf'), raw('main', 'a/b.pdf')), false);
+assert.equal(sameFile(raw(HEAD_SHA, 'a/b.pdf'), `https://raw.githubusercontent.com/o/r2/${HEAD_SHA}/a/b.pdf`), false);
+// 路径逐段百分号解码后比较；+ 就是 +（不是空格）
+assert.equal(sameFile(raw(HEAD_SHA, '%E8%AF%AD%E6%96%87/%E4%B8%80%E5%B9%B4%E7%BA%A7.pdf'), raw('main', '语文/一年级.pdf')), true);
+assert.equal(sameFile(raw(HEAD_SHA, '语文/一年级.pdf'), raw(SHA2, '%E8%AF%AD%E6%96%87/%E4%B8%80%E5%B9%B4%E7%BA%A7.pdf')), true);
+assert.equal(sameFile(raw(HEAD_SHA, 'a+b.pdf'), raw('main', 'a%2Bb.pdf')), true);
+assert.equal(sameFile(raw(HEAD_SHA, 'a%20b.pdf'), raw('main', 'a b.pdf')), true);
+assert.equal(sameFile(raw(HEAD_SHA, 'a%20b.pdf'), raw('main', 'a+b.pdf')), false, '+ is not a space');
+// 写得不规范的百分号编码原样比较；空段丢掉；只有第一段是 40 位提交号才算按提交号固定
+assert.equal(sameFile(raw(HEAD_SHA, '100%.pdf'), raw('main', '100%.pdf')), true);
+assert.equal(sameFile(raw(HEAD_SHA, '100%.pdf'), raw('main', '100.pdf')), false);
+assert.equal(sameFile('https://raw.githubusercontent.com/o/r//main//a.pdf', raw(HEAD_SHA, 'a.pdf')), true);
+assert.equal(sameFile(raw('main', `${HEAD_SHA}/a.pdf`), raw(HEAD_SHA, `${HEAD_SHA}/a.pdf`)), true, 'Only the first segment is looked at when telling a commit id from a branch name');
+// 其他地址：去掉 # 后面部分后完全相同才算同一个，任一为空则不是；大小写、参数都算不同
+assert.equal(sameFile('https://example.com/a.pdf', 'https://example.com/a.pdf'), true);
+assert.equal(sameFile(' https://example.com/a.pdf ', 'https://example.com/a.pdf#page=2'), true);
+assert.equal(sameFile('https://example.com/a.pdf', 'https://example.com/b.pdf'), false);
+assert.equal(sameFile('https://example.com/a.pdf?v=1', 'https://example.com/a.pdf?v=2'), false);
+assert.equal(sameFile('https://example.com/a.pdf', 'https://EXAMPLE.com/a.pdf'), false);
+assert.equal(sameFile('', 'https://example.com/a.pdf'), false);
+assert.equal(sameFile('   ', ''), false);
+// 只有一边是 GitHub raw 地址：不是同一份（匹配区分大小写，大写的域名不算）
+assert.equal(sameFile(raw(HEAD_SHA, 'a.pdf'), 'https://example.com/o/r/main/a.pdf'), false);
+assert.equal(sameFile('https://example.com/o/r/main/a.pdf', raw(HEAD_SHA, 'a.pdf')), false);
+assert.equal(sameFile('https://RAW.githubusercontent.com/o/r/main/a.pdf', raw('main', 'a.pdf')), false);
+
+// findItemTask（规格 6.2；Android 端 findItemTask_prefersSourceUrlThenLegacyFileName）：
+// 先按下载地址找（新的在前）；旧版本建的任务（和本机选的同名文件）没记地址，再按文件名找。按地址找到的优先，哪怕按文件名匹配的那条排在前面
+const remoteTask = (id, status, extra = {}) => ({ ...mkTask(status), id, fileName: '示例.pdf', filePath: '', sourceUrl: '', startAfterDownload: false, ...extra });
+const bookItem = pdfItem('示例教材三年级上册.pdf', raw(HEAD_SHA, '语文/示例教材三年级上册.pdf'), 10926278);
+assert.equal(remoteEngine.findItemTask([], bookItem), null);
+const byUrl = remoteTask('pdf_url', 'ready', { sourceUrl: raw('master', '语文/示例教材三年级上册.pdf'), fileName: '随便叫什么.pdf' });
+const byName = remoteTask('pdf_name', 'done', { fileName: bookItem.name });
+const sameNameOtherUrl = remoteTask('pdf_other', 'ready', { sourceUrl: 'https://example.com/other.pdf', fileName: bookItem.name });
+assert.equal(remoteEngine.findItemTask([sameNameOtherUrl, byName, byUrl], bookItem).id, 'pdf_url', 'A match by download address wins, even when a name match comes first in the list');
+assert.equal(remoteEngine.findItemTask([sameNameOtherUrl, byName], bookItem).id, 'pdf_name', 'Tasks from before v1.7 (no download address) are matched by file name');
+assert.equal(remoteEngine.findItemTask([sameNameOtherUrl], bookItem), null, 'A task with another download address is not matched by file name');
+assert.equal(remoteEngine.findItemTask([byName], { ...bookItem, url: 'https://example.com/another.pdf' }).id, 'pdf_name', 'The item address only matters for tasks that have a download address');
+assert.equal(remoteEngine.findItemTask([remoteTask('pdf_same', 'downloading', { sourceUrl: bookItem.url })], bookItem).id, 'pdf_same');
+assert.equal(remoteEngine.DOWNLOAD_NO_URL_MESSAGE, '这条记录没有下载地址，请删除后重新下载。');
+
+// itemState（规格 6.3）：每一项处在哪一步
+const stateOf = (status, fileExists, extra = {}) => remoteEngine.itemState(remoteTask('t', status, { sourceUrl: 'https://example.com/a.pdf', ...extra }), fileExists);
+assert.equal(remoteEngine.itemState(null, false), 'NOT_DOWNLOADED');
+assert.equal(remoteEngine.itemState(null, true), 'NOT_DOWNLOADED');
+assert.equal(stateOf('downloading', false), 'DOWNLOADING');
+assert.equal(stateOf('downloading', true), 'DOWNLOADING');
+assert.equal(stateOf('download_failed', false), 'DOWNLOAD_FAILED');
+assert.equal(stateOf('download_failed', true), 'DOWNLOAD_FAILED');
+assert.equal(stateOf('downloaded', true), 'DOWNLOADED');
+assert.equal(stateOf('downloaded', false), 'DOWNLOADED', 'A downloaded record whose file vanished still counts as downloaded until recognition notices');
+assert.equal(stateOf('pending', true), 'RECOGNIZING');
+assert.equal(stateOf('ocr', true), 'RECOGNIZING');
+assert.equal(stateOf('splitting', true), 'RECOGNIZING');
+assert.equal(stateOf('importing', true), 'RECOGNIZING');
+assert.equal(stateOf('ready', true), 'RECOGNIZED');
+assert.equal(stateOf('done', false), 'RECOGNIZED');
+assert.equal(stateOf('failed', true), 'RECOGNIZE_FAILED', 'Recognition failed but the PDF is still there');
+assert.equal(stateOf('failed', false), 'FILE_MISSING', 'Recognition failed, the PDF is gone and there is a download address');
+assert.equal(stateOf('failed', false, { sourceUrl: '   ' }), 'RECOGNIZE_FAILED', 'A PDF picked on this device has no download address: it counts as a recognition failure');
+assert.equal(stateOf('cancelled', true), 'DOWNLOADED', 'Anything else counts as downloaded');
+assert.equal(stateOf('whatever', false), 'DOWNLOADED');
+// 「已下载 N/M」数的是这四步
+const ALL_STATES = ['NOT_DOWNLOADED', 'DOWNLOADING', 'DOWNLOADED', 'RECOGNIZING', 'RECOGNIZED', 'RECOGNIZE_FAILED', 'DOWNLOAD_FAILED', 'FILE_MISSING'];
+assert.deepEqual(ALL_STATES.filter(s => remoteEngine.isDownloaded(s)), ['DOWNLOADED', 'RECOGNIZING', 'RECOGNIZED', 'RECOGNIZE_FAILED']);
+// 目录里的标记、第二行和弹窗文案（与 Android、iOS 端同一套说法）
+const dlTask = (status, extra = {}) => remoteTask('t', status, { sourceUrl: 'https://example.com/a.pdf', ...extra });
+assert.equal(remoteEngine.downloadBadgeText(0, false), '等待下载', 'Queued: just tapped, or waiting for the automatic retry');
+assert.equal(remoteEngine.downloadBadgeText(0, true), '下载中…', 'Data is coming in but the server reports no size');
+assert.equal(remoteEngine.downloadBadgeText(45, false), '下载中 45%', 'A percentage wins over the started flag');
+assert.equal(remoteEngine.downloadBadgeText(45, true), '下载中 45%');
+assert.equal(remoteEngine.itemMarkerText('NOT_DOWNLOADED', 0, false), '下载');
+assert.equal(remoteEngine.itemMarkerText('DOWNLOADING', 0, false), '等待下载');
+assert.equal(remoteEngine.itemMarkerText('DOWNLOADING', 0, true), '下载中…');
+assert.equal(remoteEngine.itemMarkerText('DOWNLOADING', 45, true), '下载中 45%');
+assert.equal(remoteEngine.itemMarkerText('DOWNLOADED', 0, false), '已下载');
+assert.equal(remoteEngine.itemMarkerText('RECOGNIZING', 0, false), '已下载');
+assert.equal(remoteEngine.itemMarkerText('RECOGNIZED', 0, false), '已下载');
+assert.equal(remoteEngine.itemMarkerText('RECOGNIZE_FAILED', 0, false), '已下载');
+assert.equal(remoteEngine.itemMarkerText('DOWNLOAD_FAILED', 0, false), '下载失败');
+assert.equal(remoteEngine.itemMarkerText('FILE_MISSING', 0, false), '需重新下载');
+// 任务记录上「正在下载」这一步的说法（任务详情页用）
+assert.equal(remoteEngine.downloadStepText(dlTask('downloading')), '正在下载…', 'A fresh record says it is downloading');
+assert.equal(remoteEngine.downloadStepText(dlTask('downloading', { stageLabel: '等待下载' })), '等待下载', '…and one waiting for a retry says so');
+assert.equal(remoteEngine.downloadStepText(dlTask('downloading', { progressCurrent: 7, stageLabel: '等待下载' })), '正在下载 7%');
+// 第二行是「大小 · 说明」：下载中按实时进度说，下载失败、识别失败写原因，其余和任务状态文案一致；哪一项没有就不写
+const detailOf = (item, state, task, percent = 0, started = false, localBytes = 0) => remoteEngine.itemDetailText(item, state, task, percent, started, localBytes);
+assert.equal(detailOf(bookItem, 'NOT_DOWNLOADED', null), '10.4 MB');
+assert.equal(detailOf(bookItem, 'DOWNLOADING', dlTask('downloading'), 45, true), '10.4 MB · 正在下载… 45%');
+assert.equal(detailOf(bookItem, 'DOWNLOADING', dlTask('downloading'), 0, false), '10.4 MB · 等待下载…');
+assert.equal(detailOf(bookItem, 'DOWNLOADING', dlTask('downloading'), 0, true), '10.4 MB · 正在下载…');
+assert.equal(detailOf(bookItem, 'DOWNLOADED', dlTask('downloaded')), '10.4 MB · 已下载，还没有识别课文');
+assert.equal(detailOf(bookItem, 'DOWNLOAD_FAILED', dlTask('download_failed', { error: '文件不存在（404），可能已经从目录里移走了。' })), '10.4 MB · 文件不存在（404），可能已经从目录里移走了。');
+assert.equal(detailOf(bookItem, 'RECOGNIZE_FAILED', dlTask('failed', { error: '识别没有完成：网络连接不上，请检查网络后再试' })), '10.4 MB · 识别没有完成：网络连接不上，请检查网络后再试', 'A recognition failure shows its reason');
+assert.equal(detailOf(bookItem, 'RECOGNIZE_FAILED', dlTask('failed')), '10.4 MB', '…and only the size when there is no reason');
+assert.equal(detailOf(bookItem, 'RECOGNIZING', dlTask('pending')), '10.4 MB · 等待识别');
+assert.equal(detailOf(bookItem, 'RECOGNIZING', dlTask('ocr')), '10.4 MB · 正在识别文字…');
+assert.equal(detailOf(bookItem, 'RECOGNIZED', dlTask('ready', { lessons: selectionInput })), '10.4 MB · 找到 2 篇课文');
+// 目录没给大小（GitHub 网页目录就是这样）：下载过的用本机文件的大小；还在下载的不用（文件会换一份）
+const noSizeItem = pdfItem('语文一年级上册.pdf', raw(HEAD_SHA, '语文/语文一年级上册.pdf'));
+assert.equal(detailOf(noSizeItem, 'NOT_DOWNLOADED', null, 0, false, 10926278), '');
+assert.equal(detailOf(noSizeItem, 'DOWNLOADING', dlTask('downloading'), 3, true, 10926278), '正在下载… 3%');
+assert.equal(detailOf(noSizeItem, 'DOWNLOADED', dlTask('downloaded'), 0, false, 10926278), '10.4 MB · 已下载，还没有识别课文');
+assert.equal(detailOf(noSizeItem, 'DOWNLOADED', dlTask('downloaded')), '已下载，还没有识别课文', 'The size is not known yet: only the status');
+assert.equal(detailOf(noSizeItem, 'FILE_MISSING', dlTask('failed', { error: 'PDF 文件不在了（可能被系统清理了）…' }), 0, false, 0), '识别失败', 'Only download / recognition failures show the reason; a missing file shows the status, as on Android / iOS');
+// 点一项时弹窗的标题和说明
+assert.equal(remoteEngine.itemDialogTitle('NOT_DOWNLOADED'), '下载教材');
+assert.equal(remoteEngine.itemDialogTitle('DOWNLOADING'), '正在下载');
+assert.equal(remoteEngine.itemDialogTitle('DOWNLOADED'), '已经下载过');
+assert.equal(remoteEngine.itemDialogTitle('RECOGNIZING'), '正在识别');
+assert.equal(remoteEngine.itemDialogTitle('RECOGNIZED'), '已经识别过');
+assert.equal(remoteEngine.itemDialogTitle('RECOGNIZE_FAILED'), '识别没有完成');
+assert.equal(remoteEngine.itemDialogTitle('DOWNLOAD_FAILED'), '下载没有完成');
+assert.equal(remoteEngine.itemDialogTitle('FILE_MISSING'), 'PDF 文件不在了');
+const bodyOf = (state, task, item = bookItem, percent = 0) => remoteEngine.itemDialogBody(state, task, item, percent);
+const BOOK = '《示例教材三年级上册.pdf》';
+assert.equal(bodyOf('NOT_DOWNLOADED', null), `${BOOK} 10.4 MB\n下载在后台进行，完成后标记「已下载」，以后不用重复下载。\n「下载并识别」会在下载完自动识别整本文字，再拆成一篇篇课文（识别文字按页计费）。`);
+assert.equal(bodyOf('NOT_DOWNLOADED', null, pdfItem('无大小.pdf', 'https://e.com/x.pdf')), '《无大小.pdf》\n下载在后台进行，完成后标记「已下载」，以后不用重复下载。\n「下载并识别」会在下载完自动识别整本文字，再拆成一篇篇课文（识别文字按页计费）。', 'No size: no extra space after the name');
+assert.equal(bodyOf('DOWNLOADING', dlTask('downloading'), bookItem, 45), `${BOOK} 正在后台下载（45%），完成后会标记「已下载」。可以离开这个页面，也可以切到后台。`);
+assert.equal(bodyOf('DOWNLOADED', dlTask('downloaded')), `${BOOK} 已经下载到这台设备，不用重复下载。\n接下来识别整本文字、拆成一篇篇课文（识别文字按页计费）。`);
+assert.equal(bodyOf('RECOGNIZING', dlTask('splitting')), `${BOOK} 正在识别课文，可以离开这个页面。`);
+assert.equal(bodyOf('RECOGNIZED', dlTask('ready', { lessons: selectionInput })), `${BOOK} 找到 2 篇课文。`);
+assert.equal(bodyOf('RECOGNIZE_FAILED', dlTask('failed', { error: '网络连接不上，请检查网络后再试' })), `${BOOK} 识别没有完成：网络连接不上，请检查网络后再试\n重试会用本机已经下载好的 PDF，不会重新下载。`);
+assert.equal(bodyOf('RECOGNIZE_FAILED', dlTask('failed', { error: '识别没有完成：没有找到课文。请确认这是语文教材。' })), `${BOOK} 识别没有完成：没有找到课文。请确认这是语文教材。\n重试会用本机已经下载好的 PDF，不会重新下载。`, 'The reason the queue writes already starts with 识别没有完成：: it is not doubled');
+assert.equal(bodyOf('DOWNLOAD_FAILED', dlTask('download_failed', { error: '文件不存在（404），可能已经从目录里移走了。' })), `${BOOK} 下载没有完成：文件不存在（404），可能已经从目录里移走了。\n可以重试下载，或者删掉这条记录。`);
+assert.equal(bodyOf('FILE_MISSING', dlTask('failed')), `${BOOK} 的 PDF 不在这台设备上了（可能被系统清理了）。\n重新下载后会自动接着识别，不用重新找文件。`);
+assert.equal(bodyOf('DOWNLOADED', null), '');
 assert.equal(remoteEngine.BAD_SOURCE_URL_MESSAGE, '目录地址不对，请粘贴完整的 http(s) 地址。');
 assert.equal(remoteEngine.UNSUPPORTED_LISTING_MESSAGE, '这个地址不是 GitHub 目录，也不是我们支持的 JSON 索引。');
 assert.equal(remoteEngine.NO_TREE_DATA_MESSAGE, '这个 GitHub 页面里没有读到目录数据，请确认地址是 tree 目录页。');
@@ -1855,15 +2141,585 @@ assert.equal(requestLog.length, 6);
 
 console.log('   PASSED services/remoteCatalog.uts');
 
+console.log('7.8) Testing downloads by task record (services/remoteCatalog.uts + services/pdfImportQueue.uts): record first, auto retry, no retry on 4xx, delete while downloading, startup recovery...');
+// 真的存储、真的识别队列、真的下载服务，只把网络（uni.downloadFile）、文件系统和定时器换成假的。
+// 等重试的定时器由测试手动触发，所以 2 秒、5 秒的间隔不用真的等。
+const NETWORK_INTERRUPTED = remoteEngine.DOWNLOAD_NETWORK_ERROR_MESSAGE;
+const TOO_LARGE = remoteEngine.TOO_LARGE_PDF_MESSAGE;
+const EMPTY_FILE = remoteEngine.EMPTY_DOWNLOAD_MESSAGE;
+const MAX_BYTES = remoteEngine.MAX_REMOTE_PDF_BYTES;
+const fileSizes = new Map(); // 路径 → 字节数；表里没有的就是文件不存在
+const deletedPaths = [];
+const timers = [];
+let timerSeq = 1;
+const fakeSetTimeout = (fn, ms) => { const id = timerSeq++; timers.push({ id, fn, ms }); return id; };
+const fakeClearTimeout = (id) => { const at = timers.findIndex(t => t.id === id); if (at >= 0) timers.splice(at, 1); };
+const downloadCalls = [];
+/** 假的 uni.downloadFile：记下每次请求，成功 / 失败 / 进度都由测试触发；abort 之后异步回调一次失败（和平台一样） */
+const uniDownloadStub = (options) => {
+  const call = { options, aborted: false, progress: null, recordsAtStart: storageMod.loadPdfImportTasks().map(t => `${t.id}:${t.status}`) };
+  call.abort = () => { call.aborted = true; Promise.resolve().then(() => options.fail({ errMsg: 'downloadFile:fail abort' })); };
+  downloadCalls.push(call);
+  return { abort: () => call.abort(), onProgressUpdate: (cb) => { call.progress = cb; } };
+};
+let ocrCalls = 0;
+let chatCalls = 0;
+let ocrShouldFail = true;
+const fileSizeOf = (p) => Promise.resolve(fileSizes.has(p) ? fileSizes.get(p) : -1);
+const queueMod = loadUtsModule('services/pdfImportQueue.uts', {
+  ...storageMod,
+  resolveProfile: (settings) => settings.deepseek,
+  recognizeFileWithDeepSeekOcr: () => {
+    ocrCalls++;
+    return ocrShouldFail ? Promise.reject(new Error('模拟的识别服务失败')) : Promise.resolve({ pages: ['第一页的占位正文。'], fullText: '第一页的占位正文。', pageCount: 1 });
+  },
+  callChatText: () => { chatCalls++; return Promise.resolve('[]'); },
+  fileSize: fileSizeOf,
+  SYSTEM_PROMPT: pdfEngine.SYSTEM_PROMPT,
+  buildUserPrompt: pdfEngine.buildUserPrompt,
+  chunkRanges: pdfEngine.chunkRanges,
+  parseLessons: pdfEngine.parseLessons,
+  mergeLessons: pdfEngine.mergeLessons,
+  copyPdfImportTask: pdfEngine.copyPdfImportTask
+});
+/** 每次重新加载得到一个干净的下载服务（进行中的下载清零） */
+const loadDownloadService = () => loadUtsModule('services/remoteCatalog.uts', {
+  ...remoteEngine,
+  ...queueMod,
+  ...storageMod,
+  copyPdfImportTask: pdfEngine.copyPdfImportTask,
+  isWebPlatform: () => false,
+  fileSize: fileSizeOf,
+  fileHasContent: (p) => fileSizeOf(p).then(n => n > 0),
+  pdfImportStoragePath: (taskId) => `/data/pdf_imports/${taskId}.pdf`,
+  storeDownloadedPdf: (tempPath, taskId) => {
+    const dest = `/data/pdf_imports/${taskId}.pdf`;
+    fileSizes.set(dest, fileSizes.get(tempPath));
+    return Promise.resolve(dest);
+  },
+  deleteFileQuietly: (p) => { deletedPaths.push(p); fileSizes.delete(p); },
+  deleteStoredPdf: (p) => { deletedPaths.push(p); fileSizes.delete(p); fileSizes.delete(`${p}.part`); },
+  NETWORK_ERROR: NETWORK_ERROR_TEXT,
+  setTimeout: fakeSetTimeout,
+  clearTimeout: fakeClearTimeout,
+  uni: { request: requestStub, downloadFile: uniDownloadStub }
+});
+/** 让排队的 Promise 都跑完 */
+const flush = async (rounds = 8) => { for (let i = 0; i < rounds; i++) await new Promise(r => setTimeout(r, 0)); };
+/** 触发所有等着重试的定时器 */
+const fireTimers = async () => { const due = timers.splice(0); for (const t of due) t.fn(); await flush(); };
+const DOWNLOAD_ITEM = pdfItem('示例教材一年级上册.pdf', 'https://example.com/a.pdf', 2048);
+const taskOf = (id) => storageMod.getPdfImportTaskById(id);
+const setApiKey = (key) => { const s = storageMod.loadSettings(); s.deepseek.apiKey = key; storageMod.saveSettings(s); };
+const seedTask = (id, status, extra = {}) => {
+  storageMod.upsertPdfImportTask({ ...pdfTask, id, fileName: DOWNLOAD_ITEM.name, filePath: `/data/pdf_imports/${id}.pdf`, sourceUrl: DOWNLOAD_ITEM.url, status, error: '', lessons: [], pages: [], ...extra });
+  return taskOf(id);
+};
+/** 这次下载以 2xx 结束：临时文件里是 bytes 字节 */
+const succeedWith = async (call, bytes = 2048, statusCode = 200) => {
+  const tempPath = `tmp://${downloadCalls.indexOf(call)}.pdf`;
+  fileSizes.set(tempPath, bytes);
+  call.options.success({ statusCode, tempFilePath: tempPath });
+  await flush();
+  return tempPath;
+};
+const succeed = (call, bytes = 2048) => succeedWith(call, bytes, 200);
+const failNetwork = async (call) => { call.options.fail({ errMsg: 'downloadFile:fail timeout' }); await flush(); };
+const callFor = (url) => downloadCalls.find(c => c.options.url === url);
+const statusHistory = [];
+let watchHandle = -1;
+/** 记下一条任务依次经过的状态（相邻相同的只记一次）；同一时间只看一条任务 */
+const watch = (id) => {
+  if (watchHandle != -1) queueMod.unsubscribePdfImportQueue(watchHandle);
+  watchHandle = queueMod.subscribePdfImportQueue(() => { const t = taskOf(id); if (t != null && statusHistory[statusHistory.length - 1] !== t.status) statusHistory.push(t.status); });
+};
+const freshDownloads = () => {
+  storageMod.savePdfImportTasks([]);
+  downloadCalls.length = 0; timers.length = 0; fileSizes.clear(); deletedPaths.length = 0; statusHistory.length = 0;
+  ocrCalls = 0; chatCalls = 0; ocrShouldFail = true;
+  setApiKey('sk-test-not-real');
+  return loadDownloadService();
+};
+const storedPathOf = (id) => `/data/pdf_imports/${id}.pdf`;
+
+// ---- A. 仅下载：记录先落地 → 进度 → 复制进用户目录 → 标记「已下载」 ----
+{
+  const svc = freshDownloads();
+  let notified = 0;
+  const handle = queueMod.subscribePdfImportQueue(() => { notified++; });
+  const started = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+  assert.equal(started.error, '');
+  assert.match(started.taskId, /^pdf_\d+(_\d+)?$/);
+  assert.equal(downloadCalls.length, 1);
+  assert.deepEqual(downloadCalls[0].recordsAtStart, [`${started.taskId}:downloading`], 'The record exists before the request goes out');
+  assert.equal(downloadCalls[0].options.url, DOWNLOAD_ITEM.url);
+  assert.equal(downloadCalls[0].options.timeout, 600000);
+  assert.equal(downloadCalls[0].options.header['User-Agent'], 'ReadCraft');
+  let task = taskOf(started.taskId);
+  assert.deepEqual(
+    { status: task.status, progress: task.progressCurrent, total: task.progressTotal, stage: task.stageLabel, sourceUrl: task.sourceUrl, startAfterDownload: task.startAfterDownload, filePath: task.filePath, fileName: task.fileName, error: task.error, tag: task.tag, pages: task.pages.length, lessons: task.lessons.length },
+    { status: 'downloading', progress: 0, total: 100, stage: '正在下载…', sourceUrl: DOWNLOAD_ITEM.url, startAfterDownload: false, filePath: storedPathOf(started.taskId), fileName: DOWNLOAD_ITEM.name, error: '', tag: remoteEngine.tagFor(DOWNLOAD_ITEM.name), pages: 0, lessons: 0 }
+  );
+  assert.equal(remoteEngine.itemState(task, true), 'DOWNLOADING');
+  // 实时进度在内存里：刚点下去、还没收到数据，是「等待下载」（和 iOS 端一样按「已经开始收到数据」区分）
+  let live = svc.catalogDownloadLive();
+  assert.deepEqual(live, [{ taskId: started.taskId, percent: 0, started: false }], 'The request is in flight, so the download shows up as live');
+  assert.equal(remoteEngine.itemMarkerText('DOWNLOADING', live[0].percent, live[0].started), '等待下载');
+  // 进度：每变 1% 更新内存里的实时值并通知页面；写进记录（落盘）的只有第一次收到数据、每 5%、100%
+  const progress = downloadCalls[0].progress;
+  progress({ progress: 1, totalBytesWritten: 20, totalBytesExpectedToWrite: 2048 });
+  await flush();
+  live = svc.catalogDownloadLive();
+  assert.deepEqual(live, [{ taskId: started.taskId, percent: 1, started: true }]);
+  task = taskOf(started.taskId);
+  assert.equal(task.status, 'downloading');
+  assert.equal(task.progressCurrent, 0, '1% is kept in memory only: the whole task list is not rewritten on every percent');
+  assert.equal(task.stageLabel, '正在下载…');
+  assert.equal(remoteEngine.itemMarkerText('DOWNLOADING', live[0].percent, live[0].started), '下载中 1%');
+  progress({ progress: 45, totalBytesWritten: 920, totalBytesExpectedToWrite: 2048 });
+  progress({ progress: 45, totalBytesWritten: 930, totalBytesExpectedToWrite: 2048 });
+  progress({ progress: 46, totalBytesWritten: 940, totalBytesExpectedToWrite: 2048 });
+  await flush();
+  task = taskOf(started.taskId);
+  assert.equal(task.status, 'downloading');
+  assert.equal(task.progressCurrent, 45, 'Every 5% is written to the record');
+  assert.equal(task.stageLabel, '正在下载…');
+  assert.equal(svc.catalogDownloadLive()[0].percent, 46);
+  assert.equal(remoteEngine.itemMarkerText('DOWNLOADING', 46, true), '下载中 46%');
+  assert.equal(remoteEngine.itemDetailText(DOWNLOAD_ITEM, 'DOWNLOADING', task, 46, true, 0), '2 KB · 正在下载… 46%');
+  assert.equal(notified, 4, 'One notification when the record is written, one per percent change');
+  // 下载完成：复制进用户目录 → 标记「已下载」；临时文件删掉；「仅下载」不交给识别队列
+  const tempPath = await succeed(downloadCalls[0]);
+  task = taskOf(started.taskId);
+  assert.equal(task.status, 'downloaded');
+  assert.equal(task.progressCurrent, 100);
+  assert.equal(task.progressTotal, 100);
+  assert.equal(task.stageLabel, '已下载，还没有识别课文');
+  assert.equal(task.filePath, storedPathOf(started.taskId));
+  assert.equal(task.error, '');
+  assert.equal(fileSizes.get(storedPathOf(started.taskId)), 2048, 'The PDF is stored in the user directory under <task id>.pdf');
+  assert.deepEqual(deletedPaths, [tempPath], 'The temporary file is removed after it is copied');
+  assert.equal(ocrCalls, 0);
+  assert.equal(storageMod.loadPdfImportTasks().length, 1, 'One PDF, one record');
+  assert.equal(remoteEngine.findItemTask(storageMod.loadPdfImportTasks(), DOWNLOAD_ITEM).id, started.taskId);
+  assert.equal(remoteEngine.itemState(task, true), 'DOWNLOADED');
+  assert.equal(remoteEngine.isDownloaded(remoteEngine.itemState(task, true)), true);
+  assert.equal(remoteEngine.itemMarkerText('DOWNLOADED', 0, false), '已下载');
+  assert.equal(remoteEngine.itemDetailText(DOWNLOAD_ITEM, 'DOWNLOADED', task, 0, false, 2048), '2 KB · 已下载，还没有识别课文');
+  assert.deepEqual(svc.catalogDownloadLive(), [], 'Nothing is downloading any more');
+  queueMod.unsubscribePdfImportQueue(handle);
+}
+
+// ---- B. 下载并识别：标记「已下载」后紧接着交给识别队列，记录还是同一条 ----
+{
+  const svc = freshDownloads();
+  const started = svc.startCatalogDownload(DOWNLOAD_ITEM, true);
+  statusHistory.push(taskOf(started.taskId).status);
+  watch(started.taskId);
+  await succeed(downloadCalls[0]);
+  await flush(24);
+  const task = taskOf(started.taskId);
+  assert.equal(task.startAfterDownload, true);
+  assert.deepEqual(statusHistory, ['downloading', 'downloaded', 'pending', 'ocr', 'failed'], 'downloaded first, then handed to the recognition queue');
+  assert.equal(ocrCalls, 1);
+  assert.ok(task.error.startsWith('识别没有完成：'));
+  assert.equal(storageMod.loadPdfImportTasks().length, 1);
+  assert.equal(remoteEngine.itemState(task, true), 'RECOGNIZE_FAILED', 'Every step after the download still counts as downloaded');
+  assert.equal(remoteEngine.itemMarkerText('RECOGNIZE_FAILED', task), '已下载');
+}
+
+// ---- C. 网络失败自动重试：隔 2 秒、5 秒再试，最多再试 2 次；第三次成功 ----
+{
+  const svc = freshDownloads();
+  const started = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+  const id = started.taskId;
+  downloadCalls[0].progress({ progress: 60, totalBytesWritten: 1228, totalBytesExpectedToWrite: 2048 });
+  await flush();
+  await failNetwork(downloadCalls[0]);
+  assert.equal(taskOf(id).status, 'downloading', 'A network failure is retried instead of being reported right away');
+  assert.equal(taskOf(id).error, '');
+  assert.equal(taskOf(id).progressCurrent, 0, 'Progress goes back to zero while waiting for the retry');
+  assert.equal(taskOf(id).stageLabel, '等待下载');
+  assert.deepEqual(svc.catalogDownloadLive(), [], 'Waiting for the retry: no request is in flight, so it is not "downloading" right now');
+  assert.equal(remoteEngine.itemMarkerText('DOWNLOADING', 0, false), '等待下载');
+  assert.equal(downloadCalls.length, 1);
+  assert.deepEqual(timers.map(t => t.ms), [2000], 'The first retry waits 2 seconds');
+  await fireTimers();
+  assert.equal(downloadCalls.length, 2);
+  assert.deepEqual(svc.catalogDownloadLive(), [{ taskId: id, percent: 0, started: false }], 'The retry is in flight again: back to "waiting for the first byte"');
+  await failNetwork(downloadCalls[1]);
+  assert.deepEqual(timers.map(t => t.ms), [5000], 'The second retry waits 5 seconds');
+  await fireTimers();
+  assert.equal(downloadCalls.length, 3);
+  await succeed(downloadCalls[2]);
+  assert.equal(taskOf(id).status, 'downloaded', 'The third attempt succeeded');
+  assert.equal(taskOf(id).error, '');
+  assert.equal(timers.length, 0);
+  assert.equal(storageMod.loadPdfImportTasks().length, 1, 'Retries reuse the same record');
+}
+
+// ---- C2. 三次都失败：记成下载失败，原因写给家长 ----
+{
+  const svc = freshDownloads();
+  const started = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    assert.equal(downloadCalls.length, attempt + 1);
+    await failNetwork(downloadCalls[attempt]);
+    if (attempt < 2) await fireTimers();
+  }
+  const task = taskOf(started.taskId);
+  assert.equal(downloadCalls.length, 3, 'At most two more attempts');
+  assert.equal(timers.length, 0, 'Nothing is scheduled after the last failure');
+  assert.equal(task.status, 'download_failed');
+  assert.equal(task.error, NETWORK_INTERRUPTED);
+  assert.equal(task.stageLabel, '下载失败');
+  assert.equal(task.progressCurrent, 0);
+  assert.equal(remoteEngine.itemState(task, true), 'DOWNLOAD_FAILED');
+  assert.equal(remoteEngine.itemMarkerText('DOWNLOAD_FAILED', 0, false), '下载失败');
+  assert.equal(remoteEngine.itemDetailText(DOWNLOAD_ITEM, 'DOWNLOAD_FAILED', task, 0, false, 0), `2 KB · ${NETWORK_INTERRUPTED}`);
+  assert.deepEqual(svc.catalogDownloadLive(), []);
+  assert.ok(deletedPaths.includes(storedPathOf(started.taskId)), 'Half-downloaded files in the user directory are cleaned up');
+}
+
+// ---- D. 4xx 不重试：一次就记成下载失败，各有一句原因 ----
+{
+  const svc = freshDownloads();
+  for (const [code, message] of [[404, '文件不存在（404），可能已经从目录里移走了。'], [403, '没有权限下载这个文件（403）。'], [418, '下载失败（418），请稍后再试。'], [301, '下载失败（301），请稍后再试。']]) {
+    downloadCalls.length = 0; timers.length = 0; deletedPaths.length = 0;
+    const started = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+    const tempPath = await succeedWith(downloadCalls[0], 100, code);
+    const task = taskOf(started.taskId);
+    assert.equal(task.status, 'download_failed', `${code} is final`);
+    assert.equal(task.error, message);
+    assert.equal(downloadCalls.length, 1, `${code} is not retried`);
+    assert.equal(timers.length, 0);
+    assert.ok(deletedPaths.includes(tempPath), 'The file that came back with the error is removed');
+  }
+}
+// 5xx、429（被限流）会重试；重试用完写最后一次的原因
+{
+  const svc = freshDownloads();
+  const started = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+  await succeedWith(downloadCalls[0], 100, 500);
+  await fireTimers();
+  await succeedWith(downloadCalls[1], 100, 503);
+  await fireTimers();
+  await succeedWith(downloadCalls[2], 100, 429);
+  const task = taskOf(started.taskId);
+  assert.equal(downloadCalls.length, 3);
+  assert.equal(timers.length, 0);
+  assert.equal(task.status, 'download_failed');
+  assert.equal(task.error, '下载失败（429），请稍后再试。', 'The reason comes from the last attempt');
+}
+
+// ---- E. 空文件、超过 100 MB：不重试；目录里已知超过 100 MB 的当场拒绝 ----
+{
+  const svc = freshDownloads();
+  let started = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+  let tempPath = await succeedWith(downloadCalls[0], 0);
+  assert.equal(taskOf(started.taskId).status, 'download_failed');
+  assert.equal(taskOf(started.taskId).error, EMPTY_FILE);
+  assert.equal(downloadCalls.length, 1, 'An empty file is not retried');
+  assert.equal(timers.length, 0);
+  assert.ok(deletedPaths.includes(tempPath));
+  downloadCalls.length = 0; timers.length = 0;
+  // 下完核对实际大小才发现超过上限
+  started = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+  tempPath = await succeedWith(downloadCalls[0], MAX_BYTES + 1);
+  assert.equal(taskOf(started.taskId).status, 'download_failed');
+  assert.equal(taskOf(started.taskId).error, TOO_LARGE);
+  assert.equal(downloadCalls.length, 1, 'A file over 100 MB is not retried');
+  assert.equal(timers.length, 0);
+  assert.ok(deletedPaths.includes(tempPath));
+  downloadCalls.length = 0; timers.length = 0;
+  // 下载途中从进度里发现超过上限：立刻中断，不重试
+  started = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+  downloadCalls[0].progress({ progress: 3, totalBytesWritten: 4096, totalBytesExpectedToWrite: MAX_BYTES + 1 });
+  await flush();
+  assert.equal(downloadCalls[0].aborted, true, 'The request is aborted as soon as the expected size is over the cap');
+  assert.equal(taskOf(started.taskId).status, 'download_failed');
+  assert.equal(taskOf(started.taskId).error, TOO_LARGE);
+  assert.equal(downloadCalls.length, 1);
+  assert.equal(timers.length, 0);
+  downloadCalls.length = 0; timers.length = 0;
+  // 服务器不报总大小时，看已经下到的字节数
+  started = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+  downloadCalls[0].progress({ progress: 0, totalBytesWritten: MAX_BYTES + 1, totalBytesExpectedToWrite: 0 });
+  await flush();
+  assert.equal(downloadCalls[0].aborted, true);
+  assert.equal(taskOf(started.taskId).error, TOO_LARGE);
+  // 目录里已知超过 100 MB：当场拒绝，不建记录、不发请求
+  const recordsBefore = storageMod.loadPdfImportTasks().length;
+  const callsBefore = downloadCalls.length;
+  assert.deepEqual(svc.startCatalogDownload({ ...DOWNLOAD_ITEM, size: 200 * 1024 * 1024 }, true), { taskId: '', error: TOO_LARGE });
+  assert.equal(storageMod.loadPdfImportTasks().length, recordsBefore);
+  assert.equal(downloadCalls.length, callsBefore);
+  // 地址不是 http(s)：同样拒绝
+  assert.deepEqual(svc.startCatalogDownload({ ...DOWNLOAD_ITEM, url: 'ftp://example.com/a.pdf' }, false), { taskId: '', error: remoteEngine.BAD_FILE_URL_MESSAGE });
+  assert.equal(svc.startCatalogDownload({ ...DOWNLOAD_ITEM, url: '   ' }, false).taskId, '');
+  assert.equal(downloadCalls.length, callsBefore);
+}
+
+// ---- F. 启动恢复：目标文件完整的当作下载成功，其余自动重新下载；重复调用不重复启动 ----
+{
+  const svc = freshDownloads();
+  seedTask('pdf_ok', 'downloading', { progressCurrent: 62 });
+  fileSizes.set(storedPathOf('pdf_ok'), 2048);
+  svc.resumeCatalogDownloads();
+  await flush();
+  assert.equal(taskOf('pdf_ok').status, 'downloaded', 'A complete target file counts as a finished download');
+  assert.equal(taskOf('pdf_ok').progressCurrent, 100);
+  assert.equal(downloadCalls.length, 0, 'Nothing is downloaded again');
+  assert.equal(ocrCalls, 0, 'A download-only task stays downloaded after recovery');
+  // 目标文件不在了、是空的、网页端刷新后 blob 地址失效了：自动重新下载
+  seedTask('pdf_gone', 'downloading', { startAfterDownload: true, sourceUrl: 'https://example.com/gone.pdf' });
+  seedTask('pdf_zero', 'downloading', { sourceUrl: 'https://example.com/zero.pdf' });
+  fileSizes.set(storedPathOf('pdf_zero'), 0);
+  seedTask('pdf_web', 'downloading', { sourceUrl: 'https://example.com/web.pdf', filePath: 'blob:revoked' });
+  svc.resumeCatalogDownloads();
+  svc.resumeCatalogDownloads();
+  await flush();
+  assert.equal(downloadCalls.length, 3, 'Each interrupted download is started again, exactly once');
+  assert.ok(callFor('https://example.com/gone.pdf').recordsAtStart.includes('pdf_gone:downloading'), 'The interrupted record is still there, in downloading, when the request goes out');
+  assert.equal(callFor('https://example.com/web.pdf').options.url, 'https://example.com/web.pdf', 'The address stored on the record is used');
+  // 恢复出来的下载照常走完：该重试的重试，该识别的识别
+  await failNetwork(callFor('https://example.com/gone.pdf'));
+  assert.equal(taskOf('pdf_gone').status, 'downloading');
+  await fireTimers();
+  await succeed(downloadCalls[downloadCalls.length - 1]);
+  await succeed(callFor('https://example.com/zero.pdf'));
+  await succeed(callFor('https://example.com/web.pdf'));
+  await flush(24);
+  assert.equal(taskOf('pdf_gone').status, 'failed', 'download → downloaded → pending → ocr → (stubbed) failure');
+  assert.equal(taskOf('pdf_gone').startAfterDownload, true);
+  assert.equal(ocrCalls, 1);
+  assert.equal(taskOf('pdf_zero').status, 'downloaded');
+  assert.equal(taskOf('pdf_web').status, 'downloaded');
+  assert.equal(taskOf('pdf_web').filePath, storedPathOf('pdf_web'), 'The record points at the newly stored file, not at the dead blob address');
+  // 没有下载地址的「下载中」记录：记成下载失败，不卡住
+  seedTask('pdf_nourl', 'downloading', { sourceUrl: '' });
+  svc.resumeCatalogDownloads();
+  await flush();
+  assert.equal(taskOf('pdf_nourl').status, 'download_failed');
+  assert.equal(taskOf('pdf_nourl').error, remoteEngine.DOWNLOAD_NO_URL_MESSAGE, 'Same wording as the Android / iOS resume');
+  // 上次下完、选了「下载并识别」但还没来得及交给识别队列：启动时交过去
+  ocrCalls = 0;
+  seedTask('pdf_handoff', 'downloaded', { startAfterDownload: true, progressCurrent: 100 });
+  fileSizes.set(storedPathOf('pdf_handoff'), 2048);
+  svc.resumeCatalogDownloads();
+  await flush(24);
+  assert.equal(taskOf('pdf_handoff').status, 'failed', 'pending → ocr → the stubbed OCR fails');
+  assert.equal(ocrCalls, 1);
+  // 其余状态启动时不动
+  seedTask('pdf_keep', 'downloaded');
+  seedTask('pdf_failed', 'download_failed', { error: '上次的原因' });
+  seedTask('pdf_ready', 'ready');
+  const callsBefore = downloadCalls.length;
+  svc.resumeCatalogDownloads();
+  await flush();
+  assert.equal(taskOf('pdf_keep').status, 'downloaded');
+  assert.equal(taskOf('pdf_failed').error, '上次的原因');
+  assert.equal(taskOf('pdf_ready').status, 'ready');
+  assert.equal(downloadCalls.length, callsBefore);
+}
+
+// ---- G. 下载途中删除：取消下载、删记录和文件；迟到的回调不算数 ----
+{
+  const svc = freshDownloads();
+  let notified = 0;
+  const handle = queueMod.subscribePdfImportQueue(() => { notified++; });
+  const started = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+  const id = started.taskId;
+  fileSizes.set(`${storedPathOf(id)}.part`, 100);
+  const notifiedBefore = notified;
+  svc.deletePdfImportWithFile(id);
+  assert.equal(downloadCalls[0].aborted, true, 'Deleting while downloading aborts the request');
+  assert.equal(storageMod.loadPdfImportTasks().length, 0, 'The record is gone');
+  assert.ok(deletedPaths.includes(storedPathOf(id)), 'and so is the stored file');
+  assert.equal(fileSizes.has(`${storedPathOf(id)}.part`), false, 'and a half-written .part');
+  assert.equal(notified, notifiedBefore + 1, 'Pages are told that the record is gone');
+  // 中断之后的失败回调（平台在 abort 后会回调一次）
+  await flush();
+  assert.equal(storageMod.loadPdfImportTasks().length, 0);
+  assert.equal(timers.length, 0, 'An aborted download is not retried');
+  // 迟到的成功回调、进度回调也都不算数：不会把记录写回来
+  fileSizes.set('tmp://late.pdf', 2048);
+  downloadCalls[0].options.success({ statusCode: 200, tempFilePath: 'tmp://late.pdf' });
+  downloadCalls[0].progress({ progress: 50, totalBytesWritten: 1024, totalBytesExpectedToWrite: 2048 });
+  await flush();
+  await fireTimers();
+  assert.equal(storageMod.loadPdfImportTasks().length, 0, 'A late callback must not bring the record back');
+  assert.equal(downloadCalls.length, 1, 'and must not start a retry');
+  assert.equal(timers.length, 0);
+  assert.ok(deletedPaths.includes('tmp://late.pdf'), 'A file that arrives after the delete is removed');
+  // 删除一条「已下载」的记录：连同本机的那一份
+  seedTask('pdf_done', 'downloaded');
+  fileSizes.set(storedPathOf('pdf_done'), 10);
+  svc.deletePdfImportWithFile('pdf_done');
+  assert.equal(storageMod.loadPdfImportTasks().length, 0);
+  assert.equal(fileSizes.has(storedPathOf('pdf_done')), false);
+  // 删一条不在了的记录：什么都不发生
+  svc.deletePdfImportWithFile('nope');
+  assert.equal(storageMod.loadPdfImportTasks().length, 0);
+  queueMod.unsubscribePdfImportQueue(handle);
+}
+
+// ---- H. 重试下载 / 重新下载：复用原来那条记录，已经识别过文字的不重复识别 ----
+{
+  const svc = freshDownloads();
+  seedTask('pdf_rf', 'download_failed', { error: NETWORK_INTERRUPTED, startAfterDownload: false });
+  assert.equal(svc.retryCatalogDownload('pdf_rf'), '');
+  let task = taskOf('pdf_rf');
+  assert.equal(task.status, 'downloading');
+  assert.equal(task.error, '');
+  assert.equal(task.stageLabel, '正在下载…');
+  assert.equal(storageMod.loadPdfImportTasks().length, 1, 'The failed record is reused');
+  assert.deepEqual(downloadCalls[0].recordsAtStart, ['pdf_rf:downloading']);
+  assert.equal(downloadCalls[0].options.url, DOWNLOAD_ITEM.url);
+  await succeed(downloadCalls[0]);
+  await flush(20);
+  assert.equal(taskOf('pdf_rf').status, 'downloaded', 'Retrying a download-only task ends in downloaded');
+  assert.equal(ocrCalls, 0);
+  // 「下载并识别」的任务重试：下完自动识别
+  seedTask('pdf_ra', 'download_failed', { error: NETWORK_INTERRUPTED, startAfterDownload: true, sourceUrl: 'https://example.com/ra.pdf' });
+  svc.retryCatalogDownload('pdf_ra');
+  assert.equal(callFor('https://example.com/ra.pdf').recordsAtStart[0], 'pdf_ra:downloading');
+  await succeed(callFor('https://example.com/ra.pdf'));
+  await flush(24);
+  assert.equal(taskOf('pdf_ra').status, 'failed', 'downloaded → pending → ocr → (stubbed) failure');
+  assert.equal(ocrCalls, 1);
+  // 重新下载：识别失败且 PDF 不在了；pages 留着，下完从拆课文接着做
+  ocrCalls = 0; chatCalls = 0;
+  seedTask('pdf_rd', 'failed', { error: '识别没有完成：网络连接不上，请检查网络后再试', pages: ['第一页的占位正文。'], pageCount: 1, sourceUrl: 'https://example.com/rd.pdf' });
+  assert.equal(remoteEngine.itemState(taskOf('pdf_rd'), false), 'FILE_MISSING');
+  watch('pdf_rd');
+  assert.equal(svc.redownloadCatalogPdf('pdf_rd'), '');
+  task = taskOf('pdf_rd');
+  assert.equal(task.status, 'downloading');
+  assert.equal(task.startAfterDownload, true, 'A re-download goes on to recognize automatically');
+  assert.deepEqual(task.pages, ['第一页的占位正文。'], 'Text that was already recognized is kept');
+  assert.equal(task.error, '');
+  await succeed(callFor('https://example.com/rd.pdf'));
+  await flush(40);
+  assert.deepEqual(statusHistory, ['downloading', 'downloaded', 'pending', 'splitting', 'failed']);
+  assert.equal(ocrCalls, 0, 'The text is already there: no second OCR');
+  assert.equal(chatCalls, 1, 'It goes straight on to splitting');
+  assert.ok(taskOf('pdf_rd').error.includes('没有找到课文'));
+  // 记录不在了：什么都不做；没有下载地址的：说清原因、不改记录
+  assert.equal(svc.retryCatalogDownload('nope'), '');
+  assert.equal(svc.redownloadCatalogPdf('nope'), '');
+  seedTask('pdf_nourl', 'download_failed', { sourceUrl: '' });
+  assert.equal(svc.retryCatalogDownload('pdf_nourl'), remoteEngine.BAD_FILE_URL_MESSAGE);
+  assert.equal(taskOf('pdf_nourl').status, 'download_failed');
+  // 不在失败状态的记录不重新下载
+  seedTask('pdf_busy', 'ocr', { sourceUrl: 'https://example.com/busy.pdf' });
+  assert.equal(svc.redownloadCatalogPdf('pdf_busy'), '');
+  assert.equal(taskOf('pdf_busy').status, 'ocr');
+  assert.equal(callFor('https://example.com/busy.pdf'), undefined);
+}
+
+// ---- I. 同一份 PDF 不会同时下两次，也只会有一条记录 ----
+{
+  const svc = freshDownloads();
+  const first = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+  const second = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+  assert.equal(second.taskId, first.taskId);
+  assert.equal(downloadCalls.length, 1, 'Starting the same file again while it is downloading does not start a second request');
+  await succeed(downloadCalls[0]);
+  const third = svc.startCatalogDownload(DOWNLOAD_ITEM, false);
+  assert.equal(third.taskId, first.taskId, 'The same record is reused');
+  assert.equal(storageMod.loadPdfImportTasks().length, 1, 'One PDF, one record');
+  assert.equal(downloadCalls.length, 2);
+}
+
+// ---- J. 「识别课文」「重试识别」（识别队列）：没填 API Key 停在已下载；复用本机 PDF，有文字的不再识别整本 ----
+{
+  freshDownloads();
+  ocrShouldFail = true;
+  setApiKey('');
+  seedTask('pdf_q1', 'downloaded');
+  fileSizes.set(storedPathOf('pdf_q1'), 2048);
+  assert.equal(queueMod.startPdfRecognition('pdf_q1'), '请先在「家长中心」里填好识别服务的 API Key，再开始识别。PDF 已经下载好了，不用重新下载。', 'Same wording as the Android / iOS screens');
+  assert.equal(taskOf('pdf_q1').status, 'downloaded', 'The record stays downloaded so the PDF can be used once the key is filled in');
+  assert.equal(ocrCalls, 0);
+  assert.equal(queueMod.startPdfRecognition('nope'), '这条任务已经不在了。');
+  // 填好之后：进入识别队列
+  setApiKey('sk-test-not-real');
+  watch('pdf_q1');
+  assert.equal(queueMod.startPdfRecognition('pdf_q1'), '');
+  await flush(24);
+  assert.deepEqual(statusHistory, ['pending', 'ocr', 'failed']);
+  assert.equal(ocrCalls, 1);
+  // 识别文字这一步就失败了：重试时重新识别整本
+  statusHistory.length = 0; ocrCalls = 0;
+  queueMod.retryPdfRecognition('pdf_q1');
+  await flush(24);
+  assert.deepEqual(statusHistory, ['pending', 'ocr', 'failed']);
+  assert.equal(ocrCalls, 1, 'Without any recognized text the whole book is recognized again');
+  // 识别文字成功、拆课文失败：文字已经存在任务里
+  ocrShouldFail = false;
+  statusHistory.length = 0; ocrCalls = 0; chatCalls = 0;
+  queueMod.retryPdfRecognition('pdf_q1');
+  await flush(40);
+  assert.deepEqual(statusHistory, ['pending', 'ocr', 'splitting', 'failed']);
+  assert.equal(ocrCalls, 1);
+  assert.equal(chatCalls, 1);
+  assert.deepEqual(taskOf('pdf_q1').pages, ['第一页的占位正文。']);
+  // 再重试：复用本机的 PDF，已经识别过文字的从拆课文接着做，不重新识别整本
+  statusHistory.length = 0; ocrCalls = 0; chatCalls = 0;
+  queueMod.retryPdfRecognition('pdf_q1');
+  await flush(40);
+  assert.deepEqual(statusHistory, ['splitting', 'failed']);
+  assert.equal(ocrCalls, 0, 'No second OCR when the text is already there');
+  assert.equal(chatCalls, 1);
+  // 不是已下载 / 失败状态的记录：两个操作都不动它
+  ocrShouldFail = true;
+  seedTask('pdf_q5', 'ready', { lessons: selectionInput, stageLabel: '找到 2 篇课文' });
+  assert.equal(queueMod.startPdfRecognition('pdf_q5'), '');
+  queueMod.retryPdfRecognition('pdf_q5');
+  await flush();
+  assert.equal(taskOf('pdf_q5').status, 'ready');
+  // PDF 不在了：从网络目录下载的提示重新下载（目录里是「需重新下载」），本机选的提示重新选择
+  seedTask('pdf_q2', 'downloaded');
+  queueMod.startPdfRecognition('pdf_q2');
+  seedTask('pdf_q3', 'failed', { sourceUrl: '', filePath: '/tmp/local.pdf', error: '上次的原因' });
+  queueMod.retryPdfRecognition('pdf_q3');
+  await flush(24);
+  const t2 = taskOf('pdf_q2');
+  assert.equal(t2.status, 'failed');
+  assert.equal(t2.error, '识别没有完成：PDF 文件不在了（可能被系统清理了）。重新下载后可以接着识别，不用再识别整本文字。', 'Same wording as the Android / iOS queues');
+  assert.equal(remoteEngine.itemState(t2, false), 'FILE_MISSING');
+  const t3 = taskOf('pdf_q3');
+  assert.equal(t3.status, 'failed');
+  assert.equal(t3.error, '识别没有完成：PDF 文件不在了，请重新选择一次。');
+  assert.equal(remoteEngine.itemState(t3, false), 'RECOGNIZE_FAILED');
+  // 上次下完、选了「下载并识别」，启动时交给识别队列，可是这时没填 API Key：说清 PDF 已经下载好了，不用重新下载
+  setApiKey('');
+  seedTask('pdf_q6', 'downloaded', { startAfterDownload: true, progressCurrent: 100, progressTotal: 100 });
+  fileSizes.set(storedPathOf('pdf_q6'), 2048);
+  const svc6 = loadDownloadService();
+  statusHistory.length = 0;
+  watch('pdf_q6');
+  svc6.resumeCatalogDownloads();
+  await flush(24);
+  assert.deepEqual(statusHistory, ['pending', 'failed']);
+  assert.equal(taskOf('pdf_q6').error, '识别没有完成：请先在「家长中心」里填好识别服务的 API Key，再点「重试识别」。PDF 已经下载好了，不用重新下载。');
+  assert.equal(remoteEngine.itemState(taskOf('pdf_q6'), true), 'RECOGNIZE_FAILED', 'The PDF is still on the device: retry recognizing instead of downloading again');
+  setApiKey('sk-test-not-real');
+}
+if (watchHandle != -1) queueMod.unsubscribePdfImportQueue(watchHandle);
+assert.deepEqual(timers, [], 'No timer is left waiting at the end');
+console.log('   PASSED downloads by task record');
+
 console.log('8) Validating uni-app x manifest.json, pages.json, TabBar PNGs & ArcoIcon SVGs...');
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
 assert.ok(manifest['uni-app-x'] !== undefined, 'manifest.json must declare uni-app-x');
-assert.equal(manifest.versionName, '1.6.1', 'manifest versionName must be 1.4.1');
-assert.equal(String(manifest.versionCode), '161', 'manifest versionCode must be 141');
+assert.equal(manifest.versionName, '1.7.0', 'manifest versionName must be 1.4.1');
+assert.equal(String(manifest.versionCode), '170', 'manifest versionCode must be 141');
 const perms = manifest['app-android'].distribute.permissions.join('\n');
 assert.ok(perms.includes('CAMERA') && perms.includes('RECORD_AUDIO'), 'Missing camera/record permissions');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-assert.equal(pkg.version, '1.6.1', 'package.json version must be 1.4.1');
+assert.equal(pkg.version, '1.7.0', 'package.json version must be 1.4.1');
 
 const pagesJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'pages.json'), 'utf8'));
 for (const p of pagesJson.pages) {
@@ -1895,6 +2751,17 @@ for (const file of uvueFiles) {
   for (const m of txt.matchAll(/<ArcoIcon\s+name="([^"]+)"\s+tone="([^"]+)"/g)) {
     const svgPath = path.join(ROOT, `static/icons/${m[1]}-${m[2]}.svg`);
     assert.ok(fs.existsSync(svgPath), `Missing ArcoIcon asset ${m[1]}-${m[2]}.svg referenced in ${path.relative(ROOT, file)}`);
+  }
+  // AppButton 的图标颜色由按钮样式决定（components/AppButton.uvue）：soft → accent、outline → ink、ghost → ink2、primary → white
+  const buttonToneOf = { soft: 'accent', outline: 'ink', ghost: 'ink2', primary: 'white' };
+  for (const m of txt.matchAll(/<AppButton\b([^>]*)>/g)) {
+    const icon = /(?:^|\s)icon="([^"]+)"/.exec(m[1]);
+    if (!icon) continue;
+    const kind = /(?:^|\s)kind="([^"]+)"/.exec(m[1]);
+    const kindName = kind ? kind[1] : 'primary';
+    const tone = buttonToneOf[kindName] ?? kindName;
+    const svgPath = path.join(ROOT, `static/icons/${icon[1]}-${tone}.svg`);
+    assert.ok(fs.existsSync(svgPath), `Missing AppButton icon asset ${icon[1]}-${tone}.svg (icon="${icon[1]}" kind="${kindName}") referenced in ${path.relative(ROOT, file)}`);
   }
   // Check no tag selectors inside <style>
   const styleMatch = txt.match(/<style>([\s\S]*?)<\/style>/);
