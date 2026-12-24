@@ -48,10 +48,10 @@
           >
             <view class="pdf-main">
               <text class="pdf-name l1">{{ pdfTask.fileName }}</text>
-              <text class="pdf-state l1" :class="pdfTask.status == 'failed' ? 'pdf-state-failed' : ''">{{ taskStatusLabel(pdfTask) }}</text>
+              <text class="pdf-state l1" :class="pdfTask.status == 'failed' || pdfTask.status == 'download_failed' ? 'pdf-state-failed' : ''">{{ taskStatusLabel(pdfTask) }}</text>
             </view>
             <view class="pdf-tail">
-              <LoadingRing v-if="isPdfImportProcessing(pdfTask.status)" :size="16" />
+              <LoadingRing v-if="isPdfImportProcessing(pdfTask.status) || isPdfDownloading(pdfTask.status)" :size="16" />
               <text v-else class="pdf-link">查看</text>
             </view>
           </view>
@@ -231,6 +231,7 @@ import {
   tagFromFileName,
   isPdfFileName,
   isPdfImportProcessing,
+  isPdfDownloading,
   taskStatusLabel
 } from '@/utils/pdfImportEngine.uts'
 import { takePendingLibraryImport, takePendingKeyLinesOnly, setPendingPracticePage } from '@/services/appState.uts'
@@ -300,10 +301,12 @@ const pdfTasks = ref<Array<PdfImportTask>>([])
 let pdfSubscription = -1
 let pdfBusy = false
 
+/** 进行中的任务数：识别的几步和从网络目录下载的都算 */
 const activePdfCount = computed((): number => {
   let n = 0
   for (let i = 0; i < pdfTasks.value.length; i++) {
-    if (isPdfImportProcessing(pdfTasks.value[i].status)) n++
+    const status = pdfTasks.value[i].status
+    if (isPdfImportProcessing(status) || isPdfDownloading(status)) n++
   }
   return n
 })
@@ -474,6 +477,9 @@ function startPdfImport(filePath: string, fileName: string): void {
       fileName: displayName,
       filePath: storedPath,
       tag: tagFromFileName(displayName),
+      // 本机选的文件没有下载地址
+      sourceUrl: '',
+      startAfterDownload: false,
       status: 'pending',
       progressCurrent: 0,
       progressTotal: 0,

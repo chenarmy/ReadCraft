@@ -25,6 +25,26 @@ export function appFilePath(fileName: string): string {
   // #endif
 }
 
+/** 用户目录下存放 PDF 识别任务所用文件的目录名 */
+export const PDF_IMPORTS_DIR = 'pdf_imports'
+
+/**
+ * 从网络目录下载的 PDF 在用户目录里的位置：pdf_imports/<任务 id>.pdf（目录不存在会先建好）。
+ * 下载开始前就把这个路径记在任务上，之后哪一步中断都有据可查。Web 端没有文件系统，返回空串。
+ */
+export function pdfImportStoragePath(taskId: string): string {
+  // #ifdef APP-ANDROID
+  const dir = `${uni.env.USER_DATA_PATH}/${PDF_IMPORTS_DIR}`
+  try {
+    uni.getFileSystemManager().mkdirSync(dir, true)
+  } catch (e) {}
+  return `${dir}/${taskId}.pdf`
+  // #endif
+  // #ifdef WEB
+  return ''
+  // #endif
+}
+
 // ---------------------------------------------------------------------------
 // 读文件
 // ---------------------------------------------------------------------------
@@ -309,6 +329,104 @@ export function deleteFileQuietly(path: string): void {
       URL.revokeObjectURL(path)
     } catch (e) {}
   }
+  // #endif
+}
+
+/**
+ * 删掉任务自己留下的那一份 PDF：用户目录里 pdf_imports 下的文件（连同下载时可能留下的 .part），或网页端的 blob 地址。
+ * 用户当初自己选的文件（复制失败时任务会直接用它）不动。
+ */
+export function deleteStoredPdf(path: string): void {
+  if (path.length == 0) return
+  const inUserData = path.indexOf(`/${PDF_IMPORTS_DIR}/`) >= 0
+  if (!inUserData && path.indexOf('blob:') != 0) return
+  deleteFileQuietly(path)
+  if (inUserData) deleteFileQuietly(`${path}.part`)
+}
+
+/** 文件还在而且不是空的：判断「已下载」的 PDF 在不在、识别失败后要不要重新下载都用它 */
+export function fileHasContent(path: string): Promise<boolean> {
+  if (path.length == 0) return Promise.resolve(false)
+  // #ifdef APP-ANDROID
+  if (!fileExists(path)) return Promise.resolve(false)
+  // #endif
+  return fileSize(path).then((bytes: number): boolean => bytes > 0)
+}
+
+/**
+ * 把下载完的 PDF 放进用户目录 pdf_imports/<任务 id>.pdf，返回可以长期使用的路径。
+ * 先写成 .part、核对大小没问题再改名：改名之前进程被杀掉，留下的只是半截的 .part，不会被当成下载成功。
+ * 复制不了、或者网页端没有文件系统时，原样返回传入的路径（至少这次能识别）。
+ */
+export function storeDownloadedPdf(tempPath: string, taskId: string): Promise<string> {
+  // #ifdef WEB
+  return Promise.resolve(tempPath)
+  // #endif
+  // #ifdef APP-ANDROID
+  return new Promise<string>((resolve) => {
+    let settled = false
+    let fellBack = false
+    const finish = (path: string): void => {
+      if (settled) return
+      settled = true
+      resolve(path)
+    }
+    try {
+      const dir = `${uni.env.USER_DATA_PATH}/${PDF_IMPORTS_DIR}`
+      uni.getFileSystemManager().mkdirSync(dir, true)
+      const destPath = `${dir}/${taskId}.pdf`
+      const partPath = `${destPath}.part`
+      deleteFileQuietly(partPath)
+      uni.getFileSystemManager().copyFile({
+        srcPath: tempPath,
+        destPath: partPath,
+        success: () => {
+          // 等太久已经改用临时文件了：这份副本不再留
+          if (settled) {
+            deleteFileQuietly(partPath)
+            return
+          }
+          fileSize(partPath).then((bytes: number): void => {
+            if (settled) {
+              deleteFileQuietly(partPath)
+              return
+            }
+            if (bytes <= 0) {
+              deleteFileQuietly(partPath)
+              finish(tempPath)
+              return
+            }
+            deleteFileQuietly(destPath)
+            uni.getFileSystemManager().rename({
+              oldPath: partPath,
+              newPath: destPath,
+              success: () => {
+                if (fellBack) {
+                  deleteFileQuietly(destPath)
+                  return
+                }
+                finish(destPath)
+              },
+              fail: () => {
+                deleteFileQuietly(partPath)
+                finish(tempPath)
+              }
+            })
+          })
+        },
+        fail: () => {
+          finish(tempPath)
+        }
+      })
+      // 个别机型上回调迟迟不来：等几秒还没结果就按复制失败处理，不让用户白等
+      setTimeout(() => {
+        fellBack = true
+        finish(tempPath)
+      }, 8000)
+    } catch (e) {
+      finish(tempPath)
+    }
+  })
   // #endif
 }
 

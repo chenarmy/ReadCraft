@@ -11,7 +11,7 @@
 
     <scroll-view class="scroll-area" direction="vertical" @scrolltolower="showMore">
       <view class="body">
-        <!-- 读取或下载没成功：说清原因；读取目录失败时可以重试 -->
+        <!-- 读取目录没成功：说清原因；可以重试 -->
         <view v-if="error.length > 0" class="card card-error">
           <text class="error-text">{{ error }}</text>
           <view v-if="errorCanRetry" class="retry-btn" @click="retryLast">
@@ -19,20 +19,25 @@
           </view>
         </view>
 
-        <!-- 下载中：文件名和百分比 -->
-        <view v-if="downloading != null" class="card card-download">
-          <text class="download-title">{{ downloadTitle }}</text>
-          <view class="progress-track">
-            <view class="progress-fill" :style="{ width: progress + '%' }" />
+        <!-- 正在下载的（不管在哪个目录里点的）：可以同时下几份，各显示各的进度；下载在后台进行，离开页面也继续 -->
+        <view v-if="downloadRows.length > 0" class="card card-download">
+          <view v-for="row in downloadRows" :key="row.taskId" class="download-item">
+            <view class="download-head">
+              <text class="download-title l1">{{ row.fileName }}</text>
+              <text class="download-percent">{{ row.marker }}</text>
+            </view>
+            <view class="progress-track">
+              <view class="progress-fill" :style="{ width: row.percent + '%' }" />
+            </view>
+            <text class="download-sub">{{ row.note }}</text>
           </view>
-          <text class="download-sub">下载完会自动开始识别课文，可以离开这个页面。</text>
         </view>
 
         <!-- 目录列表 -->
         <template v-if="selectedSource == null">
           <view class="card">
             <text class="card-title">从目录里挑教材</text>
-            <text class="card-text">可以添加 GitHub 仓库目录，或一个列出 PDF 的 JSON 索引。点一本教材下载后，会自动识别成一篇篇课文。目录只保存在这台设备上。</text>
+            <text class="card-text">可以添加 GitHub 仓库目录，或一个列出 PDF 的 JSON 索引。点一本教材下载，下载过一次就会标记「已下载」，以后不用重复下载，随时可以识别成一篇篇课文。目录只保存在这台设备上。</text>
             <text class="card-muted">只添加你有权使用的目录；App 不内置教材，下载内容由第三方提供。</text>
           </view>
 
@@ -65,9 +70,12 @@
           <text class="loading-text">正在读取目录…</text>
         </view>
 
-        <!-- 某一层的内容：面包屑 + 子目录 + PDF（第一层都没拉到时只剩上面的错误提示） -->
+        <!-- 某一层的内容：面包屑（右侧是已下载了几份）+ 子目录 + PDF（第一层都没拉到时只剩上面的错误提示） -->
         <template v-else-if="currentListing != null">
-          <text class="crumb">{{ breadcrumb }}</text>
+          <view class="crumb-row">
+            <text class="crumb">{{ breadcrumb }}</text>
+            <text v-if="downloadedCount > 0" class="dl-count">已下载 {{ downloadedCount }}/{{ pdfs.length }}</text>
+          </view>
 
           <view v-if="dirs.length == 0 && pdfs.length == 0" class="card">
             <text class="card-text">这个目录里没有 PDF</text>
@@ -87,18 +95,21 @@
             <ArcoIcon name="chevron-right" tone="muted" :size="20" />
           </view>
 
+          <!-- 每一行：文件名（长了用省略号）/ 第二行是大小和这一步的说明 / 右侧是不换行的标记 -->
           <view
-            v-for="pdf in visiblePdfs"
-            :key="'f_' + pdf.url"
+            v-for="row in pdfRows"
+            :key="'f_' + row.item.url"
             class="card card-row"
-            @click="askDownload(pdf)"
+            @click="onPdfTap(row.item)"
           >
             <ArcoIcon name="file" tone="accent" :size="22" />
             <view class="row-main">
-              <text class="row-title l1">{{ pdf.name }}</text>
-              <text v-if="sizeLabel(pdf).length > 0" class="row-sub l1">{{ sizeLabel(pdf) }}</text>
+              <text class="row-title l1">{{ row.item.name }}</text>
+              <text v-if="row.sub.length > 0" class="row-sub l1" :class="row.subClass">{{ row.sub }}</text>
             </view>
-            <text class="row-action">下载</text>
+            <view class="marker" :class="[row.markerClass]">
+              <text class="marker-text" :class="[row.markerTextClass]">{{ row.marker }}</text>
+            </view>
           </view>
 
           <view v-if="visibleTotal < dirs.length + pdfs.length" class="more-btn" @click="showMore">
@@ -151,19 +162,55 @@
       </view>
     </view>
 
-    <!-- 下载前确认：说明按页计费 -->
+    <!-- 没下载过的 PDF：下载教材。「仅下载」不需要 API Key；「下载并识别」没填 API Key 时在这里提示 -->
     <view v-if="confirmItem != null" class="overlay" @click="confirmItem = null">
-      <view class="dialog" @click.stop="noop">
-        <text class="dialog-title">下载并识别</text>
-        <text class="dialog-text dialog-strong">《{{ confirmName }}》{{ confirmSize }}</text>
-        <text class="dialog-text">下载后会自动识别整本文字，再拆成一篇篇课文。识别文字按页计费。</text>
+      <view class="dialog dialog-tight" @click.stop="noop">
+        <text class="dialog-title">下载教材</text>
+        <text v-for="(line, idx) in confirmBodyLines" :key="'c_' + idx" :class="idx == 0 ? 'dialog-text dialog-strong' : 'dialog-text'">{{ line }}</text>
+        <text v-if="confirmHint.length > 0" class="dialog-error">{{ confirmHint }}</text>
         <view class="dialog-actions">
-          <view class="dialog-btn dialog-btn-outline" @click="confirmItem = null">
-            <text class="dialog-btn-outline-text">取消</text>
+          <view class="dialog-btn dialog-btn-outline" @click="downloadOnly">
+            <text class="dialog-btn-outline-text">仅下载</text>
           </view>
-          <view class="dialog-btn dialog-btn-last dialog-btn-primary" @click="confirmDownload">
+          <view class="dialog-btn dialog-btn-last dialog-btn-primary" @click="downloadAndRecognize">
             <text class="dialog-btn-primary-text">下载并识别</text>
           </view>
+        </view>
+        <view class="dialog-cancel" @click="confirmItem = null">
+          <text class="dialog-cancel-text">取消</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 下载过的 PDF：不再下载，按所处的一步给出操作 -->
+    <view v-if="stateItem != null" class="overlay" @click="closeStateDialog">
+      <view class="dialog dialog-tight" @click.stop="noop">
+        <text class="dialog-title">{{ stateTitle }}</text>
+        <view v-if="stateState == 'DOWNLOADING'" class="dialog-progress">
+          <view class="progress-track">
+            <view class="progress-fill" :style="{ width: statePercent + '%' }" />
+          </view>
+        </view>
+        <text v-for="(line, idx) in stateBodyLines" :key="'s_' + idx" :class="idx == 0 ? 'dialog-text dialog-strong' : 'dialog-text'">{{ line }}</text>
+        <text v-if="stateHint.length > 0" class="dialog-error">{{ stateHint }}</text>
+        <view v-if="statePrimaryLabel.length > 0" class="dialog-actions">
+          <view
+            class="dialog-btn dialog-btn-primary"
+            :class="stateDeleteLabel.length > 0 ? '' : 'dialog-btn-last'"
+            @click="runStatePrimary"
+          >
+            <text class="dialog-btn-primary-text">{{ statePrimaryLabel }}</text>
+          </view>
+          <view
+            v-if="stateDeleteLabel.length > 0"
+            class="dialog-btn dialog-btn-last dialog-btn-soft-danger"
+            @click="deleteStateTask"
+          >
+            <text class="dialog-btn-soft-danger-text">{{ stateDeleteLabel }}</text>
+          </view>
+        </view>
+        <view class="dialog-cancel" @click="closeStateDialog">
+          <text class="dialog-cancel-text">取消</text>
         </view>
       </view>
     </view>
@@ -188,39 +235,97 @@
 
 <script setup lang="uts">
 import { ref, computed } from 'vue'
-import { onShow, onUnload, onBackPress } from '@dcloudio/uni-app'
+import { onShow, onHide, onUnload, onBackPress } from '@dcloudio/uni-app'
 import ArcoIcon from '@/components/ArcoIcon.uvue'
 import AppButton from '@/components/AppButton.uvue'
 import AppNavBar from '@/components/AppNavBar.uvue'
 import LoadingRing from '@/components/LoadingRing.uvue'
 import { PdfImportTask, RemoteCatalogSource } from '@/types/models.uts'
 import {
-  loadSettings,
+  getPdfImportTaskById,
+  loadPdfImportTasks,
   loadRemoteCatalogs,
+  loadSettings,
   upsertRemoteCatalog,
-  deleteRemoteCatalog,
-  upsertPdfImportTask
+  deleteRemoteCatalog
 } from '@/services/storage.uts'
-import { kickPdfImportQueue } from '@/services/pdfImportQueue.uts'
-import { fetchRemoteCatalogUrl, downloadRemotePdf } from '@/services/remoteCatalog.uts'
-import { copyToUserDataDir, deleteFileQuietly } from '@/utils/platform.uts'
+import {
+  retryPdfRecognition,
+  startPdfRecognition,
+  subscribePdfImportQueue,
+  unsubscribePdfImportQueue
+} from '@/services/pdfImportQueue.uts'
+import {
+  CatalogDownloadLive,
+  catalogDownloadLive,
+  deletePdfImportWithFile,
+  fetchRemoteCatalogUrl,
+  redownloadCatalogPdf,
+  retryCatalogDownload,
+  startCatalogDownload
+} from '@/services/remoteCatalog.uts'
+import { fileSize } from '@/utils/platform.uts'
 import {
   RemoteCatalogItem,
   RemoteCatalogListing,
+  ItemState,
+  DOWNLOAD_RUNNING_LABEL,
   MAX_REMOTE_PDF_BYTES,
   TOO_LARGE_PDF_MESSAGE,
   breadcrumbText,
   buildRemoteCatalogSource,
-  displaySize,
+  downloadBadgeText,
+  findItemTask,
+  isDownloaded,
+  itemDetailText,
+  itemDialogBody,
+  itemDialogTitle,
+  itemMarkerText,
+  itemState,
   sortedDirs,
-  sortedPdfs,
-  tagFor
+  sortedPdfs
 } from '@/utils/remoteCatalogEngine.uts'
 
 /**
- * 网络目录：用户自己添加 GitHub 目录或 JSON 索引，挑一份教材 PDF 下载后直接进入「PDF 识别课文」流程。
+ * 网络目录：用户自己添加 GitHub 目录或 JSON 索引，挑一份教材 PDF 下载后进入「PDF 识别课文」流程。
+ * 下载在 service 层按任务记录进行（下载一开始就有记录），这个页面只订阅任务的变化：
+ * 每一行右侧的标记是自动的（下载 → 下载中 → 已下载 → 之后的每一步都是已下载），下载过一次的不再下载第二次。
  * App 不内置任何目录；目录列表不保存，每次进入时现拉。返回键在目录里逐级往上，退到最外层才离开页面。
  */
+
+/** 目录里的一行 PDF，连同它的下载 / 识别进度 */
+type PdfRow = {
+  item: RemoteCatalogItem
+  /** 这份 PDF 对应的任务；没下载过时为 null */
+  task: PdfImportTask | null
+  state: ItemState
+  /** 右侧的标记 */
+  marker: string
+  /** 标记底色的样式名 */
+  markerClass: string
+  /** 标记文字颜色的样式名 */
+  markerTextClass: string
+  /** 第二行：大小 · 这一步的说明 */
+  sub: string
+  /** 第二行的样式名：失败的原因用红色，其余是说明色 */
+  subClass: string
+}
+
+/** 顶部「下载中」卡片里的一条 */
+type DownloadRow = {
+  taskId: string
+  fileName: string
+  percent: number
+  marker: string
+  note: string
+}
+
+/** 一条任务的 PDF 在本机的大小；0 表示文件不在了（或者是空的） */
+type FileFact = {
+  taskId: string
+  bytes: number
+}
+
 const PAGE_SIZE = 60
 const API_KEY_HINT = '请先在「家长中心」里填好识别服务的 API Key，再下载识别。'
 
@@ -242,13 +347,32 @@ const addName = ref<string>('')
 const addError = ref<string>('')
 const adding = ref<boolean>(false)
 
+/** 没下载过的 PDF：弹「下载教材」 */
 const confirmItem = ref<RemoteCatalogItem | null>(null)
+/** 「下载教材」弹窗里的提示：没填 API Key 时点了「下载并识别」 */
+const confirmHint = ref<string>('')
+/** 下载过的 PDF：按所处的一步弹窗 */
+const stateItem = ref<RemoteCatalogItem | null>(null)
+/** 弹窗里的提示：没填 API Key 时点了「识别课文」 */
+const stateHint = ref<string>('')
 const pendingDelete = ref<RemoteCatalogSource | null>(null)
-const downloading = ref<RemoteCatalogItem | null>(null)
-const progress = ref<number>(0)
 
-/** 页面还在不在：下载中途离开页面时，下载完照样建任务开始识别，只是不再往任务页跳 */
-let pageAlive = false
+/** 本机的识别任务：目录里每一项的标记都从这里算出来 */
+const tasks = ref<Array<PdfImportTask>>([])
+/** 此刻正在联网下载的任务的实时进度（内存里每 1% 更新） */
+const liveDownloads = ref<Array<CatalogDownloadLive>>([])
+/** 任务的 PDF 在本机的大小：目录没给大小时第二行用它，识别失败的据它判断文件还在不在 */
+const fileFacts = ref<Array<FileFact>>([])
+/** 已经查过、或者正在查的任务 id */
+let checkedFileIds: Array<string> = []
+/** 文件查询的版本：有任务重新下载（文件会换一份）时加一，回来得晚的旧结果就不采用 */
+let fileFactVersion = 0
+
+/** 选了「下载并识别」的那一份：下载完、页面还在前台时自动打开任务页 */
+let autoOpenTaskId = ''
+let pageShown = false
+/** 队列订阅编号；-1 表示没有订阅 */
+let subscription = -1
 /** 每拉一次目录加一；回来得晚的旧请求按序号认出来丢掉 */
 let requestSeq = 0
 
@@ -295,10 +419,6 @@ function dropLastListing(list: Array<RemoteCatalogListing>): Array<RemoteCatalog
   return next
 }
 
-function sizeLabel(item: RemoteCatalogItem): string {
-  return displaySize(item.size)
-}
-
 function showMore(): void {
   visibleCount.value = visibleCount.value + PAGE_SIZE
 }
@@ -313,6 +433,170 @@ function hideKeyboardQuietly(): void {
   try {
     uni.hideKeyboard()
   } catch (e) {}
+}
+
+/** 弹窗说明里的换行拆成一行一条 */
+function splitLines(text: string): Array<string> {
+  return text.split('\n')
+}
+
+// ------------------------------ 任务、文件与标记 ------------------------------
+
+/** 任务此刻的实时下载进度；没在联网下载（等着重试、已经下完）时为 null */
+function liveOf(taskId: string): CatalogDownloadLive | null {
+  for (let i = 0; i < liveDownloads.value.length; i++) {
+    if (liveDownloads.value[i].taskId == taskId) return liveDownloads.value[i]
+  }
+  return null
+}
+
+/** 任务的 PDF 在本机的大小：-1 还没查；0 文件不在了（或者是空的）；大于 0 是字节数 */
+function fileBytesOf(taskId: string): number {
+  for (let i = 0; i < fileFacts.value.length; i++) {
+    if (fileFacts.value[i].taskId == taskId) return fileFacts.value[i].bytes
+  }
+  return -1
+}
+
+/** 任务的 PDF 还在不在（只对识别失败的有影响；还没查到的按在处理） */
+function fileExistsOf(task: PdfImportTask | null): boolean {
+  return task == null ? false : fileBytesOf(task.id) != 0
+}
+
+/** 查一条任务的 PDF 在本机的大小（存在而且不是空的才是正数） */
+function checkOneFile(task: PdfImportTask): void {
+  const id = task.id
+  const version = fileFactVersion
+  fileSize(task.filePath).then((bytes: number): void => {
+    // 回来时这条任务又在重新下载了：文件会换一份，这个结果不采用
+    if (version != fileFactVersion) return
+    if (fileBytesOf(id) != -1) return
+    const next: Array<FileFact> = []
+    for (let i = 0; i < fileFacts.value.length; i++) {
+      next.push(fileFacts.value[i])
+    }
+    const fact: FileFact = { taskId: id, bytes: bytes > 0 ? bytes : 0 }
+    next.push(fact)
+    fileFacts.value = next
+  })
+}
+
+/** 每条任务只查一次文件大小；又在下载的（文件会换一份）把查到的作废，下完再查 */
+function checkFiles(): void {
+  const list = tasks.value
+  const keepIds: Array<string> = []
+  for (let i = 0; i < list.length; i++) {
+    const task = list[i]
+    // 下载中的不查；网页端还没下完的没有路径，也没法查
+    if (task.status == 'downloading' || task.filePath.length == 0) continue
+    keepIds.push(task.id)
+    if (fileBytesOf(task.id) != -1 || checkedFileIds.indexOf(task.id) >= 0) continue
+    checkedFileIds.push(task.id)
+    checkOneFile(task)
+  }
+  const keptFacts: Array<FileFact> = []
+  for (let i = 0; i < fileFacts.value.length; i++) {
+    if (keepIds.indexOf(fileFacts.value[i].taskId) >= 0) keptFacts.push(fileFacts.value[i])
+  }
+  const keptIds: Array<string> = []
+  for (let i = 0; i < checkedFileIds.length; i++) {
+    if (keepIds.indexOf(checkedFileIds[i]) >= 0) keptIds.push(checkedFileIds[i])
+  }
+  if (keptFacts.length != fileFacts.value.length || keptIds.length != checkedFileIds.length) fileFactVersion = fileFactVersion + 1
+  fileFacts.value = keptFacts
+  checkedFileIds = keptIds
+}
+
+function refreshTasks(): void {
+  tasks.value = loadPdfImportTasks()
+  liveDownloads.value = catalogDownloadLive()
+  checkFiles()
+}
+
+/**
+ * 队列或者下载每前进一步（进度、完成、失败）都走到这里：重新算每一行的标记；
+ * 选了「下载并识别」的那一份下载完，页面还在前台就打开任务页。
+ */
+function onTasksChanged(): void {
+  refreshTasks()
+  if (autoOpenTaskId.length == 0) return
+  const task = getPdfImportTaskById(autoOpenTaskId)
+  if (task == null) {
+    autoOpenTaskId = ''
+    return
+  }
+  if (task.status == 'downloading') return
+  autoOpenTaskId = ''
+  if (!pageShown) return
+  if (task.status == 'download_failed') {
+    uni.showToast({ title: task.error.length > 0 ? task.error : '下载失败', icon: 'none', duration: 3000 })
+    return
+  }
+  // 正在填目录地址、或者开着别的弹窗时不打断
+  if (showAdd.value || confirmItem.value != null || stateItem.value != null) return
+  // 任务页替换掉当前页：从任务页返回时回到「添加篇目」，和选本地 PDF 的流程一样
+  uni.redirectTo({ url: `/pages/reading/pdf-import?taskId=${task.id}` })
+}
+
+function stopSubscription(): void {
+  if (subscription != -1) {
+    unsubscribePdfImportQueue(subscription)
+    subscription = -1
+  }
+}
+
+/** 标记的底色：下载中是主色文字（不带底色）、已下载浅绿、下载失败和需要重新下载浅红 */
+function markerClassOf(state: ItemState): string {
+  if (state == 'NOT_DOWNLOADED' || state == 'DOWNLOADING') return 'marker-none'
+  if (state == 'DOWNLOAD_FAILED' || state == 'FILE_MISSING') return 'marker-danger'
+  return 'marker-success'
+}
+
+/** 标记文字的颜色，和底色一一对应 */
+function markerTextClassOf(state: ItemState): string {
+  if (state == 'NOT_DOWNLOADED' || state == 'DOWNLOADING') return 'marker-text-none'
+  if (state == 'DOWNLOAD_FAILED' || state == 'FILE_MISSING') return 'marker-text-danger'
+  return 'marker-text-success'
+}
+
+/** 第二行的颜色：下载失败、识别失败的原因用红色，其余是说明色 */
+function subClassOf(state: ItemState): string {
+  return state == 'DOWNLOAD_FAILED' || state == 'RECOGNIZE_FAILED' ? 'row-sub-danger' : ''
+}
+
+/** 没有实时进度时按记录判断是否已经开始收数据 */
+function startedOnRecord(task: PdfImportTask): boolean {
+  return task.stageLabel == DOWNLOAD_RUNNING_LABEL
+}
+
+/** 一行 PDF：对应的任务、处在哪一步、右侧的标记和第二行的说明 */
+function buildPdfRow(item: RemoteCatalogItem): PdfRow {
+  const task = findItemTask(tasks.value, item)
+  const state = itemState(task, fileExistsOf(task))
+  const live = task == null ? null : liveOf(task.id)
+  const percent = live != null ? live.percent : (task == null ? 0 : task.progressCurrent)
+  const started = live != null ? live.started : (task != null && startedOnRecord(task))
+  const bytes = task == null ? -1 : fileBytesOf(task.id)
+  const row: PdfRow = {
+    item: item,
+    task: task,
+    state: state,
+    marker: itemMarkerText(state, percent, started),
+    markerClass: markerClassOf(state),
+    markerTextClass: markerTextClassOf(state),
+    sub: itemDetailText(item, state, task, percent, started, bytes > 0 ? bytes : 0),
+    subClass: subClassOf(state)
+  }
+  return row
+}
+
+function countDownloaded(items: Array<RemoteCatalogItem>): number {
+  let n = 0
+  for (let i = 0; i < items.length; i++) {
+    const task = findItemTask(tasks.value, items[i])
+    if (isDownloaded(itemState(task, fileExistsOf(task)))) n++
+  }
+  return n
 }
 
 // ------------------------------ 显示用的值 ------------------------------
@@ -367,31 +651,116 @@ const breadcrumb = computed((): string => {
   return breadcrumbText(history.value)
 })
 
+/** 面包屑右侧的「已下载 N/M」：N 数的是已经在这台设备上的 PDF；一份都没下时不显示 */
+const downloadedCount = computed((): number => {
+  return countDownloaded(pdfs.value)
+})
+
+const pdfRows = computed((): Array<PdfRow> => {
+  const rows: Array<PdfRow> = []
+  const list = visiblePdfs.value
+  for (let i = 0; i < list.length; i++) {
+    rows.push(buildPdfRow(list[i]))
+  }
+  return rows
+})
+
+/** 顶部卡片：正在下载的每一份各一行（文件名、进度、说明） */
+const downloadRows = computed((): Array<DownloadRow> => {
+  const rows: Array<DownloadRow> = []
+  const list = tasks.value
+  for (let i = 0; i < list.length; i++) {
+    const task = list[i]
+    if (task.status != 'downloading') continue
+    const live = liveOf(task.id)
+    const percent = live != null ? live.percent : task.progressCurrent
+    const started = live != null ? live.started : startedOnRecord(task)
+    const row: DownloadRow = {
+      taskId: task.id,
+      fileName: task.fileName,
+      percent: percent,
+      marker: downloadBadgeText(percent, started),
+      note: task.startAfterDownload
+        ? '下载完会自动开始识别课文，可以离开这个页面。'
+        : '下载在后台进行，完成后标记「已下载」，可以离开这个页面。'
+    }
+    rows.push(row)
+  }
+  return rows
+})
+
 const canSubmitAdd = computed((): boolean => {
   return addUrl.value.trim().length > 0 && !adding.value
 })
 
-const confirmName = computed((): string => {
+const confirmBodyLines = computed((): Array<string> => {
   const item = confirmItem.value
-  return item == null ? '' : item.name
+  const none: Array<string> = []
+  return item == null ? none : splitLines(itemDialogBody('NOT_DOWNLOADED', null, item, 0))
 })
 
-const confirmSize = computed((): string => {
-  const item = confirmItem.value
-  return item == null ? '' : displaySize(item.size)
+/** 弹窗里那一行 PDF（复用列表里的算法） */
+const stateRow = computed((): PdfRow | null => {
+  const item = stateItem.value
+  return item == null ? null : buildPdfRow(item)
+})
+
+const stateState = computed((): string => {
+  const row = stateRow.value
+  return row == null ? '' : row.state
+})
+
+const stateTitle = computed((): string => {
+  const row = stateRow.value
+  return row == null ? '' : itemDialogTitle(row.state)
+})
+
+const statePercent = computed((): number => {
+  const row = stateRow.value
+  if (row == null || row.task == null) return 0
+  const live = liveOf(row.task.id)
+  return live != null ? live.percent : row.task.progressCurrent
+})
+
+const stateBodyLines = computed((): Array<string> => {
+  const row = stateRow.value
+  const item = stateItem.value
+  const none: Array<string> = []
+  if (row == null || item == null || row.state == 'NOT_DOWNLOADED') return none
+  return splitLines(itemDialogBody(row.state, row.task, item, statePercent.value))
+})
+
+/** 弹窗主按钮做的事：查看 / 识别课文 / 重试识别 / 重试下载 / 重新下载 */
+const stateAction = computed((): string => {
+  const state = stateState.value
+  if (state == 'DOWNLOADING' || state == 'RECOGNIZING' || state == 'RECOGNIZED') return 'view'
+  if (state == 'DOWNLOADED') return 'recognize'
+  if (state == 'RECOGNIZE_FAILED') return 'retryRecognize'
+  if (state == 'DOWNLOAD_FAILED') return 'retryDownload'
+  if (state == 'FILE_MISSING') return 'redownload'
+  return ''
+})
+
+const statePrimaryLabel = computed((): string => {
+  const action = stateAction.value
+  if (action == 'view') return '查看'
+  if (action == 'recognize') return '识别课文'
+  if (action == 'retryRecognize') return '重试识别'
+  if (action == 'retryDownload') return '重试下载'
+  if (action == 'redownload') return '重新下载'
+  return ''
+})
+
+/** 下载失败、文件不在了的可以删掉记录 */
+const stateDeleteLabel = computed((): string => {
+  const action = stateAction.value
+  return action == 'retryDownload' || action == 'redownload' ? '删除' : ''
 })
 
 const pendingDeleteTitle = computed((): string => {
   const source = pendingDelete.value
   if (source == null) return ''
   return source.title.length > 0 ? source.title : source.url
-})
-
-/** 服务器没报大小时进度一直是 0，这时只说「正在下载」 */
-const downloadTitle = computed((): string => {
-  const item = downloading.value
-  if (item == null) return ''
-  return progress.value > 0 ? `正在下载《${item.name}》… ${progress.value}%` : `正在下载《${item.name}》…`
 })
 
 // ------------------------------ 浏览目录 ------------------------------
@@ -528,75 +897,159 @@ function deletePending(): void {
   pendingDelete.value = null
 }
 
-// ------------------------------ 下载并识别 ------------------------------
+// ------------------------------ 下载与识别 ------------------------------
 
-function askDownload(item: RemoteCatalogItem): void {
-  if (downloading.value != null) {
-    uni.showToast({ title: '正在下载另一份，等它下完再选', icon: 'none', duration: 2500 })
+/** 点一行 PDF：没下载过的问怎么下载（下载不再要求先填 API Key）；下载过的按所处的一步给出操作 */
+function onPdfTap(item: RemoteCatalogItem): void {
+  if (buildPdfRow(item).state != 'NOT_DOWNLOADED') {
+    stateHint.value = ''
+    stateItem.value = item
     return
   }
-  confirmItem.value = item
-}
-
-/** 下载到临时文件 → 留一份到用户目录 → 建 PDF 识别任务 → 打开任务页 */
-function startDownload(item: RemoteCatalogItem): void {
-  if (downloading.value != null) return
-  if (loadSettings().deepseek.apiKey.trim().length == 0) {
-    showError(API_KEY_HINT, false)
-    return
-  }
+  // 目录里已经写明超过 100 MB 的当场拒绝，不留记录
   if (item.size > MAX_REMOTE_PDF_BYTES) {
     showError(TOO_LARGE_PDF_MESSAGE, false)
     return
   }
-  downloading.value = item
-  progress.value = 0
-  clearError()
-  const now = Date.now()
-  const taskId = `pdf_${now}`
-  downloadRemotePdf(item.url, (percent: number): void => {
-    if (percent != progress.value) progress.value = percent
-  }).then((tempPath: string): Promise<string> => {
-    // 临时文件可能被系统清掉：留一份到用户目录再交给识别任务（网页端没有文件系统，原样返回 blob 地址）
-    return copyToUserDataDir(tempPath, 'pdf_imports', `${taskId}.pdf`).then((storedPath: string): string => {
-      if (storedPath != tempPath) deleteFileQuietly(tempPath)
-      return storedPath
-    })
-  }).then((storedPath: string): void => {
-    const task: PdfImportTask = {
-      id: taskId,
-      fileName: item.name,
-      filePath: storedPath,
-      tag: tagFor(item.name),
-      status: 'pending',
-      progressCurrent: 0,
-      progressTotal: 0,
-      stageLabel: '',
-      error: '',
-      pageCount: 0,
-      pages: [],
-      lessons: [],
-      createdAt: now,
-      updatedAt: now
-    }
-    upsertPdfImportTask(task)
-    kickPdfImportQueue()
-    downloading.value = null
-    // 任务页替换掉当前页：从任务页返回时回到「添加篇目」，和选本地 PDF 的流程一样
-    if (pageAlive) {
-      uni.redirectTo({ url: `/pages/reading/pdf-import?taskId=${taskId}` })
-    }
-  }).catch((err: Error): void => {
-    downloading.value = null
-    showError(messageOf(err, '下载失败，请稍后再试。'), false)
-  })
+  confirmHint.value = ''
+  confirmItem.value = item
 }
 
-function confirmDownload(): void {
+function openTask(taskId: string): void {
+  uni.navigateTo({ url: `/pages/reading/pdf-import?taskId=${taskId}` })
+}
+
+/** 开始下载：下载本身在后台进行，这里只记下要不要在下载完自动打开任务页 */
+function startDownload(item: RemoteCatalogItem, startAfterDownload: boolean): void {
+  const result = startCatalogDownload(item, startAfterDownload)
+  if (result.error.length > 0) {
+    showError(result.error, false)
+    return
+  }
+  clearError()
+  autoOpenTaskId = startAfterDownload ? result.taskId : ''
+  refreshTasks()
+}
+
+function downloadOnly(): void {
   const item = confirmItem.value
   if (item == null) return
   confirmItem.value = null
-  startDownload(item)
+  startDownload(item, false)
+}
+
+function downloadAndRecognize(): void {
+  const item = confirmItem.value
+  if (item == null) return
+  if (loadSettings().deepseek.apiKey.trim().length == 0) {
+    // 没填 API Key：只在弹窗里提示，弹窗留着，「仅下载」不受影响
+    confirmHint.value = API_KEY_HINT
+    return
+  }
+  confirmItem.value = null
+  startDownload(item, true)
+}
+
+function closeStateDialog(): void {
+  stateItem.value = null
+  stateHint.value = ''
+}
+
+/** 弹窗里那份 PDF 对应的任务 */
+function taskOfState(): PdfImportTask | null {
+  const item = stateItem.value
+  return item == null ? null : findItemTask(tasks.value, item)
+}
+
+function viewStateTask(): void {
+  const task = taskOfState()
+  closeStateDialog()
+  if (task != null) openTask(task.id)
+}
+
+/** 「识别课文」：复用已经下载的 PDF；没填 API Key 时在弹窗里提示去家长中心填写，PDF 留着不动 */
+function recognizeStateTask(): void {
+  const task = taskOfState()
+  if (task == null) {
+    closeStateDialog()
+    return
+  }
+  const hint = startPdfRecognition(task.id)
+  if (hint.length > 0) {
+    stateHint.value = hint
+    return
+  }
+  closeStateDialog()
+  refreshTasks()
+  openTask(task.id)
+}
+
+/** 「重试识别」：用本机的 PDF，不重新下载 */
+function retryRecognizeStateTask(): void {
+  const task = taskOfState()
+  if (task == null) {
+    closeStateDialog()
+    return
+  }
+  retryPdfRecognition(task.id)
+  closeStateDialog()
+  refreshTasks()
+  openTask(task.id)
+}
+
+/** 「重试下载」：还是当初选的「仅下载」或「下载并识别」 */
+function retryDownloadStateTask(): void {
+  const task = taskOfState()
+  closeStateDialog()
+  if (task == null) return
+  const problem = retryCatalogDownload(task.id)
+  if (problem.length > 0) {
+    showError(problem, false)
+    return
+  }
+  clearError()
+  autoOpenTaskId = task.startAfterDownload ? task.id : ''
+  refreshTasks()
+}
+
+/** 「重新下载」：PDF 不在了的那一份重新下载，下完自动接着识别 */
+function redownloadStateTask(): void {
+  const task = taskOfState()
+  closeStateDialog()
+  if (task == null) return
+  const problem = redownloadCatalogPdf(task.id)
+  if (problem.length > 0) {
+    showError(problem, false)
+    return
+  }
+  clearError()
+  autoOpenTaskId = task.id
+  refreshTasks()
+}
+
+/** 「删除」：下载途中删除会停止下载；连同本机的 PDF 和记录一起删 */
+function deleteStateTask(): void {
+  const task = taskOfState()
+  closeStateDialog()
+  if (task == null) return
+  if (autoOpenTaskId == task.id) autoOpenTaskId = ''
+  deletePdfImportWithFile(task.id)
+  refreshTasks()
+}
+
+function runStatePrimary(): void {
+  const action = stateAction.value
+  if (action == 'view') {
+    viewStateTask()
+  } else if (action == 'recognize') {
+    recognizeStateTask()
+  } else if (action == 'retryRecognize') {
+    retryRecognizeStateTask()
+  } else if (action == 'retryDownload') {
+    retryDownloadStateTask()
+  } else if (action == 'redownload') {
+    redownloadStateTask()
+  }
 }
 
 // ------------------------------ 返回 ------------------------------
@@ -612,6 +1065,10 @@ function handleBack(): boolean {
   }
   if (confirmItem.value != null) {
     confirmItem.value = null
+    return true
+  }
+  if (stateItem.value != null) {
+    closeStateDialog()
     return true
   }
   if (pendingDelete.value != null) {
@@ -635,12 +1092,25 @@ function onNavBack(): void {
 // 放在所有函数之后：编译成 Kotlin 后，回调里用到的函数必须已经声明过
 
 onShow(() => {
-  pageAlive = true
+  pageShown = true
   sources.value = loadRemoteCatalogs()
+  refreshTasks()
+  // 下载和识别每前进一步都重新算一遍标记
+  stopSubscription()
+  subscription = subscribePdfImportQueue((): void => {
+    onTasksChanged()
+  })
+})
+
+onHide(() => {
+  // 离开页面：下载照常在后台进行，只是不再自动打开任务页
+  pageShown = false
+  stopSubscription()
 })
 
 onUnload(() => {
-  pageAlive = false
+  pageShown = false
+  stopSubscription()
 })
 
 /** 安卓返回键、浏览器后退、uni.navigateBack 都先经过这里；返回 true 阻止默认的退页 */
@@ -727,7 +1197,7 @@ onBackPress(() => {
   height: 12px;
 }
 
-/* 一行：图标 + 名称 / 地址 + 右侧操作 */
+/* 一行：图标 + 名称 / 第二行 + 右侧标记 */
 .card-row {
   flex-direction: row;
   align-items: center;
@@ -751,11 +1221,8 @@ onBackPress(() => {
   line-height: 1.4;
   margin-top: 2px;
 }
-.row-action {
-  font-size: 13px;
-  font-weight: 600;
-  color: #E2551B;
-  margin-left: 8px;
+.row-sub-danger {
+  color: #D93A3A;
 }
 .icon-btn {
   width: 44px;
@@ -764,19 +1231,77 @@ onBackPress(() => {
   justify-content: center;
 }
 
-/* 面包屑、读取中、显示更多 */
+/* 右侧的标记：不换行、不被挤，和名称之间留 8。下载和下载中是主色文字，其余带浅色底 */
+.marker {
+  flex-shrink: 0;
+  margin-left: 8px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  border-radius: 8px;
+  align-items: center;
+  justify-content: center;
+}
+.marker-none {
+  background-color: rgba(255, 253, 248, 0);
+  padding-left: 0px;
+  padding-right: 0px;
+}
+.marker-success {
+  background-color: #E3F3E7;
+}
+.marker-danger {
+  background-color: #FBE3E1;
+}
+.marker-text {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  lines: 1;
+}
+.marker-text-none {
+  color: #E2551B;
+}
+.marker-text-success {
+  color: #2E9E4F;
+}
+.marker-text-danger {
+  color: #D93A3A;
+}
+
+/* 面包屑：左边是路径（最多两行），右边是「已下载 N/M」 */
+.crumb-row {
+  flex-direction: row;
+  align-items: center;
+  padding-right: 4px;
+}
 .crumb {
+  flex: 1;
+  min-width: 0;
   font-size: 12px;
   color: #A59B90;
   line-height: 1.5;
   padding-left: 4px;
-  padding-right: 4px;
   padding-top: 2px;
   padding-bottom: 8px;
   lines: 2;
   text-overflow: ellipsis;
   overflow: hidden;
 }
+.dl-count {
+  flex-shrink: 0;
+  margin-left: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #2E9E4F;
+  line-height: 1.5;
+  padding-top: 2px;
+  padding-bottom: 8px;
+  lines: 1;
+}
+
+/* 读取中、显示更多 */
 .loading-row {
   flex-direction: row;
   align-items: center;
@@ -833,15 +1358,33 @@ onBackPress(() => {
   line-height: 1.3;
 }
 
-/* 下载中 */
+/* 下载中：每一份一行，文件名长了用省略号，右边的进度不换行 */
 .card-download {
   background-color: #FCE7D8;
 }
+.download-item {
+  padding-bottom: 10px;
+}
+.download-head {
+  flex-direction: row;
+  align-items: center;
+}
 .download-title {
+  flex: 1;
+  min-width: 0;
   font-size: 15px;
   font-weight: 600;
   color: #C9480F;
   line-height: 1.4;
+}
+.download-percent {
+  flex-shrink: 0;
+  margin-left: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #C9480F;
+  line-height: 1.4;
+  lines: 1;
 }
 .progress-track {
   height: 6px;
@@ -889,6 +1432,10 @@ onBackPress(() => {
   padding-bottom: 20px;
   width: 100%;
 }
+/* 下面带一整行「取消」的弹窗：取消那一行自带高度，底下的留白收一点 */
+.dialog-tight {
+  padding-bottom: 12px;
+}
 .dialog-title {
   font-size: 18px;
   font-weight: 700;
@@ -906,6 +1453,9 @@ onBackPress(() => {
   font-weight: 600;
   color: #2B2520;
   margin-top: 14px;
+}
+.dialog-progress {
+  margin-top: 12px;
 }
 .field-label {
   font-size: 13px;
@@ -944,8 +1494,8 @@ onBackPress(() => {
   align-items: center;
   justify-content: center;
   border-radius: 14px;
-  padding-left: 12px;
-  padding-right: 12px;
+  padding-left: 10px;
+  padding-right: 10px;
   padding-top: 12px;
   padding-bottom: 12px;
   min-height: 44px;
@@ -963,6 +1513,9 @@ onBackPress(() => {
   border-style: solid;
   border-color: #D6C9B6;
 }
+.dialog-btn-soft-danger {
+  background-color: #FBE3E1;
+}
 .dialog-btn-danger {
   background-color: #D93A3A;
 }
@@ -974,17 +1527,44 @@ onBackPress(() => {
   font-weight: 600;
   color: #FFFFFF;
   line-height: 1.3;
+  lines: 1;
 }
 .dialog-btn-outline-text {
   font-size: 15px;
   font-weight: 600;
   color: #2B2520;
   line-height: 1.3;
+  lines: 1;
+}
+.dialog-btn-soft-danger-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: #D93A3A;
+  line-height: 1.3;
+  lines: 1;
+}
+/* 三个选择的弹窗（下载教材、已经下载过的）：主操作在上面一行，「取消」单独一行 */
+.dialog-cancel {
+  align-items: center;
+  justify-content: center;
+  margin-top: 6px;
+  min-height: 44px;
+}
+.dialog-cancel-text {
+  font-size: 15px;
+  color: #6E645B;
+  line-height: 1.3;
 }
 
 .l1 { lines: 1; text-overflow: ellipsis; overflow: hidden; }
 /* #ifdef WEB */
 .l1 { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.marker-text { white-space: nowrap; }
+.dl-count { white-space: nowrap; }
+.download-percent { white-space: nowrap; }
+.dialog-btn-primary-text { white-space: nowrap; }
+.dialog-btn-outline-text { white-space: nowrap; }
+.dialog-btn-soft-danger-text { white-space: nowrap; }
 .crumb { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow: hidden; text-overflow: ellipsis; }
 /* #endif */
 </style>

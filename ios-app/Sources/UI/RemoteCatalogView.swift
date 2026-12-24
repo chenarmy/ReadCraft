@@ -625,7 +625,7 @@ struct RemoteCatalogView: View {
         case .recognized:
             return "\(name) \(task.map { PdfImportEngine.taskStatusLabel($0) } ?? "")。"
         case .recognizeFailed:
-            return "\(name) 识别没有完成：\(task?.error ?? "")\n重试会用本机已经下载好的 PDF，不会重新下载。"
+            return "\(name) \(RemoteCatalogEngine.recognizeFailureDetail(task?.error ?? ""))\n重试会用本机已经下载好的 PDF，不会重新下载。"
         case .downloadFailed:
             return "\(name) 下载没有完成：\(task?.error ?? "")\n可以重试下载，或者删掉这条记录。"
         case .fileMissing:

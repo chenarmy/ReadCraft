@@ -14,8 +14,37 @@
         <template v-else>
           <!-- 状态卡 -->
           <view class="status-card">
+            <!-- 下载失败：说清原因，可以重试下载或删掉记录 -->
+            <template v-if="downloadFailed">
+              <text class="status-title">下载没有完成</text>
+              <text class="status-text">{{ errorText }}</text>
+              <view class="btn-row">
+                <view class="btn-cell">
+                  <AppButton label="重试下载" kind="soft" size="15" icon="refresh" @click="retryDownload" />
+                </view>
+                <view class="btn-cell btn-cell-last">
+                  <AppButton label="删除记录" kind="outline" size="15" icon="trash" @click="removeTask" />
+                </view>
+              </view>
+            </template>
+
+            <!-- 识别失败，而且本机的 PDF 不在了：重新下载，下完自动接着识别 -->
+            <template v-else-if="needsRedownload">
+              <text class="status-title">PDF 文件不在了</text>
+              <text class="status-text">{{ errorText }}</text>
+              <text class="status-desc">重新下载后会自动接着识别，已经识别过文字的不会再识别一遍。</text>
+              <view class="btn-row">
+                <view class="btn-cell">
+                  <AppButton label="重新下载" kind="soft" size="15" icon="download" @click="redownload" />
+                </view>
+                <view class="btn-cell btn-cell-last">
+                  <AppButton label="删除记录" kind="outline" size="15" icon="trash" @click="removeTask" />
+                </view>
+              </view>
+            </template>
+
             <!-- 识别没有完成：说清原因，可以再试一次或删掉 -->
-            <template v-if="status == 'failed'">
+            <template v-else-if="status == 'failed'">
               <text class="status-title">识别没有完成</text>
               <text class="status-text">{{ errorText }}</text>
               <view class="btn-row">
@@ -24,6 +53,39 @@
                 </view>
                 <view class="btn-cell btn-cell-last">
                   <AppButton label="删除记录" kind="outline" size="15" icon="trash" @click="removeTask" />
+                </view>
+              </view>
+            </template>
+
+            <!-- 正在下载：百分比进度；下载在后台进行 -->
+            <template v-else-if="downloading">
+              <view class="status-head">
+                <LoadingRing :size="16" />
+                <text class="status-title status-title-inline">{{ headTitle }}</text>
+              </view>
+              <view class="progress-track">
+                <view v-if="determinate" class="progress-fill" :style="{ width: percent + '%' }" />
+                <view v-else class="progress-fill progress-slide" :style="{ marginLeft: slidePos + '%' }" />
+              </view>
+              <text class="status-text">{{ stageText }}</text>
+              <text class="status-sub">{{ downloadNote }}</text>
+              <view class="btn-row">
+                <view class="btn-cell btn-cell-last">
+                  <AppButton label="删除" kind="outline" size="15" icon="trash" @click="removeTask" />
+                </view>
+              </view>
+            </template>
+
+            <!-- 已下载，还没有识别：PDF 留在本机，随时能开始 -->
+            <template v-else-if="downloaded">
+              <text class="status-title">已经下载过</text>
+              <text class="status-desc">PDF 已经保存在这台设备上，以后不用再下载。想导入课文时点「识别课文」，识别整本文字按页计费。</text>
+              <view class="btn-row">
+                <view class="btn-cell">
+                  <AppButton label="识别课文" kind="soft" size="15" icon="check" @click="recognize" />
+                </view>
+                <view class="btn-cell btn-cell-last">
+                  <AppButton label="删除" kind="outline" size="15" icon="trash" @click="removeTask" />
                 </view>
               </view>
             </template>
@@ -109,17 +171,18 @@ import { PdfImportLesson, PdfImportTask } from '@/types/models.uts'
 import {
   getPdfImportTaskById,
   upsertPdfImportTask,
-  deletePdfImportTask,
   upsertArticle,
   upsertLibraryItem
 } from '@/services/storage.uts'
 import {
-  kickPdfImportQueue,
   resumePdfImportQueue,
+  retryPdfRecognition,
+  startPdfRecognition,
   subscribePdfImportQueue,
   unsubscribePdfImportQueue
 } from '@/services/pdfImportQueue.uts'
-import { deleteFileQuietly } from '@/utils/platform.uts'
+import { CatalogDownloadLive, catalogDownloadLive, deletePdfImportWithFile, redownloadCatalogPdf, retryCatalogDownload } from '@/services/remoteCatalog.uts'
+import { fileHasContent } from '@/utils/platform.uts'
 import { toLibraryItem } from '@/utils/recitationLibrary.uts'
 import {
   toArticle,
@@ -134,10 +197,11 @@ import {
   taskStatusLabel,
   lessonMeta
 } from '@/utils/pdfImportEngine.uts'
+import { downloadStepText } from '@/utils/remoteCatalogEngine.uts'
 
 /**
  * PDF 识别课文的详情页：看进度、勾选要导入的课文、一次导入多篇。
- * 识别在模块级的任务队列里跑，离开这个页面也会继续；回来时按存储里的任务接着显示。
+ * 从网络目录下载的任务也从这里看下载进度；识别在模块级的任务队列里跑，离开这个页面也会继续；回来时按存储里的任务接着显示。
  */
 const taskId = ref<string>('')
 const task = ref<PdfImportTask | null>(null)
@@ -145,10 +209,21 @@ const task = ref<PdfImportTask | null>(null)
 const saveToLibrary = ref<boolean>(true)
 /** 展开预览正文的那一篇 */
 const expandedId = ref<string>('')
+/** 这条任务的 PDF 已经不在了（只对识别失败的任务查：它决定是「再试一次」还是「重新下载」） */
+const fileMissing = ref<boolean>(false)
+/** 下载中的实时百分比（内存里每 1% 更新）；-1 表示此刻没在联网下载 */
+const livePercent = ref<number>(-1)
 /** 订阅编号；-1 表示没有订阅 */
 let subscription = -1
 let slideTimer = -1
+/** 文件在不在的查询序号：任务变了，回来得晚的旧结果就不采用 */
+let fileCheckSeq = 0
 const slideTick = ref<number>(0)
+
+/** 下载中的百分比取实时值和记录里较大的那个（记录每 5% 才写一次） */
+function downloadPercent(t: PdfImportTask): number {
+  return livePercent.value > t.progressCurrent ? livePercent.value : t.progressCurrent
+}
 
 // ------------------------------ 显示用的值 ------------------------------
 
@@ -160,6 +235,24 @@ const fileName = computed((): string => {
 const status = computed((): string => {
   const t = task.value
   return t == null ? '' : t.status
+})
+
+const downloading = computed((): boolean => {
+  return status.value == 'downloading'
+})
+
+const downloaded = computed((): boolean => {
+  return status.value == 'downloaded'
+})
+
+const downloadFailed = computed((): boolean => {
+  return status.value == 'download_failed'
+})
+
+/** 识别失败，而且本机的 PDF 已经不在了（网页端刷新过、或者文件被清掉了）：有下载地址的可以重新下载 */
+const needsRedownload = computed((): boolean => {
+  const t = task.value
+  return status.value == 'failed' && fileMissing.value && t != null && t.sourceUrl.trim().length > 0
 })
 
 const processing = computed((): boolean => {
@@ -178,18 +271,23 @@ const lessons = computed((): Array<PdfImportLesson> => {
 const errorText = computed((): string => {
   const t = task.value
   if (t == null || t.error.length == 0) return '请再试一次，或者换一份 PDF。'
-  return t.error
+  // 标题已经是「识别没有完成」，原因里自带的这一句去掉，免得重复两遍
+  return t.error.startsWith('识别没有完成：') ? t.error.substring('识别没有完成：'.length) : t.error
 })
 
-/** 拆分阶段按「已完成的块数 / 总块数」画进度条；其余阶段说不准进度 */
+/** 下载和拆分阶段按百分比画进度条；其余阶段说不准进度 */
 const determinate = computed((): boolean => {
   const t = task.value
-  return status.value == 'splitting' && t != null && t.progressTotal > 0
+  if (t == null) return false
+  if (t.status == 'downloading') return downloadPercent(t) > 0
+  return t.status == 'splitting' && t.progressTotal > 0
 })
 
 const percent = computed((): number => {
   const t = task.value
-  return t == null ? 0 : progressPercent(t)
+  if (t == null) return 0
+  if (t.status == 'downloading') return downloadPercent(t)
+  return progressPercent(t)
 })
 
 /** 来回走的那一段的左边距（%），在 0 到 70 之间往返，这一段宽 30% */
@@ -202,7 +300,7 @@ const headTitle = computed((): string => {
   const t = task.value
   if (t == null) return ''
   if (status.value == 'done') return `已导入 ${importedCount(t)} 篇课文`
-  if (processing.value) return processingTitle(status.value)
+  if (processing.value || downloading.value) return processingTitle(status.value)
   return `找到 ${t.lessons.length} 篇课文`
 })
 
@@ -213,7 +311,20 @@ const headSub = computed((): string => {
 const stageText = computed((): string => {
   const t = task.value
   if (t == null) return ''
+  if (t.status == 'downloading') {
+    const shown = downloadPercent(t)
+    return shown > 0 ? `正在下载 ${shown}%` : downloadStepText(t)
+  }
   return t.stageLabel.length > 0 ? t.stageLabel : taskStatusLabel(t)
+})
+
+/** 下载时的说明：选了「下载并识别」的下完自动开始识别 */
+const downloadNote = computed((): string => {
+  const t = task.value
+  if (t != null && t.startAfterDownload) {
+    return '下载完会自动开始识别课文。可以离开这个页面，切到后台下载也会继续。'
+  }
+  return '下载完会保存在这台设备上，之后随时能识别成课文。可以离开这个页面，切到后台下载也会继续。'
 })
 
 const selectedTotal = computed((): number => {
@@ -227,8 +338,40 @@ function isChecked(lesson: PdfImportLesson): boolean {
 
 // ------------------------------ 刷新 ------------------------------
 
+/** 识别失败的任务：查一下 PDF 还在不在（存在而且不是空的） */
+function checkFileMissing(current: PdfImportTask): void {
+  fileCheckSeq = fileCheckSeq + 1
+  const seq = fileCheckSeq
+  const id = current.id
+  fileHasContent(current.filePath).then((exists: boolean): void => {
+    // 回来时任务已经不是这一版了：不采用
+    if (seq != fileCheckSeq) return
+    const now = getPdfImportTaskById(id)
+    if (now == null || now.status != 'failed') return
+    fileMissing.value = !exists
+  })
+}
+
+/** 这条任务此刻的实时下载进度；没在联网下载时是 -1 */
+function livePercentOf(taskId: string): number {
+  const list: Array<CatalogDownloadLive> = catalogDownloadLive()
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].taskId == taskId) return list[i].percent
+  }
+  return -1
+}
+
 function refresh(): void {
   task.value = getPdfImportTaskById(taskId.value)
+  const current = task.value
+  livePercent.value = current == null ? -1 : livePercentOf(current.id)
+  if (current != null && current.status == 'failed') {
+    checkFileMissing(current)
+  } else {
+    // 作废还没回来的查询
+    fileCheckSeq = fileCheckSeq + 1
+    fileMissing.value = false
+  }
   // 认不出进度的阶段（排队、识别整本）进度条来回走
   const needSlide = processing.value && !determinate.value
   if (needSlide && slideTimer == -1) {
@@ -265,34 +408,60 @@ function toggleLesson(lesson: PdfImportLesson): void {
   refresh()
 }
 
-/** 再试一次：已经识别完文字的接着拆课文，否则从头识别 */
+/** 再试一次：用本机的 PDF，已经识别完文字的接着拆课文，否则从头识别 */
 function retry(): void {
   const current = task.value
   if (current == null || processing.value) return
-  const next = copyPdfImportTask(current)
-  next.status = next.pages.length > 0 ? 'splitting' : 'pending'
-  next.error = ''
-  next.lessons = []
-  next.progressCurrent = 0
-  next.progressTotal = 0
+  retryPdfRecognition(current.id)
   expandedId.value = ''
-  upsertPdfImportTask(next)
   refresh()
-  kickPdfImportQueue()
 }
 
+/** 「识别课文」：复用已经下载的 PDF；没填 API Key 时提示去家长中心填写，PDF 留着不动 */
+function recognize(): void {
+  const current = task.value
+  if (current == null) return
+  const hint = startPdfRecognition(current.id)
+  if (hint.length > 0) {
+    uni.showToast({ title: hint, icon: 'none', duration: 3000 })
+    return
+  }
+  expandedId.value = ''
+  refresh()
+}
+
+/** 「重试下载」：还是当初选的「仅下载」或「下载并识别」 */
+function retryDownload(): void {
+  const current = task.value
+  if (current == null) return
+  const problem = retryCatalogDownload(current.id)
+  if (problem.length > 0) {
+    uni.showToast({ title: problem, icon: 'none', duration: 3000 })
+    return
+  }
+  refresh()
+}
+
+/** 「重新下载」：PDF 不在了的那一份重新下载，下完自动接着识别 */
+function redownload(): void {
+  const current = task.value
+  if (current == null) return
+  const problem = redownloadCatalogPdf(current.id)
+  if (problem.length > 0) {
+    uni.showToast({ title: problem, icon: 'none', duration: 3000 })
+    return
+  }
+  refresh()
+}
+
+/** 删除任务：下载途中先停止下载；只删任务自己留下的那一份 PDF 和记录 */
 function removeTask(): void {
   const current = task.value
   if (current == null) {
     goBack()
     return
   }
-  // 只删自己复制出来的那一份 PDF；网页端是释放临时地址
-  const path = current.filePath
-  if (path.indexOf('/pdf_imports/') >= 0 || path.indexOf('blob:') == 0) {
-    deleteFileQuietly(path)
-  }
-  deletePdfImportTask(current.id)
+  deletePdfImportWithFile(current.id)
   goBack()
 }
 
@@ -356,6 +525,8 @@ function stopPageJobs(): void {
     clearInterval(slideTimer)
     slideTimer = -1
   }
+  // 作废还没回来的查询
+  fileCheckSeq = fileCheckSeq + 1
 }
 
 // ------------------------------ 生命周期 ------------------------------
@@ -367,7 +538,7 @@ onLoad((options) => {
 
 onShow(() => {
   refresh()
-  // 队列每前进一步（进度、完成、失败）都重新读一次任务
+  // 队列（识别、下载）每前进一步（进度、完成、失败）都重新读一次任务
   subscription = subscribePdfImportQueue((): void => {
     refresh()
   })
@@ -435,6 +606,12 @@ onUnload(() => {
 .status-text {
   font-size: 14px;
   color: #2B2520;
+  line-height: 1.5;
+  margin-top: 6px;
+}
+.status-desc {
+  font-size: 14px;
+  color: #6E645B;
   line-height: 1.5;
   margin-top: 6px;
 }

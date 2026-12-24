@@ -537,7 +537,7 @@ fun RemoteCatalogScreen(
                 ItemState.RECOGNIZED ->
                     "已经识别过" to "$name ${PdfImportEngine.taskStatusLabel(task ?: return@let)}。"
                 ItemState.RECOGNIZE_FAILED ->
-                    "识别没有完成" to "$name 识别没有完成：${task?.error.orEmpty()}\n重试会用本机已经下载好的 PDF，不会重新下载。"
+                    "识别没有完成" to "$name ${RemoteCatalogEngine.recognizeFailureDetail(task?.error.orEmpty())}\n重试会用本机已经下载好的 PDF，不会重新下载。"
                 ItemState.DOWNLOAD_FAILED ->
                     "下载没有完成" to "$name 下载没有完成：${task?.error.orEmpty()}\n可以重试下载，或者删掉这条记录。"
                 ItemState.FILE_MISSING ->
@@ -616,17 +616,17 @@ private fun remoteItemDetail(item: RemoteCatalogItem, task: PdfImportTask?, stat
     val status = when (state) {
         ItemState.NOT_DOWNLOADED -> ""
         // 已经在收数据但算不出百分比（服务器没给总长度）也是「正在下载…」，不显示成排队
-        ItemState.DOWNLOADING -> downloadActivityLabel(percent, isActive, "正在下载…", "等待下载…")
+        ItemState.DOWNLOADING -> downloadActivityLabel(percent, isActive, "正在下载", "等待下载…")
         ItemState.DOWNLOAD_FAILED, ItemState.RECOGNIZE_FAILED -> task?.error.orEmpty()
         else -> task?.let { PdfImportEngine.taskStatusLabel(it) }.orEmpty()
     }
     return listOf(RemoteCatalogEngine.displaySize(bytes), status).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
-/** 下载中的说法：有百分比用百分比；没有百分比时正在下载是「下载中」，等着重试是「等待」 */
+/** 下载中的说法：有百分比用百分比；没有百分比时正在下载是「下载中…」，等着重试是「等待」 */
 private fun downloadActivityLabel(percent: Int, isActive: Boolean, downloading: String, waiting: String): String = when {
     isActive && percent > 0 -> "$downloading $percent%"
-    isActive -> downloading
+    isActive -> "$downloading…"
     else -> waiting
 }
 

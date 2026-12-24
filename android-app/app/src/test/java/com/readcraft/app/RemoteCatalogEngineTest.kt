@@ -174,4 +174,15 @@ class RemoteCatalogEngineTest {
             states.filterValues { it }.keys
         )
     }
+
+    @Test
+    fun recognizeFailureTexts_doNotRepeatThePrefix() {
+        // 弹窗里的完整说法：原因里没有「识别没有完成」时补上，有就不重复
+        assertEquals("识别没有完成：网络超时", RemoteCatalogEngine.recognizeFailureDetail("网络超时"))
+        assertEquals("识别没有完成：网络超时", RemoteCatalogEngine.recognizeFailureDetail("识别没有完成：网络超时"))
+        assertEquals("识别没有完成：请再试一次。", RemoteCatalogEngine.recognizeFailureDetail(""))
+        // 详情页的标题已经是这句话：原因里自带的去掉
+        assertEquals("网络超时", RemoteCatalogEngine.recognizeFailureReason("识别没有完成：网络超时"))
+        assertEquals("没有找到课文。", RemoteCatalogEngine.recognizeFailureReason("没有找到课文。"))
+    }
 }

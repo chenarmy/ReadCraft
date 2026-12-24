@@ -47,6 +47,7 @@ JSON 索引格式：
     | 识别失败且 PDF 不在了 | PDF 文件不在了 | 「重新下载」（下完自动接着识别）「删除」 |
     | 正在下载 | 正在下载 | 「查看」 |
     都有「取消」。
+  - 识别队列写入的原因有的自带「识别没有完成：」（网络、识别服务出错），有的不带（没找到课文、没填 API Key、文件不在了）。目录弹窗里用 `recognizeFailureDetail` 补成完整说法；任务详情页的标题已经是这句话，用 `recognizeFailureReason` 把原因里自带的去掉，不重复两遍。
   - 下载在后台进行，可以离开页面、切到后台。选了「下载并识别」且页面在前台时，下载完自动打开任务详情。
 - 添加篇目页的「PDF 识别任务」卡片和任务详情页能看到同样的几步：「正在下载 45%」「已下载，还没有识别课文」；任务详情页里，已下载的有「识别课文」和「删除」，下载失败的有「重试下载」和「删除记录」，识别失败且文件不在了的是「重新下载」。
 - 添加目录弹窗：目录地址、显示名称（可不填）；先拉一次目录校验，成功后才保存。
@@ -76,7 +77,7 @@ status: downloading → downloaded → pending → ocr → splitting → ready �
 
 - Android：Application 级作用域里用 OkHttp 流式下载到 `files/pdf_imports/<taskId>.pdf`；下载期间开前台服务（通知栏显示「正在下载《文件名》 45%」），切后台、锁屏都继续。进程被杀后下次启动自动接着下载（从头下）。
 - iOS：后台 `URLSession`（background configuration，固定 identifier）。App 退到后台或被挂起后由系统继续下载，完成后系统唤醒 App，把文件移进 `Application Support/pdf_imports/<taskId>.pdf`（沿用 iOS 原有的保存位置）并标记「已下载」。用户手动划掉 App 时下载会停，下次启动自动重新下载。断网时系统会等网络恢复（开了 `waitsForConnectivity`，一份文件最多 30 分钟），Android 则是重试完就判失败。
-- uni-app x：`uni.downloadFile` 到临时文件，再复制到 `USER_DATA_PATH/pdf_imports/<taskId>.pdf`。App 进程存活时切后台继续；进程被杀、网页端标签页被浏览器丢弃时中断，下次启动自动重新下载；Web 端刷新后文件本身也会失效。
+- uni-app x：`uni.downloadFile` 到临时文件，再复制到 `USER_DATA_PATH/pdf_imports/<taskId>.pdf`（先写 `.part`、核对大小后再改名）。App 进程存活时切后台继续；进程被杀、网页端标签页被浏览器丢弃时中断，下次启动自动重新下载；Web 端刷新后文件本身也会失效（记录仍是「已下载」，点「识别课文」会提示文件不在了，可「重新下载」）。没有前台服务可用。
 - 超过 100 MB 的 PDF 不下载（识别服务一次处理不了）：目录里已知大小的当场拒绝；下载前看 `Content-Length`，下载后再核对实际大小。
 
 ## 6. 规则（三端一致）

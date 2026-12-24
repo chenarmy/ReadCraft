@@ -50,6 +50,7 @@ import com.readcraft.app.data.LocalStoreRepository
 import com.readcraft.app.data.RemoteCatalogRepository
 import com.readcraft.app.domain.PdfImportEngine
 import com.readcraft.app.domain.RecitationLibrary
+import com.readcraft.app.domain.RemoteCatalogEngine
 import com.readcraft.app.model.AppSettings
 import com.readcraft.app.pdf.PdfImportQueue
 import com.readcraft.app.ui.components.ArcoCard
@@ -203,7 +204,8 @@ fun PdfImportScreen(
                         val needRedownload = task.sourceUrl.isNotBlank() && !RemoteCatalogRepository.pdfFileExists(task)
                         Text("识别没有完成", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ArcoColors.Primary)
                         Spacer(Modifier.height(6.dp))
-                        Text(task.error.ifBlank { "请再试一次，或者换一份 PDF。" }, fontSize = 14.sp, color = ArcoColors.TextPrimary, lineHeight = 21.sp)
+                        // 标题已经是「识别没有完成」，原因里自带的这一句去掉
+                        Text(RemoteCatalogEngine.recognizeFailureReason(task.error).ifBlank { "请再试一次，或者换一份 PDF。" }, fontSize = 14.sp, color = ArcoColors.TextPrimary, lineHeight = 21.sp)
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (needRedownload) {

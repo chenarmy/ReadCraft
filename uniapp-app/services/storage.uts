@@ -316,6 +316,9 @@ export function parsePdfImportTaskJson(o: UTSJSONObject): PdfImportTask {
     fileName: o.getString('fileName') ?? '',
     filePath: o.getString('filePath') ?? '',
     tag: o.getString('tag') ?? 'PDF导入',
+    // v1.6.1 及更早的备份没有下载地址和「下载并识别」标记：按空串 / false 处理
+    sourceUrl: o.getString('sourceUrl') ?? '',
+    startAfterDownload: o.getBoolean('startAfterDownload') ?? false,
     status: o.getString('status') ?? 'pending',
     progressCurrent: o.getNumber('progressCurrent') ?? 0,
     progressTotal: o.getNumber('progressTotal') ?? 0,

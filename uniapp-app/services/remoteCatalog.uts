@@ -1,26 +1,63 @@
 import {
   RemoteCatalogListing,
+  RemoteCatalogItem,
+  BAD_FILE_URL_MESSAGE,
   BAD_SOURCE_URL_MESSAGE,
-  UNSUPPORTED_LISTING_MESSAGE,
+  DOWNLOAD_FAILED_LABEL,
+  DOWNLOAD_NETWORK_ERROR_MESSAGE,
+  DOWNLOAD_NO_URL_MESSAGE,
+  DOWNLOAD_QUEUED_LABEL,
+  DOWNLOAD_RUNNING_LABEL,
+  DOWNLOADED_LABEL,
+  EMPTY_DOWNLOAD_MESSAGE,
   NO_TREE_DATA_MESSAGE,
+  SAVE_DOWNLOAD_FAILED_MESSAGE,
   TOO_LARGE_PDF_MESSAGE,
+  UNSUPPORTED_LISTING_MESSAGE,
   MAX_REMOTE_PDF_BYTES,
   downloadErrorMessage,
   fetchErrorMessage,
   fetchPageErrorMessage,
+  findItemTask,
   githubApiUrlOf,
+  isHttpUrl,
+  isRetryableDownloadStatus,
   normalizeSourceUrl,
   parseGithubTreeHtml,
   parseGithubWebUrl,
-  parseListing
+  parseListing,
+  tagFor
 } from '@/utils/remoteCatalogEngine.uts'
-import { fileSize, deleteFileQuietly, isWebPlatform } from '@/utils/platform.uts'
+import { PdfImportTask } from '@/types/models.uts'
+import {
+  deletePdfImportTask,
+  getPdfImportTaskById,
+  loadPdfImportTasks,
+  upsertPdfImportTask
+} from '@/services/storage.uts'
+import { kickPdfImportQueue, notifyPdfImportChanged, updatePdfImportTask } from '@/services/pdfImportQueue.uts'
+import { copyPdfImportTask } from '@/utils/pdfImportEngine.uts'
+import {
+  deleteFileQuietly,
+  deleteStoredPdf,
+  fileHasContent,
+  fileSize,
+  isWebPlatform,
+  pdfImportStoragePath,
+  storeDownloadedPdf
+} from '@/utils/platform.uts'
 import { NETWORK_ERROR } from '@/utils/friendlyError.uts'
 
 /**
  * 读取用户添加的网络目录，并把选中的 PDF 下载到本机；目录和文件都由第三方提供。
  * 规则与 Android 端的 RemoteCatalogRepository 一致：地址不合法、网络失败、GitHub 限流都转成给家长看的提示。
  * 只有浏览器端不同：浏览器不能跨域读 github.com 的网页，GitHub 网页目录在那里只能退回 contents 接口。
+ *
+ * 下载按任务记录进行（一份 PDF 一条，从下载一开始就有记录）：
+ * 建记录（downloading）→ 下载到临时文件 → 复制进用户目录 → 标记「已下载」→（选了「下载并识别」）交给识别队列。
+ * 下载逻辑都在这个模块里，不依赖页面：离开页面、切到后台时只要 App 进程还在就继续；
+ * 进程被杀掉、网页端的标签页被浏览器丢弃之后，下次启动由 resumeCatalogDownloads 接着下。
+ * 这里没有前台服务可用：进程不在了下载就停，这点和 Android 不同，靠启动恢复补上。
  */
 
 /** GitHub 的接口和网页都要求请求带上客户端标识（浏览器不允许改这一项，会被自动忽略） */
@@ -28,6 +65,609 @@ const USER_AGENT = 'ReadCraft'
 const REQUEST_TIMEOUT_MS = 30000
 /** 教材 PDF 可能有上百 MB，下载给足 10 分钟 */
 const DOWNLOAD_TIMEOUT_MS = 600000
+/** 第一次失败后隔 2 秒再试，再失败隔 5 秒试最后一次（最多再试 2 次） */
+const RETRY_DELAYS_MS: Array<number> = [2000, 5000]
+/** 落盘的进度每 5% 写一次；界面上的进度走内存里的实时值（每 1% 更新），不用每 1% 都把整个任务列表写一遍 */
+const PERSIST_PERCENT_STEP = 5
+/** 请求发出后这么久还没有收到数据，也把「等待下载」换成「下载中…」（有的服务器不报文件大小、平台也就不给进度事件） */
+const DOWNLOAD_START_MARK_MS = 1000
+
+/** 开始下载的结果：被拒绝（地址不对、目录里已经写明超过 100 MB）时 taskId 为空串、error 是原因 */
+export type CatalogDownloadStart = {
+  taskId: string
+  error: string
+}
+
+/** 此刻正在联网下载的任务的实时进度（只在内存里）；等着自动重试的不算 */
+export type CatalogDownloadLive = {
+  taskId: string
+  percent: number
+  /** 已经开始收到数据 */
+  started: boolean
+}
+
+/** 一次下载尝试的结果：statusCode 为 0 表示网络断了 / 超时，没拿到状态码 */
+type AttemptResult = {
+  statusCode: number
+  tempPath: string
+}
+
+/** 进行中的一次下载：每个任务一条，记着这次用的句柄、试到第几次 */
+type DownloadJob = {
+  taskId: string
+  url: string
+  /** uni.downloadFile 返回的句柄，删除时用它中断；没在下载（等重试）时为 null */
+  task: DownloadTask | null
+  /** 这次下载尝试的了结函数；发现文件太大时自己调用它，不等平台的回调 */
+  settle: ((result: AttemptResult) => void) | null
+  /** 这条记录已经被删掉：之后的回调一概不理 */
+  cancelled: boolean
+  /** 下载途中发现文件超过上限，主动停下的 */
+  tooLarge: boolean
+  /** 已经试了几次 */
+  attempts: number
+  /** 请求发出后还没收到数据时用的定时器；-1 表示没有 */
+  startTimer: number
+  /** 这次尝试是否已经开始收到数据 */
+  started: boolean
+  /** 内存里的实时百分比（0..100） */
+  livePercent: number
+}
+
+/** 本进程里进行中的下载（可以同时下载多份） */
+const jobs: Array<DownloadJob> = []
+
+// ------------------------------ 下载：进行中的任务 ------------------------------
+
+function findJob(taskId: string): DownloadJob | null {
+  for (let i = 0; i < jobs.length; i++) {
+    if (jobs[i].taskId == taskId) return jobs[i]
+  }
+  return null
+}
+
+function forgetJob(taskId: string): void {
+  for (let i = jobs.length - 1; i >= 0; i--) {
+    if (jobs[i].taskId == taskId) jobs.splice(i, 1)
+  }
+}
+
+function reserveJob(taskId: string, url: string): DownloadJob {
+  forgetJob(taskId)
+  const job: DownloadJob = {
+    taskId: taskId,
+    url: url,
+    task: null,
+    settle: null,
+    cancelled: false,
+    tooLarge: false,
+    attempts: 0,
+    startTimer: -1,
+    started: false,
+    livePercent: 0
+  }
+  jobs.push(job)
+  return job
+}
+
+/** 此刻正在联网下载的任务（请求在进行中）：页面据此区分「下载中」和「等待下载」，进度用内存里的实时值 */
+export function catalogDownloadLive(): Array<CatalogDownloadLive> {
+  const out: Array<CatalogDownloadLive> = []
+  for (let i = 0; i < jobs.length; i++) {
+    const job = jobs[i]
+    if (job.cancelled || job.task == null) continue
+    const live: CatalogDownloadLive = { taskId: job.taskId, percent: job.livePercent, started: job.started }
+    out.push(live)
+  }
+  return out
+}
+
+/** 这条记录还在、而且还在「下载中」：下载的结果才作数 */
+function jobIsActive(job: DownloadJob): boolean {
+  if (job.cancelled) return false
+  const task = getPdfImportTaskById(job.taskId)
+  return task != null && task.status == 'downloading'
+}
+
+function clearStartTimer(job: DownloadJob): void {
+  if (job.startTimer != -1) {
+    clearTimeout(job.startTimer)
+    job.startTimer = -1
+  }
+}
+
+/** 停下这次请求（删除记录、或者发现文件太大时用） */
+function abortJob(job: DownloadJob): void {
+  const handle = job.task
+  if (handle == null) return
+  job.task = null
+  try {
+    handle.abort()
+  } catch (e) {}
+}
+
+/**
+ * 请求发出后一直等不到进度事件（有的服务器不报文件大小，平台也就不给进度）：过 1 秒也把记录从「等待下载」换成「正在下载…」，
+ * 免得整个下载过程都显示成在排队。记录上已经是「正在下载…」的不用再写。
+ */
+function markDownloadStarted(job: DownloadJob): void {
+  clearStartTimer(job)
+  const task = getPdfImportTaskById(job.taskId)
+  if (task == null || task.stageLabel == DOWNLOAD_RUNNING_LABEL) return
+  updatePdfImportTask(job.taskId, (t: PdfImportTask): PdfImportTask => {
+    const next = copyPdfImportTask(t)
+    if (next.progressCurrent == 0 && next.stageLabel != DOWNLOAD_RUNNING_LABEL) next.stageLabel = DOWNLOAD_RUNNING_LABEL
+    return next
+  })
+}
+
+/**
+ * 进度每变 1% 更新内存里的实时值并通知页面；写进记录（落盘）的只有第一次收到数据、每 5%、100% 这几种，
+ * 不用每 1% 都把整个任务列表写一遍。
+ * 下载途中就发现文件超过上限的（服务器报的总大小、或者已经下到的字节数）立刻停下，不重试。
+ */
+function onDownloadProgress(job: DownloadJob, percent: number, written: number, expected: number): void {
+  if (job.cancelled) return
+  if (expected > MAX_REMOTE_PDF_BYTES || written > MAX_REMOTE_PDF_BYTES) {
+    job.tooLarge = true
+    abortJob(job)
+    // 有的平台中断后不一定回调：这里自己把这一次了结
+    const settle = job.settle
+    if (settle != null) {
+      const result: AttemptResult = { statusCode: 0, tempPath: '' }
+      settle(result)
+    }
+    return
+  }
+  const whole = Math.floor(percent)
+  const clamped = whole < 0 ? 0 : (whole > 100 ? 100 : whole)
+  const firstData = !job.started
+  if (!firstData && clamped == job.livePercent) return
+  job.started = true
+  job.livePercent = clamped
+  clearStartTimer(job)
+  // 记录里的百分比只在 5% 的整档、100% 时写；第一次收到数据也写一次（把「等待下载」换成「正在下载…」）。其余只通知页面
+  const persistPercent = clamped == 100 || clamped % PERSIST_PERCENT_STEP == 0
+  if (!firstData && !persistPercent) {
+    notifyPdfImportChanged()
+    return
+  }
+  updatePdfImportTask(job.taskId, (t: PdfImportTask): PdfImportTask => {
+    const next = copyPdfImportTask(t)
+    if (next.stageLabel != DOWNLOAD_RUNNING_LABEL) next.stageLabel = DOWNLOAD_RUNNING_LABEL
+    if (persistPercent) next.progressCurrent = clamped
+    return next
+  })
+}
+
+/** 下载最终失败：删掉没下完的文件，记下给家长看的原因。4xx、空文件、超过 100 MB、重试用完都走这里 */
+function failForGood(job: DownloadJob, tempPath: string, message: string): void {
+  if (tempPath.length > 0) deleteFileQuietly(tempPath)
+  // 用户目录里可能留着半截的 .part，一并清掉
+  deleteStoredPdf(pdfImportStoragePath(job.taskId))
+  forgetJob(job.taskId)
+  updatePdfImportTask(job.taskId, (t: PdfImportTask): PdfImportTask => {
+    const next = copyPdfImportTask(t)
+    next.status = 'download_failed'
+    next.error = message
+    next.stageLabel = DOWNLOAD_FAILED_LABEL
+    next.progressCurrent = 0
+    return next
+  })
+}
+
+/**
+ * 下载成功：先标记 downloaded；选了「下载并识别」的紧接着进入 pending，交给识别队列。
+ * 之后识别的每一步都算「已下载」，目录里不会再下载第二次。
+ */
+function markDownloaded(job: DownloadJob, storedPath: string): void {
+  if (!jobIsActive(job)) {
+    forgetJob(job.taskId)
+    return
+  }
+  updatePdfImportTask(job.taskId, (t: PdfImportTask): PdfImportTask => {
+    const next = copyPdfImportTask(t)
+    next.status = 'downloaded'
+    next.filePath = storedPath
+    next.progressCurrent = 100
+    next.progressTotal = 100
+    next.stageLabel = DOWNLOADED_LABEL
+    next.error = ''
+    return next
+  })
+  let startRecognizing = false
+  const saved = getPdfImportTaskById(job.taskId)
+  if (saved != null && saved.status == 'downloaded' && saved.startAfterDownload) {
+    updatePdfImportTask(job.taskId, (t: PdfImportTask): PdfImportTask => {
+      const next = copyPdfImportTask(t)
+      next.status = 'pending'
+      next.stageLabel = '等待识别'
+      return next
+    })
+    startRecognizing = true
+  }
+  forgetJob(job.taskId)
+  if (startRecognizing) kickPdfImportQueue()
+}
+
+/**
+ * 拿到了 2xx：核对临时文件（空的、超过 100 MB 的不重试），再复制进用户目录。
+ * 完成时 resolve 为 true：这件事已经了结（成功，或者不再重试的失败）。
+ */
+function acceptDownload(job: DownloadJob, tempPath: string): Promise<boolean> {
+  if (tempPath.length == 0) {
+    failForGood(job, '', EMPTY_DOWNLOAD_MESSAGE)
+    return Promise.resolve(true)
+  }
+  let problem = ''
+  return fileSize(tempPath).then((bytes: number): Promise<string> => {
+    if (bytes <= 0) {
+      problem = EMPTY_DOWNLOAD_MESSAGE
+      return Promise.reject(new Error(problem))
+    }
+    if (bytes > MAX_REMOTE_PDF_BYTES) {
+      problem = TOO_LARGE_PDF_MESSAGE
+      return Promise.reject(new Error(problem))
+    }
+    return storeDownloadedPdf(tempPath, job.taskId)
+  }).then((storedPath: string): boolean => {
+    if (storedPath != tempPath) deleteFileQuietly(tempPath)
+    if (!jobIsActive(job)) {
+      // 复制的过程中记录被删掉了：刚存好的这份也不留
+      if (storedPath != tempPath) deleteStoredPdf(storedPath)
+      forgetJob(job.taskId)
+      return true
+    }
+    markDownloaded(job, storedPath)
+    return true
+  }).catch((err: Error): boolean => {
+    deleteFileQuietly(tempPath)
+    failForGood(job, '', problem.length > 0 ? problem : SAVE_DOWNLOAD_FAILED_MESSAGE)
+    return true
+  })
+}
+
+/**
+ * 处理一次下载尝试的结果。resolve 为 true 表示已经了结（成功，或者不再重试的失败）；
+ * 为 false 表示值得再试一次（网络断了、超时、5xx、被限流）。
+ */
+function settleAttempt(job: DownloadJob, result: AttemptResult): Promise<boolean> {
+  clearStartTimer(job)
+  job.task = null
+  job.settle = null
+  const tempPath = result.tempPath
+  const statusCode = result.statusCode
+  if (job.cancelled) {
+    if (tempPath.length > 0) deleteFileQuietly(tempPath)
+    return Promise.resolve(true)
+  }
+  if (!jobIsActive(job)) {
+    if (tempPath.length > 0) deleteFileQuietly(tempPath)
+    forgetJob(job.taskId)
+    return Promise.resolve(true)
+  }
+  if (job.tooLarge) {
+    failForGood(job, tempPath, TOO_LARGE_PDF_MESSAGE)
+    return Promise.resolve(true)
+  }
+  if (statusCode >= 200 && statusCode < 300) {
+    return acceptDownload(job, tempPath)
+  }
+  const message = statusCode <= 0 ? DOWNLOAD_NETWORK_ERROR_MESSAGE : downloadErrorMessage(statusCode)
+  if (tempPath.length > 0) deleteFileQuietly(tempPath)
+  if (!isRetryableDownloadStatus(statusCode) || job.attempts > RETRY_DELAYS_MS.length) {
+    failForGood(job, '', message)
+    return Promise.resolve(true)
+  }
+  return Promise.resolve(false)
+}
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setTimeout(() => {
+      resolve()
+    }, ms)
+  })
+}
+
+/** 发起一次下载请求，拿到结果（状态码和临时文件）时 resolve */
+function downloadOnce(job: DownloadJob): Promise<AttemptResult> {
+  return new Promise<AttemptResult>((resolve) => {
+    job.attempts = job.attempts + 1
+    job.started = false
+    job.livePercent = 0
+    job.tooLarge = false
+    job.settle = resolve
+    job.startTimer = setTimeout(() => {
+      if (!job.started) {
+        job.started = true
+        markDownloadStarted(job)
+      }
+    }, DOWNLOAD_START_MARK_MS)
+    let handle: DownloadTask | null = null
+    try {
+      handle = uni.downloadFile({
+        url: job.url,
+        timeout: DOWNLOAD_TIMEOUT_MS,
+        header: {
+          'User-Agent': USER_AGENT
+        } as UTSJSONObject,
+        success: (res) => {
+          const result: AttemptResult = { statusCode: res.statusCode, tempPath: res.tempFilePath }
+          const settle = job.settle
+          if (settle == null) {
+            // 这一次已经了结（记录被删掉、中断之后才回来的回调）：文件没人认领，删掉
+            if (result.tempPath.length > 0) deleteFileQuietly(result.tempPath)
+            return
+          }
+          settle(result)
+        },
+        fail: () => {
+          const settle = job.settle
+          if (settle == null) return
+          const result: AttemptResult = { statusCode: 0, tempPath: '' }
+          settle(result)
+        }
+      })
+    } catch (e) {
+      clearStartTimer(job)
+      const result: AttemptResult = { statusCode: 0, tempPath: '' }
+      resolve(result)
+      return
+    }
+    job.task = handle
+    if (handle != null) {
+      handle.onProgressUpdate((res) => {
+        onDownloadProgress(job, res.progress, res.totalBytesWritten, res.totalBytesExpectedToWrite)
+      })
+    }
+    // 等了一会儿重新开始下载：页面上的「等待下载」要变回「下载中…」
+    if (job.attempts > 1) notifyPdfImportChanged()
+  })
+}
+
+/**
+ * 一次下载的全程：失败值得重试的就隔一会儿再试，最多再试 2 次。
+ * 不管成败都会了结，不会让记录一直停在「下载中」。
+ */
+function runAttempts(job: DownloadJob): void {
+  if (!jobIsActive(job)) {
+    forgetJob(job.taskId)
+    return
+  }
+  downloadOnce(job).then((result: AttemptResult): Promise<boolean> => {
+    return settleAttempt(job, result)
+  }).then((settled: boolean): Promise<void> => {
+    if (settled) return Promise.resolve()
+    if (!jobIsActive(job)) {
+      forgetJob(job.taskId)
+      return Promise.resolve()
+    }
+    // 隔一会儿再试一次：这段时间进度归零，显示「等待下载」
+    const delay = RETRY_DELAYS_MS[job.attempts - 1]
+    updatePdfImportTask(job.taskId, (t: PdfImportTask): PdfImportTask => {
+      const next = copyPdfImportTask(t)
+      next.progressCurrent = 0
+      next.stageLabel = DOWNLOAD_QUEUED_LABEL
+      next.error = ''
+      return next
+    })
+    return waitMs(delay).then((): void => {
+      runAttempts(job)
+    })
+  }).catch((err: Error): void => {
+    // 兜底：中间哪一步出了意外，也记成下载失败，不让记录卡住
+    failForGood(job, '', err.message.trim().length > 0 ? err.message.trim() : DOWNLOAD_NETWORK_ERROR_MESSAGE)
+  })
+}
+
+function launchDownload(taskId: string, url: string): void {
+  runAttempts(reserveJob(taskId, url))
+}
+
+// ------------------------------ 下载：建记录 ------------------------------
+
+function emptyPdfImportTask(taskId: string, now: number): PdfImportTask {
+  const task: PdfImportTask = {
+    id: taskId,
+    fileName: '',
+    filePath: '',
+    tag: '',
+    sourceUrl: '',
+    startAfterDownload: false,
+    status: 'downloading',
+    progressCurrent: 0,
+    progressTotal: 100,
+    stageLabel: '',
+    error: '',
+    pageCount: 0,
+    pages: [],
+    lessons: [],
+    createdAt: now,
+    updatedAt: now
+  }
+  return task
+}
+
+/**
+ * 下载用的那条任务记录。existing 不为空时（重试下载、重新下载）接着用原来那条：
+ * 已经识别过文字的 pages 留着，下完接着拆课文，不重复识别整本。
+ */
+function buildDownloadTask(
+  existing: PdfImportTask | null,
+  taskId: string,
+  item: RemoteCatalogItem,
+  url: string,
+  startAfterDownload: boolean,
+  now: number
+): PdfImportTask {
+  const task: PdfImportTask = existing == null ? emptyPdfImportTask(taskId, now) : copyPdfImportTask(existing)
+  task.fileName = item.name
+  task.filePath = pdfImportStoragePath(taskId)
+  task.tag = tagFor(item.name)
+  task.sourceUrl = url
+  task.startAfterDownload = startAfterDownload
+  task.status = 'downloading'
+  task.progressCurrent = 0
+  task.progressTotal = 100
+  task.stageLabel = DOWNLOAD_RUNNING_LABEL
+  task.error = ''
+  task.updatedAt = now
+  return task
+}
+
+function freshTaskId(now: number): string {
+  let id = `pdf_${now}`
+  let n = 1
+  while (getPdfImportTaskById(id) != null) {
+    id = `pdf_${now}_${n}`
+    n++
+  }
+  return id
+}
+
+function refusedStart(message: string): CatalogDownloadStart {
+  const result: CatalogDownloadStart = { taskId: '', error: message }
+  return result
+}
+
+/**
+ * 开始（或重新开始）下载一份 PDF：记录先落地，再在后台下载。
+ * existing 是这份 PDF 已经有的记录（没有就是新的一份）。
+ */
+function beginDownload(
+  existing: PdfImportTask | null,
+  item: RemoteCatalogItem,
+  url: string,
+  startAfterDownload: boolean
+): CatalogDownloadStart {
+  if (!isHttpUrl(url)) return refusedStart(BAD_FILE_URL_MESSAGE)
+  // 目录里已知超过 100 MB 的当场拒绝，不留记录
+  if (item.size > MAX_REMOTE_PDF_BYTES) return refusedStart(TOO_LARGE_PDF_MESSAGE)
+  if (existing != null && findJob(existing.id) != null) {
+    // 已经在下了：不重复下载
+    const again: CatalogDownloadStart = { taskId: existing.id, error: '' }
+    return again
+  }
+  const now = Date.now()
+  const taskId = existing == null ? freshTaskId(now) : existing.id
+  // 先写记录：之后哪一步中断都有据可查，不会留下没人认领的半截文件
+  upsertPdfImportTask(buildDownloadTask(existing, taskId, item, url, startAfterDownload, now))
+  // 请求发出去了再通知页面：页面刷新时这份下载已经在「进行中」的表里
+  launchDownload(taskId, url)
+  notifyPdfImportChanged()
+  const started: CatalogDownloadStart = { taskId: taskId, error: '' }
+  return started
+}
+
+function itemOfTask(task: PdfImportTask): RemoteCatalogItem {
+  const item: RemoteCatalogItem = { name: task.fileName, url: task.sourceUrl, kind: 'pdf', size: 0 }
+  return item
+}
+
+/**
+ * 目录里点了一份没下载过的 PDF：开始下载。一份 PDF 一条记录，重新下载、重试都复用它。
+ * startAfterDownload：用户点的是「下载并识别」，下载完自动开始识别。
+ * 被拒绝时（地址不对、目录里写明超过 100 MB）返回原因，不建记录。
+ */
+export function startCatalogDownload(item: RemoteCatalogItem, startAfterDownload: boolean): CatalogDownloadStart {
+  return beginDownload(findItemTask(loadPdfImportTasks(), item), item, item.url.trim(), startAfterDownload)
+}
+
+/**
+ * 「重试下载」：下载失败的任务重新下载，还是当初选的「仅下载」或「下载并识别」。
+ * 返回不能开始的原因，空串表示已经在下（记录不在了、已经在下时也返回空串）。
+ */
+export function retryCatalogDownload(taskId: string): string {
+  const task = getPdfImportTaskById(taskId)
+  if (task == null || task.status != 'download_failed') return ''
+  if (findJob(taskId) != null) return ''
+  return beginDownload(task, itemOfTask(task), task.sourceUrl.trim(), task.startAfterDownload).error
+}
+
+/**
+ * 「重新下载」：识别失败且 PDF 不在了的任务重新下载，下完自动接着识别。
+ * 返回不能开始的原因，空串表示已经在下。
+ */
+export function redownloadCatalogPdf(taskId: string): string {
+  const task = getPdfImportTaskById(taskId)
+  if (task == null || task.status != 'failed') return ''
+  if (findJob(taskId) != null) return ''
+  return beginDownload(task, itemOfTask(task), task.sourceUrl.trim(), true).error
+}
+
+// ------------------------------ 下载：停止与删除 ------------------------------
+
+/** 停止这个任务的下载（记录和文件不动）。之后的进度、成功、失败回调都不再算数 */
+function stopDownload(taskId: string): void {
+  const job = findJob(taskId)
+  if (job == null) return
+  job.cancelled = true
+  clearStartTimer(job)
+  abortJob(job)
+  job.settle = null
+  forgetJob(taskId)
+}
+
+/**
+ * 删除一条任务：下载途中先停止下载，再删掉本机的那一份 PDF 和记录。
+ * 没在识别中的记录随时可以删。
+ */
+export function deletePdfImportWithFile(taskId: string): void {
+  stopDownload(taskId)
+  const task = getPdfImportTaskById(taskId)
+  if (task != null) deleteStoredPdf(task.filePath)
+  deletePdfImportTask(taskId)
+  notifyPdfImportChanged()
+}
+
+// ------------------------------ 下载：启动恢复 ------------------------------
+
+/**
+ * App 启动时调用：上次下载到一半被杀掉的任务接着处理。
+ * 目标文件已经完整存在（pdf_imports/<任务 id>.pdf 是下完才改名的）就直接当作下载成功；否则自动重新下载。
+ * 本进程里已经在下的不重复启动，所以重复调用没有副作用。
+ */
+export function resumeCatalogDownloads(): void {
+  const tasks = loadPdfImportTasks()
+  let recognizeQueued = false
+  for (let i = 0; i < tasks.length; i++) {
+    const task = tasks[i]
+    if (task.status == 'downloaded' && task.startAfterDownload) {
+      // 上次下完、还没来得及交给识别队列：现在交过去
+      updatePdfImportTask(task.id, (t: PdfImportTask): PdfImportTask => {
+        const next = copyPdfImportTask(t)
+        next.status = 'pending'
+        next.stageLabel = '等待识别'
+        return next
+      })
+      recognizeQueued = true
+      continue
+    }
+    if (task.status != 'downloading' || findJob(task.id) != null) continue
+    const job = reserveJob(task.id, task.sourceUrl.trim())
+    const storedPath = task.filePath
+    fileHasContent(storedPath).then((complete: boolean): void => {
+      if (job.cancelled) return
+      if (complete) {
+        markDownloaded(job, storedPath)
+        return
+      }
+      if (!jobIsActive(job)) {
+        forgetJob(job.taskId)
+        return
+      }
+      if (!isHttpUrl(job.url)) {
+        failForGood(job, '', DOWNLOAD_NO_URL_MESSAGE)
+        return
+      }
+      runAttempts(job)
+    })
+  }
+  if (recognizeQueued) kickPdfImportQueue()
+}
+
+// ------------------------------ 读取目录 ------------------------------
 
 /**
  * 拉取任意目录地址的一层内容。
@@ -113,65 +753,4 @@ function withTitleHint(listing: RemoteCatalogListing, titleHint: string): Remote
     items: listing.items
   }
   return renamed
-}
-
-/** 下载进度的回调：每变化 1% 回调一次（0..100） */
-type ProgressCallback = (percent: number) => void
-
-/**
- * 下载一份 PDF 到临时文件，返回临时路径（由调用方复制进用户目录后建识别任务）。
- * 进度每变化 1% 回调一次（0..100）；状态码不对、文件是空的、超过识别服务的上限都按失败处理。
- */
-export function downloadRemotePdf(url: string, onProgress: ProgressCallback | null = null): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    if (normalizeSourceUrl(url).length == 0) {
-      reject(new Error('这个文件的地址不对，请换一个试试。'))
-      return
-    }
-    try {
-      const task = uni.downloadFile({
-        url: url,
-        timeout: DOWNLOAD_TIMEOUT_MS,
-        header: {
-          'User-Agent': USER_AGENT
-        } as UTSJSONObject,
-        success: (res) => {
-          const status = res.statusCode
-          const tempPath = res.tempFilePath
-          if (status < 200 || status >= 300) {
-            deleteFileQuietly(tempPath)
-            reject(new Error(downloadErrorMessage(status)))
-            return
-          }
-          if (tempPath.length == 0) {
-            reject(new Error('下载失败：文件是空的。'))
-            return
-          }
-          fileSize(tempPath).then((bytes: number): void => {
-            if (bytes <= 0) {
-              deleteFileQuietly(tempPath)
-              reject(new Error('下载到的文件是空的，请换一个试试。'))
-            } else if (bytes > MAX_REMOTE_PDF_BYTES) {
-              deleteFileQuietly(tempPath)
-              reject(new Error(TOO_LARGE_PDF_MESSAGE))
-            } else {
-              resolve(tempPath)
-            }
-          })
-        },
-        fail: () => {
-          reject(new Error(NETWORK_ERROR))
-        }
-      })
-      if (task != null) {
-        task.onProgressUpdate((res) => {
-          if (onProgress != null) {
-            onProgress!(res.progress)
-          }
-        })
-      }
-    } catch (e) {
-      reject(new Error(NETWORK_ERROR))
-    }
-  })
 }

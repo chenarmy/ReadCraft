@@ -253,6 +253,13 @@ object RemoteCatalogEngine {
     fun isDownloaded(state: ItemState): Boolean =
         state in setOf(ItemState.DOWNLOADED, ItemState.RECOGNIZING, ItemState.RECOGNIZED, ItemState.RECOGNIZE_FAILED)
 
+    /** 识别失败的原因：有些原因本身已经写着「识别没有完成：」，标题就是这句话时把它去掉，免得重复两遍 */
+    fun recognizeFailureReason(error: String): String = error.removePrefix("识别没有完成：")
+
+    /** 目录弹窗里对识别失败的完整说法：原因里没有「识别没有完成」时补上 */
+    fun recognizeFailureDetail(error: String): String =
+        if (error.startsWith("识别没有完成")) error else "识别没有完成：${error.ifBlank { "请再试一次。" }}"
+
     private fun encodePath(path: String): String =
         path.split('/').filter { it.isNotBlank() }
             .joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }

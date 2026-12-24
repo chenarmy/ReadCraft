@@ -341,6 +341,8 @@ export function copyPdfImportTask(task: PdfImportTask): PdfImportTask {
     fileName: task.fileName,
     filePath: task.filePath,
     tag: task.tag,
+    sourceUrl: task.sourceUrl,
+    startAfterDownload: task.startAfterDownload,
     status: task.status,
     progressCurrent: task.progressCurrent,
     progressTotal: task.progressTotal,
@@ -391,6 +393,11 @@ export function isPdfImportProcessing(status: string): boolean {
   return status == 'pending' || status == 'ocr' || status == 'splitting' || status == 'importing'
 }
 
+/** 正在从网络目录下载（也在转圈，但还没交给识别队列） */
+export function isPdfDownloading(status: string): boolean {
+  return status == 'downloading'
+}
+
 /** 已经导入的篇数 */
 export function importedCount(task: PdfImportTask): number {
   let n = 0
@@ -409,7 +416,7 @@ export function selectedCount(task: PdfImportTask): number {
   return n
 }
 
-/** 任务列表里的状态文案 */
+/** 任务列表里的状态文案（与 Android 端 taskStatusLabel 一致） */
 export function taskStatusLabel(task: PdfImportTask): string {
   const status = task.status
   if (status == 'pending') return '等待识别'
@@ -422,6 +429,9 @@ export function taskStatusLabel(task: PdfImportTask): string {
   if (status == 'done') return `已导入 ${importedCount(task)} 篇`
   if (status == 'failed') return '识别失败'
   if (status == 'cancelled') return '已取消'
+  if (status == 'downloading') return task.progressCurrent > 0 ? `正在下载 ${task.progressCurrent}%` : '正在下载…'
+  if (status == 'downloaded') return '已下载，还没有识别课文'
+  if (status == 'download_failed') return '下载失败'
   return task.stageLabel
 }
 
@@ -430,20 +440,30 @@ export function processingTitle(status: string): string {
   if (status == 'importing') return '正在导入…'
   if (status == 'ocr') return '正在识别整本文字…'
   if (status == 'splitting') return '正在拆分课文…'
+  if (status == 'downloading') return '正在下载…'
   return '准备开始识别…'
 }
 
 /**
- * 进行中的进度百分比。拆分阶段按「已完成的块数 / 总块数」算；
- * 其余阶段（排队、识别整本、导入）说不准进度，返回 0，由界面画来回走的一段。
+ * 进行中的进度百分比。下载阶段就是记录里的百分比（0..100）；
+ * 拆分阶段按「已完成的块数 / 总块数」算；其余阶段（排队、识别整本、导入）说不准进度，返回 0，由界面画来回走的一段。
  */
 export function progressPercent(task: PdfImportTask): number {
+  if (task.status == 'downloading') {
+    return clampPercent(task.progressCurrent)
+  }
   if (task.status == 'splitting' && task.progressTotal > 0) {
     const current = task.progressCurrent < 0 ? 0 : task.progressCurrent
-    const percent = Math.round((current * 100) / task.progressTotal)
-    return percent > 100 ? 100 : percent
+    return clampPercent(Math.round((current * 100) / task.progressTotal))
   }
   return 0
+}
+
+/** 把百分比夹在 0..100 */
+function clampPercent(value: number): number {
+  const whole = Math.floor(value)
+  if (whole < 0) return 0
+  return whole > 100 ? 100 : whole
 }
 
 /** 「第 2–3 页」/「第 5 页」；没有页码时为空串 */

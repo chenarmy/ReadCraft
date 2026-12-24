@@ -1,8 +1,9 @@
-import { RemoteCatalogSource } from '@/types/models.uts'
-import { tagFromFileName } from '@/utils/pdfImportEngine.uts'
+import { PdfImportTask, RemoteCatalogSource } from '@/types/models.uts'
+import { tagFromFileName, taskStatusLabel } from '@/utils/pdfImportEngine.uts'
 
 /**
- * 网络目录的纯逻辑：GitHub 网页目录 → 网页里嵌入的目录数据、GitHub 接口 / JSON 索引 → 条目、文件大小 → 显示文字、文件名 → 标签。
+ * 网络目录的纯逻辑：GitHub 网页目录 → 网页里嵌入的目录数据、GitHub 接口 / JSON 索引 → 条目、文件大小 → 显示文字、文件名 → 标签，
+ * 以及「下载过一次的 PDF 不再下载第二次」的判断：两个地址是不是同一份文件、目录里的一项对应哪条任务、现在处在哪一步。
  * 不依赖平台 API，便于单元测试；规则与 Android 端的 RemoteCatalogEngine 逐条一致。
  * App 不内置任何教材目录；目录由用户自己添加，内容只在本机使用。
  */
@@ -46,6 +47,12 @@ export type GithubWebRef = {
 
 // ------------------------------ 地址 ------------------------------
 
+/** 是不是 http(s) 地址：目录地址和 PDF 的下载地址都只认这两种 */
+export function isHttpUrl(raw: string): boolean {
+  const lower = raw.trim().toLowerCase()
+  return lower.startsWith('http://') || lower.startsWith('https://')
+}
+
 /**
  * 把用户粘贴的地址规范化：
  * - GitHub 网页目录保持网页地址（直接读网页里嵌入的目录数据，不走未登录只有 60 次/小时的接口）；
@@ -55,8 +62,7 @@ export type GithubWebRef = {
  */
 export function normalizeSourceUrl(raw: string): string {
   const url = raw.trim()
-  const lower = url.toLowerCase()
-  if (!lower.startsWith('http://') && !lower.startsWith('https://')) return ''
+  if (!isHttpUrl(url)) return ''
   const repo = url.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/)
   if (repo != null) {
     return `https://github.com/${groupOf(repo, 1)}/${groupOf(repo, 2)}/tree/HEAD`
@@ -520,7 +526,268 @@ function fetchFailureMessage(status: number): string {
   return `读取目录失败（${status}），请检查地址。`
 }
 
-/** 下载 PDF 失败时给家长看的提示 */
+// ------------------------------ 下载的说明文字 ------------------------------
+
+/** 下载失败时没有拿到状态码（网络断了、超时）的提示 */
+export const DOWNLOAD_NETWORK_ERROR_MESSAGE = '下载失败：网络连接中断，请检查网络后再试。'
+/** 下载到了文件，但没能放进用户目录 */
+export const SAVE_DOWNLOAD_FAILED_MESSAGE = '下载失败：文件没能保存到这台设备上，请检查存储空间后重试。'
+/** 下载到的文件是空的 */
+export const EMPTY_DOWNLOAD_MESSAGE = '下载到的文件是空的，请换一个试试。'
+/** 这份 PDF 的地址不能用 */
+export const BAD_FILE_URL_MESSAGE = '这个文件的地址不对，请换一个试试。'
+/** 旧记录停在「下载中」却没有下载地址（比如从别的设备恢复的备份）：只能删掉再重新下载 */
+export const DOWNLOAD_NO_URL_MESSAGE = '这条记录没有下载地址，请删除后重新下载。'
+/** 下载排队时（刚点了下载、或者等一下自动重试）任务上的说明 */
+export const DOWNLOAD_QUEUED_LABEL = '等待下载'
+/** 下载请求已经发出、开始收到数据后的说明 */
+export const DOWNLOAD_RUNNING_LABEL = '正在下载…'
+/** 下载成功、还没开始识别时任务上的说明 */
+export const DOWNLOADED_LABEL = '已下载，还没有识别课文'
+/** 下载最终失败时任务上的说明 */
+export const DOWNLOAD_FAILED_LABEL = '下载失败'
+
+/** 下载 PDF 失败时给家长看的提示，按状态码分四种说法；网络断了、超时用 DOWNLOAD_NETWORK_ERROR_MESSAGE */
 export function downloadErrorMessage(status: number): string {
+  if (status == 404) return '文件不存在（404），可能已经从目录里移走了。'
+  if (status == 403) return '没有权限下载这个文件（403）。'
+  if (status >= 500 && status <= 599) return `下载服务暂时不可用（${status}），请稍后再试。`
   return `下载失败（${status}），请稍后再试。`
+}
+
+/**
+ * 这次失败要不要自动重试：网络断了、超时（没有状态码，按 0 算）、5xx、429（对方限流）值得再试；
+ * 其余 4xx 重试多少次都一样。空文件、超过 100 MB 不在这里判断：拿到文件后另外处理，同样不重试。
+ */
+export function isRetryableDownloadStatus(status: number): boolean {
+  if (status <= 0) return true
+  if (status == 429) return true
+  return status >= 500 && status <= 599
+}
+
+// ------------------------------ 下载过一次的 PDF 不再下载第二次 ------------------------------
+// isSameRemoteFile / findItemTask / itemState / isDownloaded 与 Android 端 RemoteCatalogEngine 逐句一致，测试断言也相同。
+
+/** GitHub 的文件下载地址：raw.githubusercontent.com/owner/repo/<分支或提交号>/路径 */
+const GITHUB_RAW_URL = /^https?:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)(?:\/(.*))?$/
+/** 40 位的提交号 */
+const COMMIT_SHA = /^[0-9a-fA-F]{40}$/
+
+/** GitHub raw 地址拆出来的部分：path 已经去掉提交号、逐段解码 */
+type GithubRawFile = {
+  owner: string
+  repo: string
+  path: string
+  pinnedByCommit: boolean
+}
+
+/** GitHub raw 地址拆出来的仓库和路径（空段丢掉，路径逐段解码）；不是 GitHub raw 地址时返回 null */
+function githubRawFile(url: string): GithubRawFile | null {
+  const matched = url.match(GITHUB_RAW_URL)
+  if (matched == null) return null
+  const segments = groupOf(matched, 3).split('/')
+  const kept: Array<string> = []
+  for (let i = 0; i < segments.length; i++) {
+    if (segments[i].trim().length > 0) kept.push(segments[i])
+  }
+  const pinned = kept.length > 0 && kept[0].match(COMMIT_SHA) != null
+  const pathParts: Array<string> = []
+  for (let i = pinned ? 1 : 0; i < kept.length; i++) {
+    pathParts.push(decodePathSegment(kept[i]))
+  }
+  const file: GithubRawFile = {
+    owner: groupOf(matched, 1),
+    repo: groupOf(matched, 2),
+    path: pathParts.join('/'),
+    pinnedByCommit: pinned
+  }
+  return file
+}
+
+/** 第一个斜杠后面的部分；没有斜杠时为空串 */
+function textAfterFirstSlash(text: string): string {
+  const at = text.indexOf('/')
+  return at < 0 ? '' : text.substring(at + 1)
+}
+
+/** # 前面的部分；没有 # 时就是整个地址 */
+function textBeforeHash(text: string): string {
+  const at = text.indexOf('#')
+  return at < 0 ? text : text.substring(0, at)
+}
+
+/**
+ * 两个地址是不是同一份远程文件。
+ * - 都是 GitHub raw 地址：只看仓库和路径。按提交号固定的地址（目录页面给的都是这种）去掉提交号再比；
+ *   另一边是分支名（接口或 JSON 索引给的）时，分支名只占一段，去掉这一段再比；
+ * - 其他地址：去掉 # 后面部分后完全相同才算同一个；任一为空则不是。
+ */
+export function isSameRemoteFile(a: string, b: string): boolean {
+  const ua = a.trim()
+  const ub = b.trim()
+  if (ua.length == 0 || ub.length == 0) return false
+  const fileA = githubRawFile(ua)
+  const fileB = githubRawFile(ub)
+  if (fileA != null && fileB != null) {
+    if (fileA.owner.toLowerCase() != fileB.owner.toLowerCase()) return false
+    if (fileA.repo.toLowerCase() != fileB.repo.toLowerCase()) return false
+    if (fileA.path == fileB.path) return true
+    // 只有一边按提交号固定、另一边带着分支名时，去掉分支名那一段再比
+    let pinned: GithubRawFile | null = null
+    let branched: GithubRawFile | null = null
+    if (fileA.pinnedByCommit && !fileB.pinnedByCommit) {
+      pinned = fileA
+      branched = fileB
+    } else if (fileB.pinnedByCommit && !fileA.pinnedByCommit) {
+      pinned = fileB
+      branched = fileA
+    }
+    if (pinned == null || branched == null) return false
+    return textAfterFirstSlash(branched.path) == pinned.path
+  }
+  // 只有一边是 GitHub raw 地址：不是同一份
+  if (fileA != null || fileB != null) return false
+  return textBeforeHash(ua) == textBeforeHash(ub)
+}
+
+/**
+ * 目录里的这一项对应的识别任务（一份 PDF 一条，重新下载、重试都复用它）：
+ * 先按下载地址找（新的在前）；旧版本建的任务（和本机选的文件）没记地址，再按文件名找。
+ */
+export function findItemTask(tasks: Array<PdfImportTask>, item: RemoteCatalogItem): PdfImportTask | null {
+  for (let i = 0; i < tasks.length; i++) {
+    const url = tasks[i].sourceUrl
+    if (url.trim().length > 0 && isSameRemoteFile(url, item.url)) return tasks[i]
+  }
+  for (let i = 0; i < tasks.length; i++) {
+    const task = tasks[i]
+    if (task.sourceUrl.trim().length == 0 && task.fileName == item.name) return task
+  }
+  return null
+}
+
+/** 目录里一项处在哪一步；名字与 Android 端的 ItemState 相同 */
+export type ItemState = 'NOT_DOWNLOADED' | 'DOWNLOADING' | 'DOWNLOADED' | 'RECOGNIZING' | 'RECOGNIZED' | 'RECOGNIZE_FAILED' | 'DOWNLOAD_FAILED' | 'FILE_MISSING'
+
+/**
+ * 一项现在处在哪一步。fileExists：任务的 PDF 还在不在（存在且不是空的）。
+ * 识别失败且 PDF 不在了、又有下载地址时是 FILE_MISSING（要重新下载）；本机选的文件没有下载地址，只能删除记录，按识别失败处理。
+ */
+export function itemState(task: PdfImportTask | null, fileExists: boolean): ItemState {
+  if (task == null) return 'NOT_DOWNLOADED'
+  const status = task.status
+  if (status == 'downloading') return 'DOWNLOADING'
+  if (status == 'download_failed') return 'DOWNLOAD_FAILED'
+  if (status == 'failed' && !fileExists && task.sourceUrl.trim().length > 0) return 'FILE_MISSING'
+  if (status == 'pending' || status == 'ocr' || status == 'splitting' || status == 'importing') return 'RECOGNIZING'
+  if (status == 'ready' || status == 'done') return 'RECOGNIZED'
+  if (status == 'failed') return 'RECOGNIZE_FAILED'
+  return 'DOWNLOADED'
+}
+
+/** PDF 已经在这台设备上（之后识别的每一步都算已下载）；数「已下载 N/M」用 */
+export function isDownloaded(state: ItemState): boolean {
+  return state == 'DOWNLOADED' || state == 'RECOGNIZING' || state == 'RECOGNIZED' || state == 'RECOGNIZE_FAILED'
+}
+
+// ------------------------------ 目录列表里的标记与弹窗文字 ------------------------------
+
+/**
+ * 任务记录上「正在下载」这一步的说法（任务详情页用）：进度大于 0 是百分比；
+ * 还没进度时，已经开始收数据的是「正在下载…」，等着自动重试的是「等待下载」。
+ */
+export function downloadStepText(task: PdfImportTask): string {
+  if (task.progressCurrent > 0) return `正在下载 ${task.progressCurrent}%`
+  return task.stageLabel == DOWNLOAD_QUEUED_LABEL ? DOWNLOAD_QUEUED_LABEL : DOWNLOAD_RUNNING_LABEL
+}
+
+/** 目录里一项右侧怎么说下载进度：有百分比用百分比；已经开始收数据但算不出百分比的是「下载中…」；排队时（刚点下载、等着自动重试）是「等待下载」 */
+export function downloadBadgeText(percent: number, started: boolean): string {
+  if (percent > 0) return `下载中 ${percent}%`
+  return started ? '下载中…' : DOWNLOAD_QUEUED_LABEL
+}
+
+/** 一项右侧的标记。started：此刻已经开始收到数据 */
+export function itemMarkerText(state: ItemState, percent: number, started: boolean): string {
+  if (state == 'NOT_DOWNLOADED') return '下载'
+  if (state == 'DOWNLOADING') return downloadBadgeText(percent, started)
+  if (state == 'DOWNLOAD_FAILED') return DOWNLOAD_FAILED_LABEL
+  if (state == 'FILE_MISSING') return '需重新下载'
+  return '已下载'
+}
+
+/** 「大小 · 说明」，哪一项没有（空串）就不写 */
+function joinWithDot(size: string, status: string): string {
+  if (size.length == 0) return status
+  if (status.length == 0) return size
+  return `${size} · ${status}`
+}
+
+/**
+ * 一项的第二行：大小 · 这一步的说明。
+ * 目录没给大小（size 为 0）、但已经下载过的，用本机文件的大小 localBytes；
+ * 下载中按实时进度说，下载失败、识别失败写原因，其余和任务状态文案一致。
+ */
+export function itemDetailText(
+  item: RemoteCatalogItem,
+  state: ItemState,
+  task: PdfImportTask | null,
+  percent: number,
+  started: boolean,
+  localBytes: number
+): string {
+  let bytes = item.size
+  if (bytes <= 0 && task != null && state != 'NOT_DOWNLOADED' && state != 'DOWNLOADING') bytes = localBytes
+  let status = ''
+  if (state == 'DOWNLOADING') {
+    status = percent > 0 ? `正在下载… ${percent}%` : (started ? DOWNLOAD_RUNNING_LABEL : `${DOWNLOAD_QUEUED_LABEL}…`)
+  } else if (state == 'DOWNLOAD_FAILED' || state == 'RECOGNIZE_FAILED') {
+    status = task == null ? '' : task.error
+  } else if (task != null) {
+    status = taskStatusLabel(task)
+  }
+  return joinWithDot(displaySize(bytes), status)
+}
+
+/** 点一项时弹窗的标题 */
+export function itemDialogTitle(state: ItemState): string {
+  if (state == 'NOT_DOWNLOADED') return '下载教材'
+  if (state == 'DOWNLOADING') return '正在下载'
+  if (state == 'DOWNLOADED') return '已经下载过'
+  if (state == 'RECOGNIZING') return '正在识别'
+  if (state == 'RECOGNIZED') return '已经识别过'
+  if (state == 'RECOGNIZE_FAILED') return '识别没有完成'
+  if (state == 'DOWNLOAD_FAILED') return '下载没有完成'
+  return 'PDF 文件不在了'
+}
+
+/**
+ * 弹窗里的说明（与 Android、iOS 端同一套说法）：换行分开的几句话。
+ * 下载教材：后台下载、下载过就标记「已下载」、识别按页计费；其余各步说这一步在做什么、失败了是什么原因。
+ */
+export function itemDialogBody(state: ItemState, task: PdfImportTask | null, item: RemoteCatalogItem, percent: number): string {
+  const name = `《${item.name}》`
+  const size = displaySize(item.size)
+  if (state == 'NOT_DOWNLOADED') {
+    const head = size.length > 0 ? `${name} ${size}` : name
+    return `${head}\n下载在后台进行，完成后标记「已下载」，以后不用重复下载。\n「下载并识别」会在下载完自动识别整本文字，再拆成一篇篇课文（识别文字按页计费）。`
+  }
+  if (task == null) return ''
+  if (state == 'DOWNLOADING') {
+    return `${name} 正在后台下载（${percent}%），完成后会标记「已下载」。可以离开这个页面，也可以切到后台。`
+  }
+  if (state == 'DOWNLOADED') {
+    return `${name} 已经下载到这台设备，不用重复下载。\n接下来识别整本文字、拆成一篇篇课文（识别文字按页计费）。`
+  }
+  if (state == 'RECOGNIZING') return `${name} 正在识别课文，可以离开这个页面。`
+  if (state == 'RECOGNIZED') return `${name} ${taskStatusLabel(task)}。`
+  if (state == 'RECOGNIZE_FAILED') {
+    // 识别队列写进记录的原因自带「识别没有完成：」，这里不再套一遍
+    const reason = task.error.startsWith('识别没有完成：') ? task.error : `识别没有完成：${task.error}`
+    return `${name} ${reason}\n重试会用本机已经下载好的 PDF，不会重新下载。`
+  }
+  if (state == 'DOWNLOAD_FAILED') {
+    return `${name} 下载没有完成：${task.error}\n可以重试下载，或者删掉这条记录。`
+  }
+  return `${name} 的 PDF 不在这台设备上了（可能被系统清理了）。\n重新下载后会自动接着识别，不用重新找文件。`
 }

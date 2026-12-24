@@ -1,10 +1,13 @@
 <script lang="uts">
 import { ensureInitialized } from '@/services/storage.uts'
 import { resumePdfImportQueue } from '@/services/pdfImportQueue.uts'
+import { resumeCatalogDownloads } from '@/services/remoteCatalog.uts'
 
 export default {
   onLaunch: function () {
     ensureInitialized()
+    // 上次从网络目录下载到一半时进程被杀掉：目标文件已经完整的当作下载成功，其余自动重新下载
+    resumeCatalogDownloads()
   },
   onShow: function () {
     // 回到前台：上次没跑完的 PDF 识别任务接着跑

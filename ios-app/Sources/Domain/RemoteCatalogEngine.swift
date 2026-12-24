@@ -333,6 +333,18 @@ enum RemoteCatalogEngine {
         [.downloaded, .recognizing, .recognized, .recognizeFailed].contains(state)
     }
 
+    /// 识别失败的原因：有些原因本身已经写着「识别没有完成：」，标题就是这句话时把它去掉，免得重复两遍
+    static func recognizeFailureReason(_ error: String) -> String {
+        error.hasPrefix("识别没有完成：") ? String(error.dropFirst("识别没有完成：".count)) : error
+    }
+
+    /// 目录弹窗里对识别失败的完整说法：原因里没有「识别没有完成」时补上
+    static func recognizeFailureDetail(_ error: String) -> String {
+        let text = error.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("识别没有完成") { return text }
+        return "识别没有完成：" + (text.isEmpty ? "请再试一次。" : text)
+    }
+
     // MARK: - 目录列表的显示内容（纯逻辑，与 Android 端的 RemoteCatalogScreen 一致）
 
     /// 目录列表里一项的显示内容与可做的操作

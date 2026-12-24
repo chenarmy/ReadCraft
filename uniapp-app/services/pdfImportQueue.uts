@@ -21,11 +21,16 @@ import {
  * PDF 识别课文的任务队列：一次只跑一个任务（识别整本 → 分块拆课文），其余排队。
  * 任务和进度都存在本地存储里，离开页面任务继续，App 被系统杀掉后下次回到前台接着跑。
  * 规则与 Android 端的 PdfImportQueue 一致；这里没有系统级后台，只保证 App 在前台时继续。
+ * 队列只认 pending / ocr / splitting：从网络目录下载的任务在下载完、标记「已下载」之后才排进来（见 services/remoteCatalog.uts）。
  */
 
 /** 识别服务一次最多能处理的 PDF 大小 */
 const MAX_PDF_BYTES = 100 * 1024 * 1024
 const KEY_HINT = '请先在「家长中心」里填好识别服务的 API Key，再重新识别。'
+/** 从网络目录下载的 PDF 已经在本机：没填 Key 时这么说（与 Android、iOS 文案一致） */
+const KEY_HINT_DOWNLOADED = '请先在「家长中心」里填好识别服务的 API Key，再点「重试识别」。PDF 已经下载好了，不用重新下载。'
+/** 「识别课文」时没填 Key：记录不动，提示去家长中心 */
+const START_KEY_HINT = '请先在「家长中心」里填好识别服务的 API Key，再开始识别。PDF 已经下载好了，不用重新下载。'
 
 type QueueListener = {
   id: number
@@ -64,6 +69,84 @@ function notifyChanged(): void {
   }
 }
 
+/** 任务记录有变化时通知订阅的页面；下载这一步（services/remoteCatalog.uts）改了任务也走这里 */
+export function notifyPdfImportChanged(): void {
+  notifyChanged()
+}
+
+// ------------------------------ 存回本地 ------------------------------
+
+/**
+ * 按存储里最新的任务改几项再存回去，并通知订阅的页面；任务已经被删掉时什么都不做。
+ * 下载的进度和结果也用它写，所以对外公开。
+ */
+export function updatePdfImportTask(taskId: string, mutator: (task: PdfImportTask) => PdfImportTask): void {
+  const list = loadPdfImportTasks()
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id == taskId) {
+      const next = mutator(list[i])
+      next.updatedAt = Date.now()
+      list[i] = next
+      savePdfImportTasks(list)
+      notifyChanged()
+      return
+    }
+  }
+}
+
+function fail(taskId: string, message: string): void {
+  updatePdfImportTask(taskId, (t: PdfImportTask): PdfImportTask => {
+    const next = copyPdfImportTask(t)
+    next.status = 'failed'
+    next.error = message
+    next.stageLabel = '识别失败'
+    return next
+  })
+}
+
+// ------------------------------ 用户点「识别课文」「重试识别」 ------------------------------
+
+/**
+ * 「识别课文」：已经下载好的任务（downloaded）交给识别队列。
+ * 没填 API Key 时不改状态（PDF 一直在，填好了随时能开始），返回给家长看的提示；已经开始时返回空串。
+ */
+export function startPdfRecognition(taskId: string): string {
+  const task = getPdfImportTaskById(taskId)
+  if (task == null) return '这条任务已经不在了。'
+  if (task.status != 'downloaded') return ''
+  if (loadSettings().deepseek.apiKey.trim().length == 0) return START_KEY_HINT
+  updatePdfImportTask(task.id, (t: PdfImportTask): PdfImportTask => {
+    const next = copyPdfImportTask(t)
+    next.status = 'pending'
+    next.stageLabel = '等待识别'
+    next.error = ''
+    return next
+  })
+  kickPdfImportQueue()
+  return ''
+}
+
+/**
+ * 「重试识别」（详情页的「再试一次」）：复用本机的 PDF，不重新下载。
+ * 已经识别过文字的从拆课文接着做，否则重新识别整本。任务不在了、或者已经不是失败状态时什么都不做。
+ */
+export function retryPdfRecognition(taskId: string): void {
+  const task = getPdfImportTaskById(taskId)
+  if (task == null || task.status != 'failed') return
+  updatePdfImportTask(task.id, (t: PdfImportTask): PdfImportTask => {
+    const next = copyPdfImportTask(t)
+    const hasPages = next.pages.length > 0
+    next.status = hasPages ? 'splitting' : 'pending'
+    next.stageLabel = hasPages ? '正在拆分课文…' : '等待识别'
+    next.error = ''
+    next.lessons = []
+    next.progressCurrent = 0
+    next.progressTotal = 0
+    return next
+  })
+  kickPdfImportQueue()
+}
+
 // ------------------------------ 队列 ------------------------------
 
 /** 有待处理的任务就开始跑；已经在跑时只等当前任务结束后接着看下一个 */
@@ -84,7 +167,7 @@ export function resumePdfImportQueue(): void {
     const task = tasks[i]
     const isActive = running && activeTaskId == task.id
     if (task.status == 'ocr' && !isActive) {
-      updateTask(task.id, (t: PdfImportTask): PdfImportTask => {
+      updatePdfImportTask(task.id, (t: PdfImportTask): PdfImportTask => {
         const next = copyPdfImportTask(t)
         next.status = 'pending'
         next.stageLabel = '等待识别'
@@ -98,6 +181,7 @@ export function resumePdfImportQueue(): void {
   kickPdfImportQueue()
 }
 
+/** 下一个要跑的任务：只认排队、识别文字、拆分阶段；下载中的任务不在这里取 */
 function nextTask(): PdfImportTask | null {
   const tasks = loadPdfImportTasks()
   for (let i = 0; i < tasks.length; i++) {
@@ -135,7 +219,7 @@ function runTask(taskId: string): Promise<void> {
   if (task == null) return Promise.resolve()
   const settings = loadSettings()
   if (settings.deepseek.apiKey.trim().length == 0) {
-    return Promise.reject(new Error(KEY_HINT))
+    return Promise.reject(new Error(task.sourceUrl.trim().length > 0 ? KEY_HINT_DOWNLOADED : KEY_HINT))
   }
   return checkPdfFile(task).then((problem: string): Promise<Array<string>> => {
     if (problem.length > 0) {
@@ -150,7 +234,12 @@ function runTask(taskId: string): Promise<void> {
 /** 开始之前先确认文件还在、没有超过识别服务的上限；没问题返回空串，否则返回给家长看的原因 */
 function checkPdfFile(task: PdfImportTask): Promise<string> {
   return fileSize(task.filePath).then((bytes: number): string => {
-    if (bytes <= 0) return 'PDF 文件不在了，请重新选择一次。'
+    if (bytes <= 0) {
+      // 从网络目录下载的 PDF 已经在本机：文件不在了可以重新下载，下完接着识别；本机选的文件没有下载地址，只能重新选
+      return task.sourceUrl.trim().length > 0
+        ? 'PDF 文件不在了（可能被系统清理了）。重新下载后可以接着识别，不用再识别整本文字。'
+        : 'PDF 文件不在了，请重新选择一次。'
+    }
     if (bytes > MAX_PDF_BYTES) return 'PDF 超过 100 MB，识别服务一次处理不了。请先把它拆成几份再导入。'
     return ''
   })
@@ -161,7 +250,7 @@ function recognizeIfNeeded(task: PdfImportTask, settings: AppSettings): Promise<
   if (task.pages.length > 0) {
     return Promise.resolve(task.pages)
   }
-  updateTask(task.id, (t: PdfImportTask): PdfImportTask => {
+  updatePdfImportTask(task.id, (t: PdfImportTask): PdfImportTask => {
     const next = copyPdfImportTask(t)
     next.status = 'ocr'
     next.stageLabel = '正在识别文字…'
@@ -180,7 +269,7 @@ function recognizeIfNeeded(task: PdfImportTask, settings: AppSettings): Promise<
       return Promise.reject(new Error('没有从 PDF 里识别到文字，可能是扫描件太模糊，或者这份文件不是教材。'))
     }
     // 文字先存下来：后面拆分失败时重试不用再识别一遍整本
-    updateTask(task.id, (t: PdfImportTask): PdfImportTask => {
+    updatePdfImportTask(task.id, (t: PdfImportTask): PdfImportTask => {
       const next = copyPdfImportTask(t)
       next.pages = pages
       next.pageCount = pages.length
@@ -193,7 +282,7 @@ function recognizeIfNeeded(task: PdfImportTask, settings: AppSettings): Promise<
 /** 按 10 页一块交给文字模型拆课文，再把各块的结果合并 */
 function splitIntoLessons(task: PdfImportTask, settings: AppSettings, pages: Array<string>): Promise<void> {
   const ranges = chunkRanges(pages.length)
-  updateTask(task.id, (t: PdfImportTask): PdfImportTask => {
+  updatePdfImportTask(task.id, (t: PdfImportTask): PdfImportTask => {
     const next = copyPdfImportTask(t)
     next.status = 'splitting'
     next.stageLabel = '正在拆分课文…'
@@ -207,7 +296,7 @@ function splitIntoLessons(task: PdfImportTask, settings: AppSettings, pages: Arr
   let chain: Promise<void> = Promise.resolve()
   ranges.forEach((range: ChunkRange, index: number) => {
     chain = chain.then((): Promise<string> => {
-      updateTask(task.id, (t: PdfImportTask): PdfImportTask => {
+      updatePdfImportTask(task.id, (t: PdfImportTask): PdfImportTask => {
         const next = copyPdfImportTask(t)
         next.progressCurrent = index + 1
         next.stageLabel = `正在拆分课文 ${index + 1}/${ranges.length}`
@@ -227,7 +316,7 @@ function splitIntoLessons(task: PdfImportTask, settings: AppSettings, pages: Arr
     if (merged.length == 0) {
       return Promise.reject(new Error('没有找到课文。请确认这是语文教材，或者点「再试一次」。'))
     }
-    updateTask(task.id, (t: PdfImportTask): PdfImportTask => {
+    updatePdfImportTask(task.id, (t: PdfImportTask): PdfImportTask => {
       const next = copyPdfImportTask(t)
       next.lessons = merged
       next.status = 'ready'
@@ -238,31 +327,4 @@ function splitIntoLessons(task: PdfImportTask, settings: AppSettings, pages: Arr
     })
     return Promise.resolve()
   })
-}
-
-// ------------------------------ 存回本地 ------------------------------
-
-function fail(taskId: string, message: string): void {
-  updateTask(taskId, (t: PdfImportTask): PdfImportTask => {
-    const next = copyPdfImportTask(t)
-    next.status = 'failed'
-    next.error = message
-    next.stageLabel = '识别失败'
-    return next
-  })
-}
-
-/** 按存储里最新的任务改几项再存回去，并通知订阅的页面；任务已经被删掉时什么都不做 */
-function updateTask(taskId: string, mutator: (task: PdfImportTask) => PdfImportTask): void {
-  const list = loadPdfImportTasks()
-  for (let i = 0; i < list.length; i++) {
-    if (list[i].id == taskId) {
-      const next = mutator(list[i])
-      next.updatedAt = Date.now()
-      list[i] = next
-      savePdfImportTasks(list)
-      notifyChanged()
-      return
-    }
-  }
 }

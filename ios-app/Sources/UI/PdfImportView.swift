@@ -217,7 +217,8 @@ struct PdfImportView: View {
             Text("识别没有完成")
                 .font(.system(size: 17, weight: .bold))
                 .foregroundColor(Arco.primary)
-            Text(task.error.isEmpty ? "请再试一次，或者换一份 PDF。" : task.error)
+            // 标题已经是「识别没有完成」，原因里自带的这一句去掉
+            Text(RemoteCatalogEngine.recognizeFailureReason(task.error).isEmpty ? "请再试一次，或者换一份 PDF。" : RemoteCatalogEngine.recognizeFailureReason(task.error))
                 .font(.system(size: 14))
                 .lineSpacing(6)
                 .foregroundColor(Arco.textPrimary)
