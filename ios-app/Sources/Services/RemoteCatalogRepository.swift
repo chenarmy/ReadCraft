@@ -107,6 +107,7 @@ final class RemoteCatalogRepository: @unchecked Sendable {
      * 目录里已知大小超过 100 MB 的当场拒绝，不建记录。
      */
     @MainActor
+    @discardableResult
     func startDownload(item: RemoteCatalogItem, startAfterDownload: Bool, store: LocalStore) throws -> PdfImportTask {
         let address = item.url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.downloadUrl(from: address) != nil else {
@@ -122,7 +123,7 @@ final class RemoteCatalogRepository: @unchecked Sendable {
                 return try redownload(record: existing, store: store, startAfterDownload: startAfterDownload || existing.startAfterDownload)
             case .downloading:
                 // 正在下载：不重复建；内存里已经没有这项下载的（比如被系统结束后刚恢复）就补上
-                Self.launch(task: existing)
+                Self.launch(existing)
                 return existing
             default:
                 // 已经在这台设备上：不再下载
