@@ -289,15 +289,20 @@ check "后台下载完成后标记已下载" "已下载 3/5"
 # 下载失败的重试：地址已经不存在，重试后还是失败，行上显示原因
 tap_text "英语三年级上册.pdf" 1 2 && { tap_text "重试下载" 1 3; shot 20m-remote-catalog-retry-failed 2; check "重试失败后仍是下载失败" "下载失败"; }
 kill "$FIXTURES_PID" 2>/dev/null
+# 网络目录是从「添加篇目」进来的：先「返回」退到目录列表，再按两次返回回到「今日」
 tap_text "返回" 1 1
 adb shell input keyevent 4
 sleep 1
+adb shell input keyevent 4
+sleep 2
 tab_today
+wait_text "我的篇目" 8
+check "离开网络目录后回到今日" "我的篇目"
 
 # 朗读页左右滑动翻页：三段的《火烧云》左滑到第 2 段，再右滑回第 1 段
-tap_text "《火烧云》·萧红" 1 3
+tap_text_scroll "《火烧云》·萧红" 1 5
 shot 20n-practice-swipe-page1 2
-check "逐字对照：打开前在第 1 段" "第 1 / 3 段"
+check "打开时在第 1 段" "第 1 / 3 段"
 adb shell input swipe 900 1100 180 1100 250
 sleep 2
 shot 20o-practice-swipe-page2 1
@@ -336,7 +341,7 @@ tab_today
 shot 20q-today-before-batch 2
 tap_text "批量" 1 2
 shot 20r-today-select-mode 1
-tap_text "《静夜思》·李白" -1 1
+tap_text_scroll "《静夜思》·李白" -1 1
 shot 20s-today-select-one 1
 check "选了一篇" "已选 1 篇"
 tap_text "全选" 1 1
