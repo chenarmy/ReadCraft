@@ -266,6 +266,48 @@ fun PdfImportScreen(
                 }
             }
 
+            // 课文清单的选择：全选 / 全不选（已经导入的篇目不在范围内，也不改它们）
+            if (task.lessons.isNotEmpty() && task.status == "ready") {
+                val selectable = task.lessons.filter { it.importedArticleId.isBlank() }
+                val allSelected = selectable.isNotEmpty() && selectable.all { it.selected }
+                val anySelected = selectable.any { it.selected }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Text(
+                        "全选",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (allSelected) ArcoColors.TextMuted else ArcoColors.Primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = !allSelected) {
+                                repo.updatePdfImportTask(task.id) { t ->
+                                    t.copy(lessons = t.lessons.map { if (it.importedArticleId.isBlank()) it.copy(selected = true) else it })
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "全不选",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (anySelected) ArcoColors.Primary else ArcoColors.TextMuted,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = anySelected) {
+                                repo.updatePdfImportTask(task.id) { t ->
+                                    t.copy(lessons = t.lessons.map { if (it.importedArticleId.isBlank()) it.copy(selected = false) else it })
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                    )
+                }
+            }
+
             // 课文清单
             if (task.lessons.isNotEmpty()) {
                 task.lessons.forEach { lesson ->

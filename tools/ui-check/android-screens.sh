@@ -250,6 +250,13 @@ shot 20-today-with-errors 2
 tap_text "添加" 1 2
 tap_text "语文一年级上册.pdf" 1 3
 shot 20b-pdf-import-ready 2
+check "课文清单初始选中 2 篇" "导入选中的 2 篇"
+tap_text "全选" 1 2
+shot 20b2-pdf-import-select-all 1
+check "课文清单全选" "导入选中的 3 篇"
+tap_text "全不选" 1 2
+shot 20b3-pdf-import-select-none 1
+check "课文清单全不选" "导入选中的 0 篇"
 tap_text "返回" 1 2
 tap_text "数学练习册.pdf" 1 2
 shot 20c-pdf-import-failed 2

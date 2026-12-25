@@ -79,6 +79,9 @@ struct PdfImportView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     statusCard(task)
+                    if task.status == "ready" && !task.lessons.isEmpty {
+                        selectAllBar(task)
+                    }
                     // 按位置标识每一行：即使从其他端的备份恢复了 id 重复的课文，列表也不会乱
                     ForEach(Array(task.lessons.enumerated()), id: \.offset) { _, lesson in
                         lessonCard(task: task, lesson: lesson)
@@ -346,6 +349,37 @@ struct PdfImportView: View {
     }
 
     // MARK: 课文清单
+
+    /// 课文清单上方的全选 / 全不选：只在任务已经拆出课文、还没导入（ready）时显示。
+    /// 只作用于还没导入的篇目，已经导入的篇目不在范围内，也不改它们
+    private func selectAllBar(_ task: PdfImportTask) -> some View {
+        let selectable = task.lessons.filter { $0.importedArticleId.isEmpty }
+        let allSelected = !selectable.isEmpty && selectable.allSatisfy { $0.selected }
+        let anySelected = selectable.contains { $0.selected }
+        return HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            RcTextButton(
+                title: "全选",
+                color: allSelected ? Arco.textMuted : Arco.primary,
+                action: { setAllSelected(task, true) }
+            )
+            .disabled(allSelected)
+            RcTextButton(
+                title: "全不选",
+                color: anySelected ? Arco.primary : Arco.textMuted,
+                action: { setAllSelected(task, false) }
+            )
+            .disabled(!anySelected)
+        }
+    }
+
+    private func setAllSelected(_ task: PdfImportTask, _ selected: Bool) {
+        store.updatePdfImportTask(task.id) { t in
+            for i in t.lessons.indices where t.lessons[i].importedArticleId.isEmpty {
+                t.lessons[i].selected = selected
+            }
+        }
+    }
 
     private func lessonCard(task: PdfImportTask, lesson: PdfImportLesson) -> some View {
         let imported = !lesson.importedArticleId.isEmpty

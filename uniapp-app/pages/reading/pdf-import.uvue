@@ -111,6 +111,22 @@
             </template>
           </view>
 
+          <!-- 全选 / 全不选：只在已经拆出课文、可以勾选时显示 -->
+          <view v-if="status == 'ready' && lessons.length > 0" class="select-bar">
+            <view
+              class="select-btn"
+              @click="selectAllLessons"
+            >
+              <text class="select-btn-text" :class="allLessonsSelected ? 'select-btn-text-disabled' : ''">全选</text>
+            </view>
+            <view
+              class="select-btn select-btn-right"
+              @click="selectNoLessons"
+            >
+              <text class="select-btn-text" :class="anyLessonSelected ? '' : 'select-btn-text-disabled'">全不选</text>
+            </view>
+          </view>
+
           <!-- 课文清单：勾选框 + 标题 + 作者 / 页码 / 字数，点标题展开正文 -->
           <view
             v-for="lesson in lessons"
@@ -332,6 +348,33 @@ const selectedTotal = computed((): number => {
   return t == null ? 0 : selectedCount(t)
 })
 
+/** 还没导入的篇目（全选 / 全不选的范围；已经导入的不改） */
+const selectableLessons = computed((): Array<PdfImportLesson> => {
+  const list = lessons.value
+  const out: Array<PdfImportLesson> = []
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].importedArticleId.length == 0) out.push(list[i])
+  }
+  return out
+})
+
+const allLessonsSelected = computed((): boolean => {
+  const list = selectableLessons.value
+  if (list.length == 0) return false
+  for (let i = 0; i < list.length; i++) {
+    if (!list[i].selected) return false
+  }
+  return true
+})
+
+const anyLessonSelected = computed((): boolean => {
+  const list = selectableLessons.value
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].selected) return true
+  }
+  return false
+})
+
 function isChecked(lesson: PdfImportLesson): boolean {
   return lesson.selected || lesson.importedArticleId.length > 0
 }
@@ -404,6 +447,34 @@ function toggleLesson(lesson: PdfImportLesson): void {
   if (current == null || processing.value || lesson.importedArticleId.length > 0) return
   const next = copyPdfImportTask(current)
   next.lessons = withLessonSelected(current.lessons, lesson.id, !lesson.selected)
+  upsertPdfImportTask(next)
+  refresh()
+}
+
+/** 全选：只勾上还没导入的篇目；已经导入的保持原样 */
+function selectAllLessons(): void {
+  const current = task.value
+  if (current == null || current.status != 'ready' || allLessonsSelected.value) return
+  const next = copyPdfImportTask(current)
+  for (let i = 0; i < next.lessons.length; i++) {
+    if (next.lessons[i].importedArticleId.length == 0) {
+      next.lessons[i].selected = true
+    }
+  }
+  upsertPdfImportTask(next)
+  refresh()
+}
+
+/** 全不选：只取消还没导入的篇目；已经导入的保持原样 */
+function selectNoLessons(): void {
+  const current = task.value
+  if (current == null || current.status != 'ready' || !anyLessonSelected.value) return
+  const next = copyPdfImportTask(current)
+  for (let i = 0; i < next.lessons.length; i++) {
+    if (next.lessons[i].importedArticleId.length == 0) {
+      next.lessons[i].selected = false
+    }
+  }
   upsertPdfImportTask(next)
   refresh()
 }
@@ -649,6 +720,36 @@ onUnload(() => {
 }
 .progress-slide {
   width: 30%;
+}
+
+/* 课文清单上方：全选 / 全不选 */
+.select-bar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  padding-left: 4px;
+  padding-right: 4px;
+  margin-bottom: 4px;
+}
+.select-btn {
+  padding-left: 12px;
+  padding-right: 12px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  min-height: 44px;
+  justify-content: center;
+}
+.select-btn-right {
+  margin-left: 4px;
+}
+.select-btn-text {
+  font-size: 14px;
+  font-weight: 600;
+  color: #E2551B;
+  line-height: 1.3;
+}
+.select-btn-text-disabled {
+  color: #7D7368;
 }
 
 /* 课文清单 */
