@@ -639,6 +639,8 @@ struct ArticleCaptureView: View {
     @State private var showDocPicker: Bool = false
     @State private var pickedPhotoItem: PhotosPickerItem? = nil
     @State private var lastRawImage: UIImage? = nil
+    /// 相机拍完还没弹出的照片：等相机弹层完全收起后再显示框选页，避免两个弹层抢着弹出（框选页会空白或被一起收掉）
+    @State private var pendingCameraImage: UIImage? = nil
     @State private var cropImage: UIImage? = nil
     @State private var showCropper: Bool = false
 
@@ -749,11 +751,18 @@ struct ArticleCaptureView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showCamera) {
-                CameraPickerView(sourceType: .camera) { img in
+            .sheet(isPresented: $showCamera, onDismiss: {
+                // 相机弹层完全收起后再显示框选页：同一次更新里又关 sheet 又开 fullScreenCover，框选页会空白或被一起收掉
+                guard let img = pendingCameraImage else { return }
+                pendingCameraImage = nil
+                DispatchQueue.main.async {
                     lastRawImage = img
                     cropImage = img
                     showCropper = true
+                }
+            }) {
+                CameraPickerView(sourceType: .camera) { img in
+                    pendingCameraImage = img
                 }
             }
             .sheet(isPresented: $showDocPicker) {
