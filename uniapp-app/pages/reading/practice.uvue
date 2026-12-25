@@ -12,188 +12,224 @@
       </template>
     </AppNavBar>
 
-    <scroll-view class="scroll-area" direction="vertical">
-      <view class="body">
-        <!-- ======================= 背诵态 ======================= -->
-        <template v-if="mode == 'read'">
-          <view v-if="pagePending.length > 0" class="pending-bar" @click="switchToResult()">
-            <text class="pending-text">这一段还有 {{ pagePending.length }} 句没读准</text>
-            <text class="pending-link">去练一句</text>
-            <ArcoIcon name="chevron-right" tone="amber" :size="18" />
-          </view>
-
-          <view class="paper">
-            <!-- 诗按行居中，像课本；长句散文靠左。遮住的部分是浅色的填空线 -->
-            <text
-              class="paper-text"
-              :class="isPaperVerse ? 'paper-center' : ''"
-              :style="{ fontSize: fontSize + 'px', lineHeight: (fontSize * 1.8) + 'px' }"
-            >
-              <text
-                v-for="(run, i) in paperRuns"
-                :key="i"
-                :class="run.blank ? 'blank-run' : ''"
-              >{{ run.text }}</text>
-            </text>
-            <view v-if="maskMode != 0" class="peek-row">
-              <view
-                class="peek-btn"
-                @touchstart="isPeeking = true"
-                @touchend="isPeeking = false"
-                @touchcancel="isPeeking = false"
-              >
-                <ArcoIcon name="eye" tone="accent" :size="16" />
-                <text class="peek-text">按住偷看原文</text>
+    <!-- ======================= 背诵态：每段一页，左右滑动翻页 ======================= -->
+    <template v-if="mode == 'read'">
+      <swiper
+        class="pager"
+        :current="readingPage - 1"
+        :duration="250"
+        :circular="false"
+        :autoplay="false"
+        :disable-touch="isPagerLocked || pageViews.length <= 1"
+        @change="onSwiperChange"
+      >
+        <swiper-item v-for="pv in pageViews" :key="pv.block.pageIndex" class="pager-item">
+          <scroll-view class="page-scroll" direction="vertical">
+            <view class="body">
+              <view v-if="pv.pending.length > 0" class="pending-bar" @click="switchToResult(pv.pageNumber)">
+                <text class="pending-text">这一段还有 {{ pv.pending.length }} 句没读准</text>
+                <text class="pending-link">去练一句</text>
+                <ArcoIcon name="chevron-right" tone="amber" :size="18" />
               </view>
-            </view>
-          </view>
 
-          <SegmentSwitcher
-            v-if="articlePages.length > 1"
-            :current="readingPage"
-            :total="articlePages.length"
-            :progress="segmentProgressList"
-            @change="onReadingPageChange"
-          />
-        </template>
-
-        <!-- ======================= 结果态 ======================= -->
-        <template v-else>
-          <SegmentSwitcher
-            v-if="articlePages.length > 1"
-            :current="readingPage"
-            :total="articlePages.length"
-            :progress="segmentProgressList"
-            @change="onReadingPageChange"
-          />
-
-          <view class="verdict" :class="currentVerdict.passed ? 'verdict-pass' : 'verdict-fail'">
-            <view class="verdict-row">
-              <view class="verdict-text-col">
-                <text class="verdict-title">{{ currentVerdict.title }}</text>
-                <text class="verdict-sub">{{ currentVerdict.subtitle }}</text>
-              </view>
-              <view v-if="latestDiff != null" class="ring" :class="ringClass">
-                <view class="ring-inner">
-                  <text class="ring-text">{{ latestAccuracy }}%</text>
-                </view>
-              </view>
-            </view>
-            <template v-if="latestDiff != null">
-              <text class="verdict-stats">{{ latestOk }} 个字读对</text>
-              <text v-if="verdictParts.length > 0" class="verdict-parts">{{ verdictParts }}</text>
-            </template>
-          </view>
-
-          <view class="err-head">
-            <text class="err-title">读错的地方</text>
-            <text class="err-hint">{{ errHint }}</text>
-          </view>
-
-          <view
-            v-for="err in sortedPageErrors"
-            :key="err.sentenceIndex"
-            class="err-card"
-            :class="errCardClass(err)"
-          >
-            <view class="err-top">
-              <view class="tag" :class="errTagClass(err)">
-                <text class="tag-text" :class="errTagTextClass(err)">{{ errTag(err) }}</text>
-              </view>
-              <text class="err-no">第 {{ sentenceNoOf(err) }} 句</text>
-              <view class="err-top-space" />
-              <view v-if="err.resolved" class="retest-btn" @click="retestError(err)">
-                <text class="retest-text">再测</text>
-              </view>
-            </view>
-
-            <text v-if="err.resolved" class="sent">{{ err.text }}</text>
-            <text v-else class="sent">
-              <text
-                v-for="(seg, i) in highlightSegmentsOf(err)"
-                :key="i"
-                :class="seg.hit ? 'hl' : ''"
-              >{{ seg.text }}</text>
-            </text>
-
-            <template v-if="isFailedError(err)">
-              <text class="spoken-text">你读的是：{{ err.lastRecognizedText }}</text>
-              <view v-if="err.lastAudioPath.length > 0" class="listen-link" @click.stop="toggleReplay(err.lastAudioPath)">
-                <text class="listen-link-text">{{ playingAudioPath == err.lastAudioPath ? '停止回听' : '回听' }}</text>
-              </view>
-            </template>
-
-            <text v-if="err.resolved" class="resolved-text">✓ 这句已经读准了</text>
-            <template v-else>
-              <view class="err-actions">
-                <view class="err-btn err-btn-outline" @click.stop="toggleSpeakSentence(err)">
-                  <ArcoIcon :name="isPlayingKey(sentKey(err)) ? 'stop' : 'volume'" tone="ink" :size="16" />
-                  <text class="err-btn-outline-text">{{ isPlayingKey(sentKey(err)) ? '停止' : '听这句' }}</text>
-                </view>
-                <view
-                  class="err-btn err-btn-primary err-btn-grow"
-                  :class="recSentenceIndex == err.sentenceIndex ? 'err-btn-recording' : ''"
-                  @click.stop="toggleSentenceRecord(err)"
+              <view class="paper">
+                <!-- 诗按行居中，像课本；长句散文靠左。遮住的部分是浅色的填空线 -->
+                <text
+                  class="paper-text"
+                  :class="pv.isVerse ? 'paper-center' : ''"
+                  :style="{ fontSize: fontSize + 'px', lineHeight: (fontSize * 1.8) + 'px' }"
                 >
-                  <ArcoIcon :name="recSentenceIndex == err.sentenceIndex ? 'stop' : 'mic'" tone="white" :size="16" />
-                  <text class="err-btn-primary-text">{{ recordLabel(err) }}</text>
-                </view>
-              </view>
-              <view class="mark-row" @click.stop="markResolved(err.sentenceIndex)">
-                <text class="mark-text">我读对了</text>
-              </view>
-            </template>
-          </view>
-
-          <view v-if="hasSession && latestDiff != null" class="details-card">
-            <view class="details-head" @click="detailsExpanded = !detailsExpanded">
-              <text class="details-title">逐字对照</text>
-              <text class="details-toggle">{{ detailsExpanded ? '收起' : '展开' }}</text>
-              <view class="details-chevron" :class="detailsExpanded ? 'chevron-up' : ''">
-                <ArcoIcon name="chevron-down" tone="accent" :size="20" />
-              </view>
-            </view>
-            <template v-if="detailsExpanded">
-              <!-- 图例一行放不下时自动折行，最后一项「蓝=多读」不会被屏边裁掉 -->
-              <view class="legend-row">
-                <text class="legend-ok">绿=读对</text>
-                <text class="legend-hl">黄底=要注意</text>
-                <text class="legend-miss">红删除线=漏读</text>
-                <text class="legend-sub">橙=读错</text>
-                <text class="legend-extra">蓝=多读</text>
-              </view>
-              <!-- 一个 text 里按顺序输出片段：标点、空格、换行原样保留，换行由 text 组件显示 -->
-              <view class="diff-flow">
-                <text class="diff-text">
                   <text
-                    v-for="(run, i) in latestDiffRuns"
+                    v-for="(run, i) in pv.paperRuns"
                     :key="i"
-                    :class="runClass(run)"
+                    :class="run.blank ? 'blank-run' : ''"
                   >{{ run.text }}</text>
                 </text>
-              </view>
-              <text class="details-label">识别出的文字（可以修改后重新比对）</text>
-              <textarea class="details-textarea" v-model="editableTranscript" />
-              <view class="details-actions">
-                <view class="err-btn err-btn-outline" @click="recalculateFromEditedTranscript">
-                  <text class="err-btn-outline-text">重新比对</text>
+                <view v-if="maskMode != 0" class="peek-row">
+                  <view
+                    class="peek-btn"
+                    @touchstart="isPeeking = true"
+                    @touchend="isPeeking = false"
+                    @touchcancel="isPeeking = false"
+                  >
+                    <ArcoIcon name="eye" tone="accent" :size="16" />
+                    <text class="peek-text">按住偷看原文</text>
+                  </view>
                 </view>
-                <view class="err-btn err-btn-soft" @click="triggerAiFeedback">
-                  <ArcoIcon name="sparkles" tone="accent" :size="16" />
-                  <text class="err-btn-soft-text">{{ isAiLoading ? '点评中…' : 'AI 点评' }}</text>
-                </view>
               </view>
-              <view v-if="aiFeedback.length > 0" class="ai-box">
-                <text class="ai-box-title">AI 点评</text>
-                <text class="ai-box-body">{{ aiFeedback }}</text>
-              </view>
-            </template>
-          </view>
-        </template>
+              <view class="body-bottom" />
+            </view>
+          </scroll-view>
+        </swiper-item>
+      </swiper>
 
-        <view class="body-bottom" />
+      <!-- 段切换条固定在翻页区下方、操作栏上方，不随内容滑走 -->
+      <view v-if="articlePages.length > 1" class="switcher-bar">
+        <SegmentSwitcher
+          :current="readingPage"
+          :total="articlePages.length"
+          :progress="segmentProgressList"
+          @change="onReadingPageChange"
+        />
       </view>
-    </scroll-view>
+    </template>
+
+    <!-- ======================= 结果态：每段一页，左右滑动翻页 ======================= -->
+    <template v-else>
+      <!-- 段切换条固定在翻页区上方，不随内容滑走 -->
+      <view v-if="articlePages.length > 1" class="switcher-bar">
+        <SegmentSwitcher
+          :current="readingPage"
+          :total="articlePages.length"
+          :progress="segmentProgressList"
+          @change="onReadingPageChange"
+        />
+      </view>
+
+      <swiper
+        class="pager"
+        :current="readingPage - 1"
+        :duration="250"
+        :circular="false"
+        :autoplay="false"
+        :disable-touch="isPagerLocked || pageViews.length <= 1"
+        @change="onSwiperChange"
+      >
+        <swiper-item v-for="pv in pageViews" :key="pv.block.pageIndex" class="pager-item">
+          <scroll-view class="page-scroll" direction="vertical">
+            <view class="body">
+              <view class="verdict" :class="pv.verdict.passed ? 'verdict-pass' : 'verdict-fail'">
+                <view class="verdict-row">
+                  <view class="verdict-text-col">
+                    <text class="verdict-title">{{ pv.verdict.title }}</text>
+                    <text class="verdict-sub">{{ pv.verdict.subtitle }}</text>
+                  </view>
+                  <view v-if="pv.latestDiff != null" class="ring" :class="pv.ringClass">
+                    <view class="ring-inner">
+                      <text class="ring-text">{{ pv.accuracy }}%</text>
+                    </view>
+                  </view>
+                </view>
+                <template v-if="pv.latestDiff != null">
+                  <text class="verdict-stats">{{ pv.ok }} 个字读对</text>
+                  <text v-if="pv.verdictParts.length > 0" class="verdict-parts">{{ pv.verdictParts }}</text>
+                </template>
+              </view>
+
+              <view class="err-head">
+                <text class="err-title">读错的地方</text>
+                <text class="err-hint">{{ pv.errHint }}</text>
+              </view>
+
+              <view
+                v-for="err in pv.sortedErrors"
+                :key="err.sentenceIndex"
+                class="err-card"
+                :class="errCardClass(err)"
+              >
+                <view class="err-top">
+                  <view class="tag" :class="errTagClass(err)">
+                    <text class="tag-text" :class="errTagTextClass(err)">{{ errTag(err) }}</text>
+                  </view>
+                  <text class="err-no">第 {{ sentenceNoOf(err, pv.block.sentenceStartIndex) }} 句</text>
+                  <view class="err-top-space" />
+                  <view v-if="err.resolved" class="retest-btn" @click="retestError(err)">
+                    <text class="retest-text">再测</text>
+                  </view>
+                </view>
+
+                <text v-if="err.resolved" class="sent">{{ err.text }}</text>
+                <text v-else class="sent">
+                  <text
+                    v-for="(seg, i) in highlightSegmentsOf(err)"
+                    :key="i"
+                    :class="seg.hit ? 'hl' : ''"
+                  >{{ seg.text }}</text>
+                </text>
+
+                <template v-if="isFailedError(err)">
+                  <text class="spoken-text">你读的是：{{ err.lastRecognizedText }}</text>
+                  <view v-if="err.lastAudioPath.length > 0" class="listen-link" @click.stop="toggleReplay(err.lastAudioPath)">
+                    <text class="listen-link-text">{{ playingAudioPath == err.lastAudioPath ? '停止回听' : '回听' }}</text>
+                  </view>
+                </template>
+
+                <text v-if="err.resolved" class="resolved-text">✓ 这句已经读准了</text>
+                <template v-else>
+                  <view class="err-actions">
+                    <view class="err-btn err-btn-outline" @click.stop="toggleSpeakSentence(err)">
+                      <ArcoIcon :name="isPlayingKey(sentKey(err)) ? 'stop' : 'volume'" tone="ink" :size="16" />
+                      <text class="err-btn-outline-text">{{ isPlayingKey(sentKey(err)) ? '停止' : '听这句' }}</text>
+                    </view>
+                    <view
+                      class="err-btn err-btn-primary err-btn-grow"
+                      :class="recSentenceIndex == err.sentenceIndex ? 'err-btn-recording' : ''"
+                      @click.stop="toggleSentenceRecord(err)"
+                    >
+                      <ArcoIcon :name="recSentenceIndex == err.sentenceIndex ? 'stop' : 'mic'" tone="white" :size="16" />
+                      <text class="err-btn-primary-text">{{ recordLabel(err) }}</text>
+                    </view>
+                  </view>
+                  <view class="mark-row" @click.stop="markResolved(err.sentenceIndex)">
+                    <text class="mark-text">我读对了</text>
+                  </view>
+                </template>
+              </view>
+
+              <view v-if="pv.latestSession != null && pv.latestDiff != null" class="details-card">
+                <view class="details-head" @click="toggleDetails(pv.block.pageIndex)">
+                  <text class="details-title">逐字对照</text>
+                  <text class="details-toggle">{{ isDetailsExpanded(pv.block.pageIndex) ? '收起' : '展开' }}</text>
+                  <view class="details-chevron" :class="isDetailsExpanded(pv.block.pageIndex) ? 'chevron-up' : ''">
+                    <ArcoIcon name="chevron-down" tone="accent" :size="20" />
+                  </view>
+                </view>
+                <template v-if="isDetailsExpanded(pv.block.pageIndex)">
+                  <!-- 图例一行放不下时自动折行，最后一项「蓝=多读」不会被屏边裁掉 -->
+                  <view class="legend-row">
+                    <text class="legend-ok">绿=读对</text>
+                    <text class="legend-hl">黄底=要注意</text>
+                    <text class="legend-miss">红删除线=漏读</text>
+                    <text class="legend-sub">橙=读错</text>
+                    <text class="legend-extra">蓝=多读</text>
+                  </view>
+                  <!-- 一个 text 里按顺序输出片段：标点、空格、换行原样保留，换行由 text 组件显示 -->
+                  <view class="diff-flow">
+                    <text class="diff-text">
+                      <text
+                        v-for="(run, i) in pv.diffRuns"
+                        :key="i"
+                        :class="runClass(run)"
+                      >{{ run.text }}</text>
+                    </text>
+                  </view>
+                  <text class="details-label">识别出的文字（可以修改后重新比对）</text>
+                  <textarea
+                    class="details-textarea"
+                    :value="transcriptOf(pv)"
+                    @input="onTranscriptInput(pv.block.pageIndex, $event)"
+                  />
+                  <view class="details-actions">
+                    <view class="err-btn err-btn-outline" @click="recalculateFromEditedTranscript(pv.block.pageIndex)">
+                      <text class="err-btn-outline-text">重新比对</text>
+                    </view>
+                    <view class="err-btn err-btn-soft" @click="triggerAiFeedback(pv.block.pageIndex)">
+                      <ArcoIcon name="sparkles" tone="accent" :size="16" />
+                      <text class="err-btn-soft-text">{{ aiLoadingPageIndex == pv.block.pageIndex ? '点评中…' : 'AI 点评' }}</text>
+                    </view>
+                  </view>
+                  <view v-if="pv.aiFeedback.length > 0" class="ai-box">
+                    <text class="ai-box-title">AI 点评</text>
+                    <text class="ai-box-body">{{ pv.aiFeedback }}</text>
+                  </view>
+                </template>
+              </view>
+              <view class="body-bottom" />
+            </view>
+          </scroll-view>
+        </swiper-item>
+      </swiper>
+    </template>
 
     <!-- ======================= 背诵态底部操作栏 ======================= -->
     <view v-if="mode == 'read'" class="action-bar">
@@ -320,7 +356,7 @@
 </template>
 
 <script setup lang="uts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed } from 'vue'
 import { onLoad, onShow, onReady, onUnload } from '@dcloudio/uni-app'
 import ArcoIcon from '@/components/ArcoIcon.uvue'
 import AppButton from '@/components/AppButton.uvue'
@@ -411,6 +447,38 @@ type HighlightSeg = {
   hit: boolean
 }
 
+type PaperRun = {
+  text: string
+  blank: boolean
+}
+
+/** 每一段各自派生出的展示数据：左右翻页时每页都按自己的段落计算 */
+type PageState = {
+  block: ArticlePageBlock
+  pageNumber: number
+  pending: Array<PendingReadingError>
+  sortedErrors: Array<PendingReadingError>
+  latestSession: ReadingSession | null
+  latestDiff: ReadingDiffResult | null
+  accuracy: number
+  ok: number
+  diffRuns: Array<DiffRun>
+  verdict: Verdict
+  verdictParts: string
+  ringClass: string
+  errHint: string
+  aiFeedback: string
+  isVerse: boolean
+  paperRuns: Array<PaperRun>
+}
+
+/** 某一段「识别出的文字」编辑草稿：跟着该段最近一次朗读记录走 */
+type TranscriptDraft = {
+  pageIndex: number
+  sessionId: string
+  text: string
+}
+
 const LONG_RECORD_HINT_SEC = 100
 const AUTO_STOP_SEC = 115
 
@@ -421,7 +489,7 @@ const readingPage = ref<number>(1)
 const maskMode = ref<number>(0) // 0=原文, 1=首字提示, 2=全遮背诵
 const isPeeking = ref<boolean>(false)
 const fontSize = ref<number>(20)
-const detailsExpanded = ref<boolean>(false)
+const expandedPageIndex = ref<number>(-1)
 const showFontDialog = ref<boolean>(false)
 const showTtsOptions = ref<boolean>(false)
 const showHistory = ref<boolean>(false)
@@ -431,8 +499,8 @@ const isFullRecording = ref<boolean>(false)
 const recSentenceIndex = ref<number>(-1)
 const recordSeconds = ref<number>(0)
 const isBusy = ref<boolean>(false)
-const isAiLoading = ref<boolean>(false)
-const editableTranscript = ref<string>('')
+const aiLoadingPageIndex = ref<number>(-1)
+const transcriptDrafts = ref<Array<TranscriptDraft>>([])
 const playingAudioPath = ref<string>('')
 const ttsActiveKey = ref<string>('')
 const ttsLoadingKey = ref<string>('')
@@ -560,44 +628,26 @@ const segmentProgressList = computed((): Array<SegmentProgress> => {
   return computeSegmentProgressList(articlePages.value.length, art.sessions, art.pendingErrors, settings.value.passThreshold)
 })
 
-const currentPageBlock = computed((): ArticlePageBlock | null => {
-  if (articlePages.value.length == 0) return null
-  const idx = readingPage.value - 1
-  if (idx >= 0 && idx < articlePages.value.length) return articlePages.value[idx]
-  return articlePages.value[0]
-})
+const emptyDiff = (): ReadingDiffResult => {
+  const d: ReadingDiffResult = { ops: [], ok: 0, miss: 0, sub: 0, extra: 0, totalExpected: 0, accuracy: 0, completeness: 0, homophone: 0 }
+  return d
+}
 
-const pageErrors = computed((): Array<PendingReadingError> => {
-  const art = effectiveArticle.value
-  const block = currentPageBlock.value
-  if (art == null || block == null) return []
-  const out: Array<PendingReadingError> = []
-  for (let i = 0; i < art.pendingErrors.length; i++) {
-    if (art.pendingErrors[i].pageIndex == block.pageIndex) out.push(art.pendingErrors[i])
-  }
-  return out
-})
-
-const pagePending = computed((): Array<PendingReadingError> => {
-  const out: Array<PendingReadingError> = []
-  for (let i = 0; i < pageErrors.value.length; i++) {
-    if (!pageErrors.value[i].resolved) out.push(pageErrors.value[i])
-  }
-  return out
-})
-
-const sortedPageErrors = computed((): Array<PendingReadingError> => {
+/**
+ * 把一页里读错的句子排在前面，再按句序号稳定排序。
+ * 每一页各自算，左右翻页时每页的错句、结论、逐字对照互不串页。
+ */
+function sortPageErrors(list: Array<PendingReadingError>): Array<PendingReadingError> {
   const unresolved: Array<PendingReadingError> = []
   const resolved: Array<PendingReadingError> = []
-  for (let i = 0; i < pageErrors.value.length; i++) {
-    if (pageErrors.value[i].resolved) {
-      resolved.push(pageErrors.value[i])
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].resolved) {
+      resolved.push(list[i])
     } else {
-      unresolved.push(pageErrors.value[i])
+      unresolved.push(list[i])
     }
   }
   const all = unresolved.concat(resolved)
-  // 按句序号稳定排序
   const out: Array<PendingReadingError> = []
   for (let i = 0; i < all.length; i++) {
     let pos = out.length
@@ -610,138 +660,65 @@ const sortedPageErrors = computed((): Array<PendingReadingError> => {
     out.splice(pos, 0, all[i])
   }
   return out
-})
-
-const latestForPage = computed((): ReadingSession | null => {
-  const art = effectiveArticle.value
-  const block = currentPageBlock.value
-  if (art == null || block == null) return null
-  for (let i = art.sessions.length - 1; i >= 0; i--) {
-    if (art.sessions[i].pageIndex == block.pageIndex) return art.sessions[i]
-  }
-  return null
-})
-
-const emptyDiff = (): ReadingDiffResult => {
-  const d: ReadingDiffResult = { ops: [], ok: 0, miss: 0, sub: 0, extra: 0, totalExpected: 0, accuracy: 0, completeness: 0, homophone: 0 }
-  return d
 }
 
-const latestDiff = computed((): ReadingDiffResult | null => {
-  const block = currentPageBlock.value
-  const sess = latestForPage.value
-  if (block == null || sess == null) return null
-  return computeReadingDiff(block.text, sess.recognizedText, settings.value.homophoneTolerance)
-})
-
-const hasSession = computed((): boolean => latestForPage.value != null)
-
-// 「识别出的文字」编辑框跟着这一段最近一次朗读走：刚录完、从复习本或朗读记录进来都有内容
-watch(latestForPage, (sess: ReadingSession | null) => {
-  editableTranscript.value = sess != null ? sess.recognizedText : ''
-})
-const hasNext = computed((): boolean => readingPage.value < articlePages.value.length)
-
-/** 模板里用的非空取值（模板表达式里不能写非空断言） */
-const latestAccuracy = computed((): number => latestDiff.value != null ? latestDiff.value!.accuracy : 0)
-const latestOk = computed((): number => latestDiff.value != null ? latestDiff.value!.ok : 0)
-/** 逐字对照的片段：传入当前段原文，标点、空格、换行原样保留 */
-const latestDiffRuns = computed((): Array<DiffRun> => {
-  const diff = latestDiff.value
-  const block = currentPageBlock.value
-  if (diff == null) return []
-  return buildDiffRuns(diff, block != null ? block.text : null)
-})
-
-const historyItem = computed((): ReadingSession => {
-  const sess = historyDetail.value
-  if (sess != null) return sess
-  const blank: ReadingSession = {
-    id: '', articleId: '', createdAt: 0, createdAtLabel: '', mode: '', pageIndex: 0, audioPath: '', durationSec: 0, wpm: 0,
-    recognizedText: '', accuracy: 0, errorCount: 0, aiFeedback: '', sentenceStartIndex: -1, sentenceCount: 0
+function latestSessionOf(art: ArticleItem, pageIndex: number): ReadingSession | null {
+  for (let i = art.sessions.length - 1; i >= 0; i--) {
+    if (art.sessions[i].pageIndex == pageIndex) return art.sessions[i]
   }
-  return blank
-})
+  return null
+}
 
-const attempts = computed((): number => {
+function latestSessionForPage(pageIndex: number): ReadingSession | null {
   const art = effectiveArticle.value
-  const block = currentPageBlock.value
-  if (art == null || block == null) return 0
+  if (art == null) return null
+  return latestSessionOf(art, pageIndex)
+}
+
+function attemptsOf(art: ArticleItem, pageIndex: number): number {
   let c = 0
   for (let i = 0; i < art.sessions.length; i++) {
-    if (art.sessions[i].pageIndex == block.pageIndex) c++
+    if (art.sessions[i].pageIndex == pageIndex) c++
   }
   return c
-})
+}
 
-const currentVerdict = computed((): Verdict => {
-  const diff = latestDiff.value
-  if (diff != null) return makeVerdict(diff.accuracy, settings.value.passThreshold, pagePending.value.length, attempts.value)
-  if (pagePending.value.length > 0) {
-    const v: Verdict = { passed: false, title: `还要练 ${pagePending.value.length} 句`, subtitle: '把这几句再读一遍就过关了' }
-    return v
-  }
-  const v: Verdict = { passed: false, title: '这一段还没读过', subtitle: '先读一遍，看看读得怎么样' }
-  return v
-})
-
-const verdictParts = computed((): string => {
-  const diff = latestDiff.value
+function verdictPartsOf(diff: ReadingDiffResult | null): string {
   if (diff == null) return ''
   const parts: Array<string> = []
   if (diff.miss > 0) parts.push(`漏读 ${diff.miss}`)
   if (diff.sub > 0) parts.push(`读错 ${diff.sub}`)
   if (diff.extra > 0) parts.push(`多读 ${diff.extra}`)
   return parts.join(' · ')
-})
-
-const ringClass = computed((): string => {
-  const diff = latestDiff.value
-  if (diff == null) return ''
-  const step = Math.round(diff.accuracy / 10)
-  return `ring-${currentVerdict.value.passed ? 'pass' : 'fail'}-p${step}`
-})
-
-const errHint = computed((): string => {
-  if (pagePending.value.length > 0) return '点「只练这句」单独重读'
-  if (hasSession.value) return '这一段没有读错的地方'
-  return '读一遍就知道哪里读错了'
-})
-
-const aiFeedback = computed((): string => {
-  const sess = latestForPage.value
-  return sess != null ? sess.aiFeedback : ''
-})
-
-type PaperRun = {
-  text: string
-  blank: boolean
 }
 
-/** 是不是诗（不止一行且每行不超过 40 字）：诗按行居中排，长句散文靠左 */
-const isPaperVerse = computed((): boolean => {
-  const block = currentPageBlock.value
-  return block != null ? isVerse(block.text) : false
-})
+function ringClassOf(diff: ReadingDiffResult | null, passed: boolean): string {
+  if (diff == null) return ''
+  const step = Math.round(diff.accuracy / 10)
+  return `ring-${passed ? 'pass' : 'fail'}-p${step}`
+}
+
+function errHintOf(pendingCount: number, hasSession: boolean): string {
+  if (pendingCount > 0) return '点「只练这句」单独重读'
+  if (hasSession) return '这一段没有读错的地方'
+  return '读一遍就知道哪里读错了'
+}
 
 /**
  * 课本纸上显示的文字。maskMode：0 看原文；1 全遮；2 首字提示。
  * 遮住的部分用「▁」填空线（HomeAgenda.maskedSentence，与 Android/iOS 同一条规则），由 paperRuns 排成浅色。
  */
-const displayText = computed((): string => {
-  const block = currentPageBlock.value
-  if (block == null) return ''
-  if (maskMode.value == 0 || isPeeking.value) return block.text
+function displayTextOf(block: ArticlePageBlock, mask: number, peeking: boolean): string {
+  if (mask == 0 || peeking) return block.text
   const lines: Array<string> = []
   for (let i = 0; i < block.sentences.length; i++) {
-    lines.push(maskedSentence(block.sentences[i], maskMode.value))
+    lines.push(maskedSentence(block.sentences[i], mask))
   }
   return lines.join('\n')
-})
+}
 
 /** 把显示文字切成「普通文字 / 填空线」交替的片段，填空线用卡片边框那个浅色，像课本上的横线 */
-const paperRuns = computed((): Array<PaperRun> => {
-  const text = displayText.value
+function paperRunsOf(text: string): Array<PaperRun> {
   const out: Array<PaperRun> = []
   let cur = ''
   let curBlank = false
@@ -761,6 +738,117 @@ const paperRuns = computed((): Array<PaperRun> => {
     out.push({ text: cur, blank: curBlank })
   }
   return out
+}
+
+function pageStateOf(art: ArticleItem, block: ArticlePageBlock): PageState {
+  const errors: Array<PendingReadingError> = []
+  for (let i = 0; i < art.pendingErrors.length; i++) {
+    if (art.pendingErrors[i].pageIndex == block.pageIndex) errors.push(art.pendingErrors[i])
+  }
+  const pending: Array<PendingReadingError> = []
+  for (let i = 0; i < errors.length; i++) {
+    if (!errors[i].resolved) pending.push(errors[i])
+  }
+  const sess = latestSessionOf(art, block.pageIndex)
+  const diff: ReadingDiffResult | null = sess != null
+    ? computeReadingDiff(block.text, sess.recognizedText, settings.value.homophoneTolerance)
+    : null
+  const attempts = attemptsOf(art, block.pageIndex)
+  let v: Verdict
+  if (diff != null) {
+    v = makeVerdict(diff.accuracy, settings.value.passThreshold, pending.length, attempts)
+  } else if (pending.length > 0) {
+    const pendingVerdict: Verdict = { passed: false, title: `还要练 ${pending.length} 句`, subtitle: '把这几句再读一遍就过关了' }
+    v = pendingVerdict
+  } else {
+    const emptyVerdict: Verdict = { passed: false, title: '这一段还没读过', subtitle: '先读一遍，看看读得怎么样' }
+    v = emptyVerdict
+  }
+  const runs: Array<DiffRun> = diff != null ? buildDiffRuns(diff, block.text) : []
+  const shownText = displayTextOf(block, maskMode.value, isPeeking.value)
+  return {
+    block,
+    pageNumber: block.pageNumber,
+    pending,
+    sortedErrors: sortPageErrors(errors),
+    latestSession: sess,
+    latestDiff: diff,
+    accuracy: diff != null ? diff.accuracy : 0,
+    ok: diff != null ? diff.ok : 0,
+    diffRuns: runs,
+    verdict: v,
+    verdictParts: verdictPartsOf(diff),
+    ringClass: ringClassOf(diff, v.passed),
+    errHint: errHintOf(pending.length, sess != null),
+    aiFeedback: sess != null ? sess.aiFeedback : '',
+    isVerse: isVerse(block.text),
+    paperRuns: paperRunsOf(shownText)
+  }
+}
+
+const currentPageBlock = computed((): ArticlePageBlock | null => {
+  if (articlePages.value.length == 0) return null
+  const idx = readingPage.value - 1
+  if (idx >= 0 && idx < articlePages.value.length) return articlePages.value[idx]
+  return articlePages.value[0]
+})
+
+/** 每一页的展示数据：结论卡、错句、逐字对照、已识别文字都按该段自己的记录算 */
+const pageViews = computed((): Array<PageState> => {
+  const art = effectiveArticle.value
+  const out: Array<PageState> = []
+  if (art == null) return out
+  const blocks = articlePages.value
+  for (let i = 0; i < blocks.length; i++) {
+    out.push(pageStateOf(art, blocks[i]))
+  }
+  return out
+})
+
+const hasNext = computed((): boolean => readingPage.value < articlePages.value.length)
+
+/** 「识别出的文字」编辑框：优先显示该段当前的编辑草稿，否则用该段最近一次朗读的识别文字 */
+function transcriptTextForPage(pageIndex: number): string {
+  const sess = latestSessionForPage(pageIndex)
+  if (sess == null) return ''
+  for (let i = 0; i < transcriptDrafts.value.length; i++) {
+    const draft = transcriptDrafts.value[i]
+    if (draft.pageIndex == pageIndex && draft.sessionId == sess.id) return draft.text
+  }
+  return sess.recognizedText
+}
+
+function transcriptOf(pv: PageState): string {
+  return transcriptTextForPage(pv.block.pageIndex)
+}
+
+function onTranscriptInput(pageIndex: number, e: UniInputEvent): void {
+  const text = e.detail.value
+  const sess = latestSessionForPage(pageIndex)
+  const sid = sess != null ? sess.id : ''
+  const next: Array<TranscriptDraft> = []
+  let found = false
+  for (let i = 0; i < transcriptDrafts.value.length; i++) {
+    const draft = transcriptDrafts.value[i]
+    if (draft.pageIndex == pageIndex) {
+      next.push({ pageIndex, sessionId: sid, text })
+      found = true
+    } else {
+      next.push(draft)
+    }
+  }
+  if (!found) next.push({ pageIndex, sessionId: sid, text })
+  transcriptDrafts.value = next
+}
+
+const historyItem = computed((): ReadingSession => {
+  const sess = historyDetail.value
+  if (sess != null) return sess
+  const blank: ReadingSession = {
+    id: '', articleId: '', createdAt: 0, createdAtLabel: '', mode: '', pageIndex: 0, audioPath: '', durationSec: 0, wpm: 0,
+    recognizedText: '', accuracy: 0, errorCount: 0, aiFeedback: '', sentenceStartIndex: -1, sentenceCount: 0
+  }
+  return blank
 })
 
 const estimatedSec = computed((): number => {
@@ -771,6 +859,19 @@ const estimatedSec = computed((): number => {
 const maskLabel = computed((): string => maskActionLabel(maskMode.value))
 
 const paraKey = computed((): string => `read_para_${readingPage.value}`)
+
+/** 录音中、识别忙碌中禁止滑页，防止录音归到错的一段 */
+const isPagerLocked = computed((): boolean => {
+  return isFullRecording.value || recSentenceIndex.value >= 0 || isBusy.value
+})
+
+function isDetailsExpanded(pageIndex: number): boolean {
+  return expandedPageIndex.value == pageIndex
+}
+
+function toggleDetails(pageIndex: number): void {
+  expandedPageIndex.value = expandedPageIndex.value == pageIndex ? -1 : pageIndex
+}
 
 function isPlayingKey(key: string): boolean {
   return ttsActiveKey.value == key
@@ -846,9 +947,8 @@ function blockOfPage(pageIndex: number): ArticlePageBlock | null {
 
 // ------------------------------ 错句卡片 ------------------------------
 
-function sentenceNoOf(err: PendingReadingError): number {
-  const block = currentPageBlock.value
-  const start = block != null ? block.sentenceStartIndex : 0
+function sentenceNoOf(err: PendingReadingError, sentenceStartIndex: number): number {
+  const start = sentenceStartIndex
   const no = err.sentenceIndex - start + 1
   return no < 1 ? 1 : no
 }
@@ -951,7 +1051,8 @@ function excerptOf(sess: ReadingSession): string {
 
 function noop(): void {}
 
-function switchToResult(): void {
+function switchToResult(pageNumber: number): void {
+  if (pageNumber >= 1 && pageNumber <= articlePages.value.length) readingPage.value = pageNumber
   mode.value = 'result'
 }
 
@@ -959,9 +1060,27 @@ function switchToRead(): void {
   mode.value = 'read'
 }
 
-function onReadingPageChange(nextPage: number): void {
+/**
+ * 切段的唯一入口：点 ‹ › 圆点、左右滑动都走这里。
+ * 更新段号并停掉正在播放的示范语音 / 朗读回放；录音中、识别忙碌中不切换。
+ */
+function changeReadingPage(nextPage: number): void {
+  if (isPagerLocked.value) return
+  if (nextPage < 1 || nextPage > articlePages.value.length) return
+  if (nextPage == readingPage.value) return
   readingPage.value = nextPage
   stopAllPlayback()
+}
+
+function onReadingPageChange(nextPage: number): void {
+  changeReadingPage(nextPage)
+}
+
+function onSwiperChange(e: UniSwiperChangeEvent): void {
+  const nextPage = e.detail.current + 1
+  if (nextPage == readingPage.value) return
+  if (isPagerLocked.value) return
+  changeReadingPage(nextPage)
 }
 
 function cycleMask(): void {
@@ -997,7 +1116,8 @@ function openMore(): void {
         uni.navigateTo({ url: `/pages/reading/capture?appendToId=${art.id}` })
       } else if (idx == 2) {
         mode.value = 'result'
-        detailsExpanded.value = true
+        const block = currentPageBlock.value
+        expandedPageIndex.value = block != null ? block.pageIndex : -1
       } else if (idx == 3) {
         showHistory.value = true
       } else if (idx == 4) {
@@ -1307,8 +1427,7 @@ function applyPageResult(art: ArticleItem, recognized: string, clip: RecordedCli
   upsertArticle(next)
   article.value = next
   mode.value = 'result'
-  detailsExpanded.value = false
-  editableTranscript.value = recognized
+  expandedPageIndex.value = -1
   const v = makeVerdict(diff.accuracy, settings.value.passThreshold, newPageErrors.length, 1)
   uni.showToast({ title: `听完了！${diff.accuracy}%${v.passed ? '，过关' : ''}`, icon: 'none' })
 }
@@ -1464,13 +1583,13 @@ function cloneSessionWith(s: ReadingSession, recognized: string, accuracy: numbe
   return next
 }
 
-/** 修改识别出的文字后重新比对 */
-function recalculateFromEditedTranscript(): void {
+/** 修改识别出的文字后重新比对（按对应段落各自的内容） */
+function recalculateFromEditedTranscript(pageIndex: number): void {
   const art = effectiveArticle.value
-  const sess = latestForPage.value
+  const sess = latestSessionForPage(pageIndex)
   if (art == null || sess == null) return
-  const clean = editableTranscript.value.trim()
-  const block = blockOfPage(sess.pageIndex)
+  const clean = transcriptTextForPage(pageIndex).trim()
+  const block = blockOfPage(pageIndex)
   if (block == null) return
   const newDiff = computeReadingDiff(block.text, clean, settings.value.homophoneTolerance)
   const newErrs = detectErrorSentences(block.text, clean, block.pageIndex, block.sentenceStartIndex, settings.value.homophoneTolerance)
@@ -1497,15 +1616,15 @@ function recalculateFromEditedTranscript(): void {
   uni.showToast({ title: `重新比对：${newDiff.accuracy}%`, icon: 'none' })
 }
 
-function triggerAiFeedback(): void {
+function triggerAiFeedback(pageIndex: number): void {
   const art = effectiveArticle.value
-  const sess = latestForPage.value
-  const block = currentPageBlock.value
-  if (art == null || sess == null || block == null || isAiLoading.value) return
+  const sess = latestSessionForPage(pageIndex)
+  const block = blockOfPage(pageIndex)
+  if (art == null || sess == null || block == null || aiLoadingPageIndex.value >= 0) return
   const tp = resolveProfile(settings.value, settings.value.routeText)
-  isAiLoading.value = true
+  aiLoadingPageIndex.value = pageIndex
   analyzeReadingErrorsWithAi(tp, block.text, sess.recognizedText, sess.accuracy).then((reply: string) => {
-    isAiLoading.value = false
+    aiLoadingPageIndex.value = -1
     const updatedSessions: Array<ReadingSession> = []
     for (let i = 0; i < art.sessions.length; i++) {
       const s = art.sessions[i]
@@ -1520,7 +1639,7 @@ function triggerAiFeedback(): void {
     upsertArticle(next)
     article.value = next
   }).catch((err: Error) => {
-    isAiLoading.value = false
+    aiLoadingPageIndex.value = -1
     uni.showToast({ title: friendlyErrorMessage(err, '点评暂时拿不到，请稍后再试'), icon: 'none', duration: 2500 })
   })
 }
@@ -1545,6 +1664,25 @@ function triggerAiFeedback(): void {
 }
 .scroll-area {
   flex: 1;
+}
+/* 左右翻页区：每页各自竖向滚动，段切换条固定在翻页区外 */
+.pager {
+  flex: 1;
+  width: 100%;
+}
+.pager-item {
+  flex: 1;
+  width: 100%;
+}
+.page-scroll {
+  flex: 1;
+  width: 100%;
+}
+.switcher-bar {
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 4px;
+  padding-bottom: 2px;
 }
 .body {
   padding-left: 16px;
