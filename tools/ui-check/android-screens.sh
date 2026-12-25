@@ -294,6 +294,21 @@ adb shell input keyevent 4
 sleep 1
 tab_today
 
+# 朗读页左右滑动翻页：三段的《火烧云》左滑到第 2 段，再右滑回第 1 段
+tap_text "《火烧云》·萧红" 1 3
+shot 20n-practice-swipe-page1 2
+check "逐字对照：打开前在第 1 段" "第 1 / 3 段"
+adb shell input swipe 900 1100 180 1100 250
+sleep 2
+shot 20o-practice-swipe-page2 1
+check "左滑到第 2 段" "第 2 / 3 段"
+adb shell input swipe 180 1100 900 1100 250
+sleep 2
+shot 20p-practice-swipe-back-page1 1
+check "右滑回第 1 段" "第 1 / 3 段"
+adb shell input keyevent 4
+sleep 2
+
 tap_text "《静夜思》·李白" 1 3
 shot 21-practice-pending 2
 tap_text "去练一句" 1 1
@@ -313,6 +328,25 @@ tab_today
 tap_prefix "今日复习"
 tap_text "《悯农》·李绅" 1 2 || true
 tap_text "更多" && { tap_text "逐字对照" 1 1; shot 28-result-passed 2; }
+
+# 我的篇目：批量删除（进入选择模式 → 选一篇 → 全选 → 确认 → 删光后的空态）
+adb shell input keyevent 4
+sleep 2
+tab_today
+shot 20q-today-before-batch 2
+tap_text "批量" 1 2
+shot 20r-today-select-mode 1
+tap_text "《静夜思》·李白" -1 1
+shot 20s-today-select-one 1
+check "选了一篇" "已选 1 篇"
+tap_text "全选" 1 1
+shot 20t-today-select-all 1
+check "全选了 6 篇" "已选 6 篇"
+tap_text "删除 6 篇" 1 2
+shot 20u-today-batch-confirm 1
+tap_text "删除" 1 2
+shot 20v-today-after-batch 2
+check "删光后显示空态" "还没有篇目"
 
 # ---------- 8. 长标题、很多段、大字号：最容易挤在一起的情况 ----------
 seed_db "$ROOT/tools/ui-check/seed-stress.json"

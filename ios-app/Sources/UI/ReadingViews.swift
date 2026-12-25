@@ -42,6 +42,10 @@ struct ReadingHomeView: View {
     @State private var currentPage: Int = 1
     @State private var deleteTarget: ArticleItem? = nil
     @State private var showSettings: Bool = false
+    /// 批量删除的选择模式与已选篇目
+    @State private var isSelecting: Bool = false
+    @State private var selectedIds: Set<String> = []
+    @State private var showBatchDeleteConfirm: Bool = false
     /// 添加篇目页收起后要打开的文章：等 sheet 完全收起再进入朗读页，避免推送被忽略
     @State private var pendingOpenArticleId: String? = nil
     @State private var path: [PracticeRoute] = []
@@ -84,6 +88,9 @@ struct ReadingHomeView: View {
         let filtered = store.snapshot.articles.filter { matchesFilter(summaries[$0.id]?.state ?? "practice", key: activeFilter) }
         let paged = PaginationEngine.paginateList(filtered, page: currentPage, pageSize: settings.listPageSize, cumulative: true)
         let counts = filterCounts(summaries)
+        // 「全选」按当前筛选下的全部篇目算，不只是已经加载出来的那几篇
+        let filteredIds = Set(filtered.map { $0.id })
+        let allSelected = !filteredIds.isEmpty && filteredIds.allSatisfy { selectedIds.contains($0) }
 
         return NavigationStack(path: $path) {
             ScrollView {
@@ -111,7 +118,10 @@ struct ReadingHomeView: View {
                                 article: art,
                                 summary: summaries[art.id] ?? HomeAgenda.summarize(article: art, settings: settings, nowMs: nowMs),
                                 onArchive: { store.setArticleArchived(art.id, archived: !art.archived) },
-                                onDelete: { deleteTarget = art }
+                                onDelete: { deleteTarget = art },
+                                selectionMode: isSelecting,
+                                selected: selectedIds.contains(art.id),
+                                onToggleSelect: { toggleSelection(art.id) }
                             )
                         }
                     }
@@ -127,6 +137,17 @@ struct ReadingHomeView: View {
                 .padding(.bottom, 24)
             }
             .background(Arco.pageBg.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if isSelecting {
+                    batchActionBar(filteredIds: filteredIds, allSelected: allSelected)
+                }
+            }
+            .alert("批量删除", isPresented: $showBatchDeleteConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) { deleteSelectedArticles() }
+            } message: {
+                Text("确定删除选中的 \(selectedIds.count) 篇吗？它们的朗读记录和录音会一起删掉，找不回来。")
+            }
             .navigationTitle("今日")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
@@ -159,13 +180,20 @@ struct ReadingHomeView: View {
                 // 进入首页（冷启动 / 切回今日 Tab）时，「我的篇目」默认停在「全部」
                 activeFilter = "all"
                 currentPage = 1
+                exitSelectionMode()
+            }
+            .onDisappear {
+                // 离开首页（切换底部 Tab 等）时退出选择模式并清空已选
+                exitSelectionMode()
             }
             .onChange(of: resetToken) { _ in
                 activeFilter = "all"
                 currentPage = 1
+                exitSelectionMode()
             }
             .onChange(of: path.count) { count in
-                // 从朗读页返回首页时也回到「全部」
+                // 进入其它页面或从朗读页返回首页时退出选择模式；返回首页时也回到「全部」
+                exitSelectionMode()
                 if count == 0 {
                     activeFilter = "all"
                     currentPage = 1
@@ -194,7 +222,7 @@ struct ReadingHomeView: View {
         }
     }
 
-    /// 小标题「我的篇目」与右侧「添加」
+    /// 小标题「我的篇目」与右侧操作：普通模式是「批量」「添加」，选择模式只剩「完成」
     private var sectionHeader: some View {
         HStack(spacing: 12) {
             Text("我的篇目")
@@ -202,18 +230,41 @@ struct ReadingHomeView: View {
                 .foregroundColor(Arco.textPrimary)
                 .lineLimit(1)
             Spacer()
-            Button(action: { addRequest = AddArticleRequest(openLibrary: false) }) {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus")
-                    Text("添加")
+            if isSelecting {
+                Button(action: { exitSelectionMode() }) {
+                    Text("完成")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Arco.primary)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: Arco.minTapSize)
+                        .contentShape(Rectangle())
                 }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(Arco.primary)
-                .padding(.horizontal, 14)
-                .frame(minHeight: Arco.minTapSize)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+            } else {
+                HStack(spacing: 0) {
+                    Button(action: { enterSelectionMode() }) {
+                        Text("批量")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(Arco.primary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: Arco.minTapSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Button(action: { addRequest = AddArticleRequest(openLibrary: false) }) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus")
+                            Text("添加")
+                        }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Arco.primary)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: Arco.minTapSize)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 4)
         .padding(.top, 8)
@@ -227,10 +278,92 @@ struct ReadingHomeView: View {
                     RcChip(text: "\(f.label) \(counts[f.key] ?? 0)", selected: activeFilter == f.key) {
                         activeFilter = f.key
                         currentPage = 1
+                        exitSelectionMode()
                     }
                 }
             }
         }
+    }
+
+    /// 选择模式底部操作栏：左边已选数量，右边全选 / 取消全选与批量删除
+    private func batchActionBar(filteredIds: Set<String>, allSelected: Bool) -> some View {
+        let selectedCount = selectedIds.count
+        return HStack(spacing: 6) {
+            Text("已选 \(selectedCount) 篇")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(Arco.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 6)
+            Button(action: { toggleSelectAll(filteredIds: filteredIds, allSelected: allSelected) }) {
+                Text(allSelected ? "取消全选" : "全选")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Arco.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: Arco.minTapSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button(action: { showBatchDeleteConfirm = true }) {
+                Text(selectedCount > 0 ? "删除 \(selectedCount) 篇" : "删除")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Arco.danger)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: Arco.minTapSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(selectedCount == 0)
+            .opacity(selectedCount == 0 ? 0.4 : 1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(Arco.cardBg)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Arco.border)
+                .frame(height: 1)
+        }
+    }
+
+    private func enterSelectionMode() {
+        selectedIds.removeAll()
+        isSelecting = true
+    }
+
+    private func exitSelectionMode() {
+        isSelecting = false
+        selectedIds.removeAll()
+    }
+
+    private func toggleSelection(_ id: String) {
+        if selectedIds.contains(id) {
+            selectedIds.remove(id)
+        } else {
+            selectedIds.insert(id)
+        }
+    }
+
+    private func toggleSelectAll(filteredIds: Set<String>, allSelected: Bool) {
+        if allSelected {
+            selectedIds.removeAll()
+        } else {
+            selectedIds = filteredIds
+        }
+    }
+
+    private func deleteSelectedArticles() {
+        let targets = selectedIds
+        for id in targets {
+            store.deleteArticle(id)
+        }
+        exitSelectionMode()
+        currentPage = 1
     }
 
     @ViewBuilder
@@ -370,11 +503,15 @@ private struct TodayTaskCard: View {
 }
 
 /// 「我的篇目」的一条：标题与副标题占满剩余宽度，状态靠右，底部是归档 / 删除 / 继续。
+/// 批量选择模式下左侧显示复选框，点卡片任意位置切换选中，不再显示卡片上的操作。
 private struct ArticleRow: View {
     let article: ArticleItem
     let summary: HomeAgenda.ArticleSummary
     let onArchive: () -> Void
     let onDelete: () -> Void
+    var selectionMode: Bool = false
+    var selected: Bool = false
+    var onToggleSelect: () -> Void = {}
 
     private var stateColor: Color {
         switch summary.state {
@@ -385,59 +522,86 @@ private struct ArticleRow: View {
         }
     }
 
-    var body: some View {
-        ArcoCard {
-            VStack(alignment: .leading, spacing: 6) {
-                NavigationLink(value: PracticeRoute(articleId: article.id)) {
-                    HStack(alignment: .center, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(article.title)
-                                .font(Arco.paperFont(20).weight(.semibold))
-                                .foregroundColor(Arco.textPrimary)
-                                .lineLimit(2)
-                                .truncationMode(.tail)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text("\(HomeAgenda.langLabel(lang: article.lang)) · \(article.tag)")
-                                .font(.system(size: 13))
-                                .foregroundColor(Arco.textMuted)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(summary.primary)
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundColor(stateColor)
-                                .lineLimit(1)
-                            if !summary.caption.isEmpty {
-                                Text(summary.caption)
-                                    .font(.system(size: 13))
-                                    .foregroundColor(Arco.textMuted)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .layoutPriority(1)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(article.title)
+                .font(Arco.paperFont(20).weight(.semibold))
+                .foregroundColor(Arco.textPrimary)
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("\(HomeAgenda.langLabel(lang: article.lang)) · \(article.tag)")
+                .font(.system(size: 13))
+                .foregroundColor(Arco.textMuted)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-                HStack(spacing: 0) {
-                    RcTextButton(title: article.archived ? "恢复" : "归档", color: Arco.textSecondary, action: onArchive)
-                    RcTextButton(title: "删除", color: Arco.danger, action: onDelete)
-                    Spacer(minLength: 0)
+    private var summaryBlock: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text(summary.primary)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundColor(stateColor)
+                .lineLimit(1)
+            if !summary.caption.isEmpty {
+                Text(summary.caption)
+                    .font(.system(size: 13))
+                    .foregroundColor(Arco.textMuted)
+                    .lineLimit(1)
+            }
+        }
+        .layoutPriority(1)
+    }
+
+    var body: some View {
+        if selectionMode {
+            Button(action: onToggleSelect) {
+                ArcoCard(borderColor: selected ? Arco.primary : nil) {
+                    HStack(alignment: .center, spacing: 12) {
+                        Image(systemName: selected ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 24, weight: .medium))
+                            .foregroundColor(selected ? Arco.primary : Arco.borderStrong)
+                            .frame(width: Arco.minTapSize, height: Arco.minTapSize)
+                            .accessibilityHidden(true)
+                        titleBlock
+                        summaryBlock
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(article.title)，\(selected ? "已选中" : "未选中")")
+        } else {
+            ArcoCard {
+                VStack(alignment: .leading, spacing: 6) {
                     NavigationLink(value: PracticeRoute(articleId: article.id)) {
-                        HStack(spacing: 4) {
-                            Text(summary.state == "passed" || summary.state == "archived" ? "打开" : "继续")
-                            Image(systemName: "chevron.right")
+                        HStack(alignment: .center, spacing: 16) {
+                            titleBlock
+                            summaryBlock
                         }
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(Arco.primary)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: Arco.minTapSize)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+
+                    HStack(spacing: 0) {
+                        RcTextButton(title: article.archived ? "恢复" : "归档", color: Arco.textSecondary, action: onArchive)
+                        RcTextButton(title: "删除", color: Arco.danger, action: onDelete)
+                        Spacer(minLength: 0)
+                        NavigationLink(value: PracticeRoute(articleId: article.id)) {
+                            HStack(spacing: 4) {
+                                Text(summary.state == "passed" || summary.state == "archived" ? "打开" : "继续")
+                                Image(systemName: "chevron.right")
+                            }
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(Arco.primary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: Arco.minTapSize)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
         }
@@ -1211,7 +1375,7 @@ struct ArticleCaptureView: View {
 // MARK: - 朗读页
 
 /// 朗读页的两种状态：背诵态（看原文、录音）和结果态（先结论，再错句）
-private enum PracticeMode {
+private enum PracticeMode: Equatable {
     case read
     case result
 }
@@ -1274,6 +1438,11 @@ struct ArticlePracticeView: View {
     /// 「识别出的文字」编辑框：跟着当前段最近一次朗读记录走
     @State private var editableTranscript: String = ""
     @State private var editableSessionId: String = ""
+
+    /// 横向翻页：手指横向拖动产生的临时偏移，以及本次拖动是否已判定为竖向滚动
+    @State private var dragOffset: CGFloat = 0
+    @State private var draggingHorizontal: Bool = false
+    @State private var dragLockedVertical: Bool = false
 
     @State private var recorder = WavAudioRecorder()
     @State private var player = WavAudioPlayer()
@@ -1345,27 +1514,39 @@ struct ArticlePracticeView: View {
         let pages = PaginationEngine.buildArticlePages(content: source.content, explicitPages: source.pages, sentencesPerPage: settings.sentencesPerPage)
         let art = PaginationEngine.reconcileArticle(source, pages: pages)
         let segProg = PaginationEngine.computeSegmentProgressList(pageCount: pages.count, sessions: art.sessions, pendingErrors: art.pendingErrors, passThreshold: settings.passThreshold)
-        let curIdx = currentPageIndex(art: art, pageCount: pages.count)
+        let pageCount = max(pages.count, 1)
+        let curIdx = min(max(0, currentPageIndex(art: art, pageCount: pages.count)), pageCount - 1)
         let block = pages[safe: curIdx] ?? ArticlePageBlock(pageIndex: curIdx, pageNumber: curIdx + 1, text: source.content, sentences: [], sentenceStartIndex: 0)
-        let pageErrors = art.pendingErrors.filter { $0.pageIndex == block.pageIndex }
-        let pagePending = pageErrors.filter { !$0.resolved }
         let latestForPage = art.sessions.last { $0.pageIndex == block.pageIndex }
         let font = fontSize(settings: settings)
 
         // 正文骨架与弹窗 / sheet 分成两段修饰符链，减轻类型检查的负担
         let stack = VStack(spacing: 0) {
-            ScrollView {
-                if mode == .read {
-                    readContent(block: block, segProg: segProg, pageCount: pages.count, curIdx: curIdx, pagePendingCount: pagePending.count, fontSize: font)
-                } else {
-                    resultContent(block: block, art: art, pageErrors: pageErrors, latest: latestForPage, segProg: segProg, pageCount: pages.count, curIdx: curIdx, settings: settings)
-                }
-            }
-            .background(Arco.pageBg.ignoresSafeArea())
-
             if mode == .read {
+                // 背诵态：翻页区 → 固定的段切换条 → 操作栏
+                readPager(art: art, pages: pages, curIdx: curIdx, fontSize: font)
+                if pageCount > 1 {
+                    SegmentSwitcher(progress: segProg, current: curIdx + 1) { newPage in
+                        switchPage(to: newPage)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 2)
+                    .padding(.bottom, 4)
+                }
                 readActionBar(block: block)
             } else {
+                // 结果态：固定的段切换条 → 翻页区 → 操作栏
+                if pageCount > 1 {
+                    SegmentSwitcher(progress: segProg, current: curIdx + 1) { newPage in
+                        switchPage(to: newPage)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .padding(.bottom, 2)
+                }
+                resultPager(art: art, pages: pages, curIdx: curIdx, settings: settings)
                 resultActionBar(hasNext: curIdx + 1 < pages.count)
             }
         }
@@ -1427,6 +1608,7 @@ struct ArticlePracticeView: View {
             isFullRecording = false
             recSentenceIdx = -1
             stopAllPlayback()
+            resetDragState()
             // 离开页面时丢弃尚未重试成功的转写录音，避免遗留无引用文件
             discardPendingRetry()
         }
@@ -1438,6 +1620,9 @@ struct ArticlePracticeView: View {
         .onChange(of: latestForPage?.id) { _ in
             // 换了段或有了新的朗读记录：编辑框回到这次识别出的文字
             syncEditableTranscript(latestForPage)
+        }
+        .onChange(of: mode) { _ in
+            resetDragState()
         }
         return alertAndSheetChrome(stack, art: art, pages: pages, settings: settings, font: font)
     }
@@ -1522,22 +1707,152 @@ struct ArticlePracticeView: View {
         }
     }
 
+    // MARK: 横向翻页容器
+
+    /// 背诵态的翻页区：每段一张课文纸，各自竖向滚动
+    private func readPager(art: ArticleItem, pages: [ArticlePageBlock], curIdx: Int, fontSize: Int) -> some View {
+        pagedContainer(pages: pages, curIdx: curIdx) { _, block in
+            let pagePendingCount = art.pendingErrors.filter { $0.pageIndex == block.pageIndex && !$0.resolved }.count
+            readContent(block: block, pagePendingCount: pagePendingCount, fontSize: fontSize)
+        }
+    }
+
+    /// 结果态的翻页区：每段各自的结论卡、错句与逐字对照
+    private func resultPager(art: ArticleItem, pages: [ArticlePageBlock], curIdx: Int, settings: AppSettings) -> some View {
+        pagedContainer(pages: pages, curIdx: curIdx) { _, block in
+            let pageErrors = art.pendingErrors.filter { $0.pageIndex == block.pageIndex }
+            let latest = art.sessions.last { $0.pageIndex == block.pageIndex }
+            resultContent(block: block, art: art, pageErrors: pageErrors, latest: latest, settings: settings)
+        }
+    }
+
+    /// 横向排列各段，内容跟手平移；只有超过阈值或快速滑动才切换，边界段抵抗拖动不循环
+    private func pagedContainer<PageContent: View>(
+        pages: [ArticlePageBlock],
+        curIdx: Int,
+        @ViewBuilder page: @escaping (Int, ArticlePageBlock) -> PageContent
+    ) -> some View {
+        let items = pages.isEmpty
+            ? [ArticlePageBlock(pageIndex: 0, pageNumber: 1, text: "", sentences: [], sentenceStartIndex: 0)]
+            : pages
+        let count = items.count
+        let safeCur = min(max(0, curIdx), count - 1)
+        return GeometryReader { geo in
+            let width = geo.size.width
+            let height = geo.size.height
+            let content = HStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.offset) { idx, block in
+                    ScrollView(.vertical) {
+                        page(idx, block)
+                    }
+                    .frame(width: width, height: height)
+                }
+            }
+            .offset(x: -CGFloat(safeCur) * width + dragOffset)
+            .frame(height: height, alignment: .topLeading)
+            if count > 1 {
+                content.simultaneousGesture(pagerSwipeGesture(width: width, pageCount: count, curIdx: safeCur))
+            } else {
+                content
+            }
+        }
+        .clipped()
+        .contentShape(Rectangle())
+    }
+
+    private func pagerSwipeGesture(width: CGFloat, pageCount: Int, curIdx: Int) -> some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                guard pageCount > 1, !isRecordingOrBusy else { return }
+                if !draggingHorizontal {
+                    draggingHorizontal = true
+                    dragLockedVertical = false
+                }
+                if dragLockedVertical { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if abs(dy) > abs(dx) && abs(dy) > 10 {
+                    dragLockedVertical = true
+                    withAnimation(.easeOut(duration: 0.15)) { dragOffset = 0 }
+                    return
+                }
+                guard abs(dx) >= abs(dy) else { return }
+                dragOffset = resistedDragOffset(dx, curIdx: curIdx, pageCount: pageCount)
+            }
+            .onEnded { value in
+                let wasActive = draggingHorizontal
+                let lockedVertical = dragLockedVertical
+                draggingHorizontal = false
+                dragLockedVertical = false
+                guard pageCount > 1, !isRecordingOrBusy, wasActive, !lockedVertical else {
+                    if dragOffset != 0 {
+                        withAnimation(.easeOut(duration: 0.18)) { dragOffset = 0 }
+                    }
+                    return
+                }
+                let dx = value.translation.width
+                let projected = value.predictedEndTranslation.width - dx
+                let distanceThreshold = max(width / 5, 44)
+                let velocityThreshold: CGFloat = 80
+                var target = curIdx
+                if dx <= -distanceThreshold || (dx <= -12 && projected <= -velocityThreshold) {
+                    if curIdx + 1 < pageCount { target = curIdx + 1 }
+                } else if dx >= distanceThreshold || (dx >= 12 && projected >= velocityThreshold) {
+                    if curIdx > 0 { target = curIdx - 1 }
+                }
+                if target != curIdx {
+                    withAnimation(.easeOut(duration: 0.24)) {
+                        dragOffset = 0
+                        switchPage(to: target + 1)
+                    }
+                } else {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        dragOffset = 0
+                    }
+                }
+            }
+    }
+
+    /// 第一段继续向右、最后一段继续向左时加阻尼，停在原地不循环
+    private func resistedDragOffset(_ dx: CGFloat, curIdx: Int, pageCount: Int) -> CGFloat {
+        if dx < 0 && curIdx >= pageCount - 1 { return dx * 0.25 }
+        if dx > 0 && curIdx <= 0 { return dx * 0.25 }
+        return dx
+    }
+
+    /// 录音中或识别忙碌中禁止翻页，防止录音归到错的一段
+    private var isRecordingOrBusy: Bool {
+        isBusy || isFullRecording || recSentenceIdx >= 0
+    }
+
+    /// 点箭头 / 圆点与横向滑动共用的切段入口：更新当前段、「第 n / N 段」、圆点高亮，
+    /// 停止示范语音与朗读回放，不自动开始录音或播放
+    private func switchPage(to newPage: Int) {
+        guard let r = resolved() else { return }
+        let count = max(r.pages.count, 1)
+        let clamped = min(max(1, newPage), count)
+        let current = currentPageIndex(art: r.art, pageCount: r.pages.count) + 1
+        guard clamped != current else { return }
+        readingPage = clamped
+        isPeeking = false
+        dragOffset = 0
+        stopAllPlayback()
+    }
+
+    private func resetDragState() {
+        dragOffset = 0
+        draggingHorizontal = false
+        dragLockedVertical = false
+    }
+
     // MARK: 背诵态
 
-    private func readContent(block: ArticlePageBlock, segProg: [SegmentProgress], pageCount: Int, curIdx: Int, pagePendingCount: Int, fontSize: Int) -> some View {
+    private func readContent(block: ArticlePageBlock, pagePendingCount: Int, fontSize: Int) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if pagePendingCount > 0 {
                 pendingHintBar(count: pagePendingCount)
             }
             paperCard(block: block, fontSize: fontSize)
-            if pageCount > 1 {
-                SegmentSwitcher(progress: segProg, current: curIdx + 1) { newPage in
-                    readingPage = newPage
-                    isPeeking = false
-                    stopAllPlayback()
-                }
-                .frame(maxWidth: .infinity)
-            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -1754,7 +2069,7 @@ struct ArticlePracticeView: View {
         }
     }
 
-    private func resultContent(block: ArticlePageBlock, art: ArticleItem, pageErrors: [PendingReadingError], latest: ReadingSession?, segProg: [SegmentProgress], pageCount: Int, curIdx: Int, settings: AppSettings) -> some View {
+    private func resultContent(block: ArticlePageBlock, art: ArticleItem, pageErrors: [PendingReadingError], latest: ReadingSession?, settings: AppSettings) -> some View {
         let pagePending = pageErrors.filter { !$0.resolved }
         let latestDiff = latest.map { ReadingDiffEngine.computeDiff(expectedText: block.text, actualText: $0.recognizedText, homophoneTolerance: settings.homophoneTolerance) }
         let attempts = art.sessions.filter { $0.pageIndex == block.pageIndex }.count
@@ -1769,14 +2084,6 @@ struct ArticlePracticeView: View {
         }
 
         return VStack(alignment: .leading, spacing: 14) {
-            if pageCount > 1 {
-                SegmentSwitcher(progress: segProg, current: curIdx + 1) { newPage in
-                    readingPage = newPage
-                    stopAllPlayback()
-                }
-                .frame(maxWidth: .infinity)
-            }
-
             VerdictCard(verdict: verdict, diff: latestDiff)
 
             // 小标题 + 说明：靠间距分开，不叠在一起

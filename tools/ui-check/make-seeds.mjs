@@ -68,6 +68,14 @@ const result = {
       pages: [], status: 'PRACTICING', archived: false,
       createdAt: '__NOW_MINUS_5D_MS__', updatedAt: '__NOW_MINUS_5D_MS__', lastPassedAt: 0, reviewStage: 0,
       sessions: [], pendingErrors: []
+    },
+    {
+      // 12 句、每段 5 句 → 3 段：用来截图检查朗读页左右滑动翻页（已通关、复习计划已完成，不进今日任务）
+      id: 'art_seed_huoshaoyun', title: '《火烧云》·萧红', lang: 'ZH', tag: '语文·三年级下册', sourceType: 'PDF导入',
+      content: '晚饭过后，火烧云上来了。\n霞光照得小孩子的脸红红的。\n大白狗变成红的了。\n红公鸡变成金的了。\n黑母鸡变成紫檀色的了。\n喂猪的老头儿笑盈盈的。\n他的两头小白猪变成小金猪了。\n旁边走来个乘凉的人对他说。\n您老人家必要高寿，您老是金胡子了。\n天空的云从西边一直烧到东边。\n红彤彤的，好像是天空着了火。\n一会儿红彤彤的，一会儿金灿灿的。',
+      pages: [], status: 'PASSED', archived: false,
+      createdAt: '__NOW_MINUS_3D_MS__', updatedAt: '__NOW_MINUS_1D_MS__', lastPassedAt: '__NOW_MINUS_1D_MS__', reviewStage: 5,
+      sessions: [], pendingErrors: []
     }
   ],
   homeworks: [],

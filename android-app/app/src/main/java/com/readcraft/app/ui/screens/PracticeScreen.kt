@@ -30,6 +30,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,6 +71,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -448,23 +453,58 @@ fun ArticlePracticeScreen(
 
     // ---------- 当前段与派生数据 ----------
     val curBlock = articlePages.getOrElse(readingPage - 1) { articlePages.first() }
-    val pageErrors = article.pendingErrors.filter { it.pageIndex == curBlock.pageIndex }
-    val pagePending = pageErrors.filter { !it.resolved }
-    val latestForPage = article.sessions.lastOrNull { it.pageIndex == curBlock.pageIndex }
-    val latestDiff = remember(latestForPage?.recognizedText, curBlock.text, settings.homophoneTolerance) {
-        latestForPage?.let { ReadingDiffEngine.computeDiff(curBlock.text, it.recognizedText, homophoneTolerance = settings.homophoneTolerance) }
-    }
-    val attempts = article.sessions.count { it.pageIndex == curBlock.pageIndex }
-    val verdict = when {
-        latestDiff != null -> HomeAgenda.verdict(latestDiff.accuracy, settings.passThreshold, pagePending.size, attempts)
-        pagePending.isNotEmpty() -> HomeAgenda.Verdict(false, "还要练 ${pagePending.size} 句", "把这几句再读一遍就过关了")
-        else -> HomeAgenda.Verdict(false, "这一段还没读过", "先读一遍，看看读得怎么样")
-    }
-    var editableTranscript by remember(latestForPage?.id) { mutableStateOf(latestForPage?.recognizedText.orEmpty()) }
 
     val readParaKey = "read_para_${curBlock.pageIndex}"
     val isReadingPara = ttsActiveKey == readParaKey
     val isLoadingPara = ttsLoadingKey == readParaKey
+
+    /** 切换段：点箭头、圆点、左右滑动都走这里。换段时停掉正在播放的示范语音和朗读回放，不自动开始录音 */
+    fun goToPage(page: Int) {
+        val target = page.coerceIn(1, articlePages.size.coerceAtLeast(1))
+        if (target == readingPage) return
+        readingPage = target
+        stopAllPlayback()
+    }
+
+    /** 某一段现在是什么结果（结论卡用）：按这一段最近一次朗读和没读准的句子算 */
+    fun verdictOf(block: ArticlePageBlock): HomeAgenda.Verdict {
+        val pending = article.pendingErrors.filter { it.pageIndex == block.pageIndex && !it.resolved }
+        val session = article.sessions.lastOrNull { it.pageIndex == block.pageIndex }
+        val diff = session?.let { ReadingDiffEngine.computeDiff(block.text, it.recognizedText, homophoneTolerance = settings.homophoneTolerance) }
+        val tries = article.sessions.count { it.pageIndex == block.pageIndex }
+        return when {
+            diff != null -> HomeAgenda.verdict(diff.accuracy, settings.passThreshold, pending.size, tries)
+            pending.isNotEmpty() -> HomeAgenda.Verdict(false, "还要练 ${pending.size} 句", "把这几句再读一遍就过关了")
+            else -> HomeAgenda.Verdict(false, "这一段还没读过", "先读一遍，看看读得怎么样")
+        }
+    }
+
+    /** 结果态里改完识别出的文字后重新比对这一段 */
+    fun recomputeTranscript(block: ArticlePageBlock, session: ReadingSession, clean: String) {
+        val newDiff = ReadingDiffEngine.computeDiff(block.text, clean, homophoneTolerance = settings.homophoneTolerance)
+        val newErrs = ReadingDiffEngine.detectErrorSentences(
+            block.text, clean, block.pageIndex, block.sentenceStartIndex, homophoneTolerance = settings.homophoneTolerance
+        )
+        val updatedSessions = article.sessions.map { s ->
+            if (s.id == session.id) s.copy(recognizedText = clean, accuracy = newDiff.accuracy, errorCount = newDiff.miss + newDiff.sub + newDiff.extra) else s
+        }
+        val mergedErrs = article.pendingErrors.filter { it.pageIndex != block.pageIndex && !it.resolved } + newErrs
+        val segList = PaginationEngine.computeSegmentProgressList(articlePages.size, updatedSessions, mergedErrs, settings.passThreshold)
+        val allPassed = segList.isNotEmpty() && segList.all { it.passed }
+        val now = System.currentTimeMillis()
+        val pass = PaginationEngine.applyPassResult(article, allPassed, now)
+        repo.upsertArticle(
+            article.copy(
+                sessions = updatedSessions,
+                pendingErrors = mergedErrs,
+                status = pass.status,
+                lastPassedAt = pass.lastPassedAt,
+                reviewStage = pass.reviewStage,
+                updatedAt = now
+            )
+        )
+        Toast.makeText(context, "重新比对：${newDiff.accuracy}%", Toast.LENGTH_SHORT).show()
+    }
 
     Column(
         modifier = Modifier
@@ -503,12 +543,13 @@ fun ArticlePracticeScreen(
 
         if (mode == PracticeMode.Read) {
             ReadBody(
-                pageCount = articlePages.size,
+                pages = articlePages,
+                pendingErrors = article.pendingErrors,
                 segmentProgressList = segmentProgressList,
                 readingPage = readingPage,
-                onPageChange = { readingPage = it },
+                onPageChange = { goToPage(it) },
                 curBlock = curBlock,
-                pagePending = pagePending,
+                pagingEnabled = !isFullRecording && !isBusy,
                 onPracticeErrors = { mode = PracticeMode.Result },
                 maskMode = maskMode,
                 isPeeking = isPeeking,
@@ -548,50 +589,19 @@ fun ArticlePracticeScreen(
             )
         } else {
             ResultBody(
-                pageCount = articlePages.size,
+                pages = articlePages,
+                article = article,
+                settings = settings,
                 segmentProgressList = segmentProgressList,
                 readingPage = readingPage,
-                onPageChange = { readingPage = it },
-                curBlock = curBlock,
-                pageErrors = pageErrors,
-                verdict = verdict,
-                latestDiff = latestDiff,
-                hasSession = latestForPage != null,
+                onPageChange = { goToPage(it) },
+                verdictOf = { verdictOf(it) },
+                pagingEnabled = recSentenceIndex < 0 && !isBusy,
                 detailsExpanded = detailsExpanded,
                 onToggleDetails = { detailsExpanded = !detailsExpanded },
-                editableTranscript = editableTranscript,
-                onTranscriptChange = { editableTranscript = it },
-                onRecompute = {
-                    val session = latestForPage ?: return@ResultBody
-                    val clean = editableTranscript.trim()
-                    val block = articlePages.getOrElse(session.pageIndex) { curBlock }
-                    val newDiff = ReadingDiffEngine.computeDiff(block.text, clean, homophoneTolerance = settings.homophoneTolerance)
-                    val newErrs = ReadingDiffEngine.detectErrorSentences(
-                        block.text, clean, block.pageIndex, block.sentenceStartIndex, homophoneTolerance = settings.homophoneTolerance
-                    )
-                    val updatedSessions = article.sessions.map { s ->
-                        if (s.id == session.id) s.copy(recognizedText = clean, accuracy = newDiff.accuracy, errorCount = newDiff.miss + newDiff.sub + newDiff.extra) else s
-                    }
-                    val mergedErrs = article.pendingErrors.filter { it.pageIndex != block.pageIndex && !it.resolved } + newErrs
-                    val segList = PaginationEngine.computeSegmentProgressList(articlePages.size, updatedSessions, mergedErrs, settings.passThreshold)
-                    val allPassed = segList.isNotEmpty() && segList.all { it.passed }
-                    val now = System.currentTimeMillis()
-                    val pass = PaginationEngine.applyPassResult(article, allPassed, now)
-                    repo.upsertArticle(
-                        article.copy(
-                            sessions = updatedSessions,
-                            pendingErrors = mergedErrs,
-                            status = pass.status,
-                            lastPassedAt = pass.lastPassedAt,
-                            reviewStage = pass.reviewStage,
-                            updatedAt = now
-                        )
-                    )
-                    Toast.makeText(context, "重新比对：${newDiff.accuracy}%", Toast.LENGTH_SHORT).show()
-                },
+                onRecompute = { block, session, clean -> recomputeTranscript(block, session, clean) },
                 isAiLoading = isAiLoading,
-                onAiFeedback = { latestForPage?.let { runAiFeedback(curBlock, it) } },
-                aiFeedback = latestForPage?.aiFeedback.orEmpty(),
+                onAiFeedback = { block, session -> runAiFeedback(block, session) },
                 recSentenceIndex = recSentenceIndex,
                 recordSec = recordSec,
                 playingAudioPath = playingAudioPath,
@@ -794,14 +804,32 @@ fun ArticlePracticeScreen(
 
 // ===================== 背诵态 =====================
 
+/** 当前显示的是哪一段：左右滑动翻页和点箭头、圆点共用同一个段号 */
+@Composable
+private fun rememberSegmentPager(readingPage: Int, pageCount: Int, onPageChange: (Int) -> Unit): PagerState {
+    val pagerState = rememberPagerState(initialPage = (readingPage - 1).coerceIn(0, (pageCount - 1).coerceAtLeast(0))) { pageCount }
+    val latestOnPageChange by rememberUpdatedState(onPageChange)
+    // 手指滑完停在新的一段：把段号同步给外层
+    LaunchedEffect(pagerState, pageCount) {
+        snapshotFlow { pagerState.settledPage }.collect { page -> latestOnPageChange(page + 1) }
+    }
+    // 外层段号变了（点了箭头 / 圆点、「下一段」按钮）：滚到那一段
+    LaunchedEffect(readingPage, pageCount) {
+        val target = (readingPage - 1).coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+        if (pagerState.currentPage != target) pagerState.animateScrollToPage(target)
+    }
+    return pagerState
+}
+
 @Composable
 private fun ReadBody(
-    pageCount: Int,
+    pages: List<ArticlePageBlock>,
+    pendingErrors: List<PendingReadingError>,
     segmentProgressList: List<SegmentProgress>,
     readingPage: Int,
     onPageChange: (Int) -> Unit,
     curBlock: ArticlePageBlock,
-    pagePending: List<PendingReadingError>,
+    pagingEnabled: Boolean,
     onPracticeErrors: () -> Unit,
     maskMode: Int,
     isPeeking: Boolean,
@@ -809,87 +837,108 @@ private fun ReadBody(
     fontSizeSp: Int,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        if (pagePending.isNotEmpty()) {
-            Row(
+    val pageCount = pages.size
+    val pagerState = rememberSegmentPager(readingPage = readingPage, pageCount = pageCount, onPageChange = onPageChange)
+    Column(modifier = modifier.fillMaxWidth()) {
+        // 左右滑动翻页：每一段各自竖向滚动，内容跟着手指横向移动
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            userScrollEnabled = pagingEnabled,
+            beyondViewportPageCount = 1
+        ) { page ->
+            val block = pages.getOrElse(page) { curBlock }
+            val pendingCount = pendingErrors.count { it.pageIndex == block.pageIndex && !it.resolved }
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ArcoColors.WarningLight)
-                    .clickable(onClick = onPracticeErrors)
-                    .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    "这一段还有 ${pagePending.size} 句没读准",
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF9A4D00),
-                    modifier = Modifier.weight(1f).padding(vertical = 8.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("去练一句", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF9A4D00))
-                Spacer(Modifier.width(2.dp))
-                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color(0xFF9A4D00), modifier = Modifier.size(20.dp))
-            }
-        }
+                if (pendingCount > 0) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(ArcoColors.WarningLight)
+                            .clickable { if (block.pageIndex == curBlock.pageIndex) onPracticeErrors() }
+                            .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "这一段还有 $pendingCount 句没读准",
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF9A4D00),
+                            modifier = Modifier.weight(1f).padding(vertical = 8.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("去练一句", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF9A4D00))
+                        Spacer(Modifier.width(2.dp))
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color(0xFF9A4D00), modifier = Modifier.size(20.dp))
+                    }
+                }
 
-        // 一张「课本纸」：正文是这一屏最大的字
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .shadow(4.dp, RoundedCornerShape(20.dp))
-                .clip(RoundedCornerShape(20.dp))
-                .background(ArcoColors.CardBg)
-                .padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 28.dp)
-        ) {
-            val displayText = if (maskMode == 0 || isPeeking) {
-                curBlock.text
-            } else {
-                curBlock.sentences.joinToString("\n") { s -> HomeAgenda.maskedSentence(s, maskMode) }
-            }
-            // 填空线排成浅色，看起来像课本上的横线，而不是一排黑色色块
-            val annotated = remember(displayText, maskMode, isPeeking) { buildMaskedAnnotated(displayText) }
-            Text(
-                annotated,
-                fontFamily = ReadingFontFamily,
-                fontSize = fontSizeSp.sp,
-                lineHeight = (fontSizeSp * 1.8f).sp,
-                color = ArcoColors.TextPrimary,
-                // 诗按行居中，像课本；长句散文靠左
-                textAlign = if (HomeAgenda.isVerse(curBlock.text)) TextAlign.Center else TextAlign.Unspecified
-            )
-            if (maskMode != 0) {
-                Spacer(Modifier.height(22.dp))
-                Box(
+                // 一张「课本纸」：正文是这一屏最大的字
+                Column(
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(ArcoColors.PrimaryLight)
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onPress = {
-                                    onPeekChange(true)
-                                    tryAwaitRelease()
-                                    onPeekChange(false)
-                                }
-                            )
-                        }
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .fillMaxWidth()
+                        .shadow(4.dp, RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(ArcoColors.CardBg)
+                        .padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 28.dp)
                 ) {
-                    Text("按住偷看原文", fontSize = 14.sp, color = ArcoColors.Primary, fontWeight = FontWeight.Medium)
+                    val displayText = if (maskMode == 0 || isPeeking) {
+                        block.text
+                    } else {
+                        block.sentences.joinToString("\n") { s -> HomeAgenda.maskedSentence(s, maskMode) }
+                    }
+                    // 填空线排成浅色，看起来像课本上的横线，而不是一排黑色色块
+                    val annotated = remember(displayText, maskMode, isPeeking) { buildMaskedAnnotated(displayText) }
+                    Text(
+                        annotated,
+                        fontFamily = ReadingFontFamily,
+                        fontSize = fontSizeSp.sp,
+                        lineHeight = (fontSizeSp * 1.8f).sp,
+                        color = ArcoColors.TextPrimary,
+                        // 诗按行居中，像课本；长句散文靠左
+                        textAlign = if (HomeAgenda.isVerse(block.text)) TextAlign.Center else TextAlign.Unspecified
+                    )
+                    if (maskMode != 0) {
+                        Spacer(Modifier.height(22.dp))
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(ArcoColors.PrimaryLight)
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onPress = {
+                                            onPeekChange(true)
+                                            tryAwaitRelease()
+                                            onPeekChange(false)
+                                        }
+                                    )
+                                }
+                                .padding(horizontal = 20.dp, vertical = 12.dp)
+                        ) {
+                            Text("按住偷看原文", fontSize = 14.sp, color = ArcoColors.Primary, fontWeight = FontWeight.Medium)
+                        }
+                    }
                 }
             }
         }
 
+        // 段切换条固定在翻页区下方，不随页面滑走
         if (pageCount > 1) {
-            SegmentSwitcher(progress = segmentProgressList, current = readingPage, onChange = onPageChange)
+            SegmentSwitcher(
+                progress = segmentProgressList,
+                current = readingPage,
+                onChange = onPageChange,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 2.dp)
+            )
         }
     }
 }
@@ -898,11 +947,12 @@ private fun ReadBody(
 private fun SegmentSwitcher(
     progress: List<SegmentProgress>,
     current: Int,
-    onChange: (Int) -> Unit
+    onChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     // 段数不多时画圆点，每个圆点的可点区域有 44dp 高；段数很多时圆点会挤到两边的箭头上，只留「第 n / N 段」
     val showDots = progress.size in 2..12
-    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onChange(current - 1) }, enabled = current > 1, modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Rounded.ChevronLeft, contentDescription = "上一段", tint = if (current > 1) ArcoColors.TextPrimary else ArcoColors.BorderStrong)
@@ -1095,23 +1145,19 @@ private fun ReadActionBar(
 
 @Composable
 private fun ResultBody(
-    pageCount: Int,
+    pages: List<ArticlePageBlock>,
+    article: ArticleItem,
+    settings: AppSettings,
     segmentProgressList: List<SegmentProgress>,
     readingPage: Int,
     onPageChange: (Int) -> Unit,
-    curBlock: ArticlePageBlock,
-    pageErrors: List<PendingReadingError>,
-    verdict: HomeAgenda.Verdict,
-    latestDiff: ReadingDiffResult?,
-    hasSession: Boolean,
+    verdictOf: (ArticlePageBlock) -> HomeAgenda.Verdict,
+    pagingEnabled: Boolean,
     detailsExpanded: Boolean,
     onToggleDetails: () -> Unit,
-    editableTranscript: String,
-    onTranscriptChange: (String) -> Unit,
-    onRecompute: () -> Unit,
+    onRecompute: (ArticlePageBlock, ReadingSession, String) -> Unit,
     isAiLoading: Boolean,
-    onAiFeedback: () -> Unit,
-    aiFeedback: String,
+    onAiFeedback: (ArticlePageBlock, ReadingSession) -> Unit,
     recSentenceIndex: Int,
     recordSec: Int,
     playingAudioPath: String,
@@ -1127,60 +1173,84 @@ private fun ResultBody(
     onReadAgain: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = modifier
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            if (pageCount > 1) {
-                SegmentSwitcher(progress = segmentProgressList, current = readingPage, onChange = onPageChange)
+    val pageCount = pages.size
+    val pagerState = rememberSegmentPager(readingPage = readingPage, pageCount = pageCount, onPageChange = onPageChange)
+    Column(modifier = modifier.fillMaxWidth()) {
+        // 段切换条固定在翻页区上方，不随页面滑走
+        if (pageCount > 1) {
+            SegmentSwitcher(
+                progress = segmentProgressList,
+                current = readingPage,
+                onChange = onPageChange,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)
+            )
+        }
+        // 左右滑动翻页：每一段各自竖向滚动
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            userScrollEnabled = pagingEnabled,
+            beyondViewportPageCount = 1
+        ) { page ->
+            val block = pages.getOrElse(page) { pages.first() }
+            val pageErrors = article.pendingErrors.filter { it.pageIndex == block.pageIndex }
+            val latestForPage = article.sessions.lastOrNull { it.pageIndex == block.pageIndex }
+            val latestDiff = remember(latestForPage?.recognizedText, block.text, settings.homophoneTolerance) {
+                latestForPage?.let { ReadingDiffEngine.computeDiff(block.text, it.recognizedText, homophoneTolerance = settings.homophoneTolerance) }
             }
+            // 每一段各自编辑识别出的文字：这一段来了新的朗读记录就换成最新的
+            var editableTranscript by remember(block.pageIndex, latestForPage?.id) { mutableStateOf(latestForPage?.recognizedText.orEmpty()) }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                VerdictCard(verdict = verdictOf(block), latestDiff = latestDiff)
 
-            VerdictCard(verdict = verdict, latestDiff = latestDiff)
-
-            // 小标题 + 说明 + 卡片：标题和说明靠间距分开，不叠在一起
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = 4.dp)) {
-                Text("读错的地方", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
-                when {
-                    pageErrors.any { !it.resolved } -> Text("点「只练这句」单独重读", fontSize = 13.sp, lineHeight = 18.sp, color = ArcoColors.TextMuted)
-                    hasSession -> Text("这一段没有读错的地方", fontSize = 13.sp, lineHeight = 18.sp, color = ArcoColors.TextMuted)
-                    else -> Text("读一遍就知道哪里读错了", fontSize = 13.sp, lineHeight = 18.sp, color = ArcoColors.TextMuted)
+                // 小标题 + 说明 + 卡片：标题和说明靠间距分开，不叠在一起
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = 4.dp)) {
+                    Text("读错的地方", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
+                    when {
+                        pageErrors.any { !it.resolved } -> Text("点「只练这句」单独重读", fontSize = 13.sp, lineHeight = 18.sp, color = ArcoColors.TextMuted)
+                        latestForPage != null -> Text("这一段没有读错的地方", fontSize = 13.sp, lineHeight = 18.sp, color = ArcoColors.TextMuted)
+                        else -> Text("读一遍就知道哪里读错了", fontSize = 13.sp, lineHeight = 18.sp, color = ArcoColors.TextMuted)
+                    }
                 }
-            }
-            pageErrors
-                .sortedWith(compareBy<PendingReadingError> { it.resolved }.thenBy { it.sentenceIndex })
-                .forEach { err ->
-                    ErrorCard(
-                        err = err,
-                        block = curBlock,
-                        recSentenceIndex = recSentenceIndex,
-                        recordSec = recordSec,
-                        playingAudioPath = playingAudioPath,
-                        ttsActiveKey = ttsActiveKey,
-                        ttsLoadingKey = ttsLoadingKey,
-                        onReplay = onReplay,
-                        onListen = onListenSentence,
-                        onRecord = onRecordSentence,
-                        onMarkResolved = onMarkResolved,
-                        onRetest = onRetest
+                pageErrors
+                    .sortedWith(compareBy<PendingReadingError> { it.resolved }.thenBy { it.sentenceIndex })
+                    .forEach { err ->
+                        ErrorCard(
+                            err = err,
+                            block = block,
+                            recSentenceIndex = recSentenceIndex,
+                            recordSec = recordSec,
+                            playingAudioPath = playingAudioPath,
+                            ttsActiveKey = ttsActiveKey,
+                            ttsLoadingKey = ttsLoadingKey,
+                            onReplay = onReplay,
+                            onListen = onListenSentence,
+                            onRecord = onRecordSentence,
+                            onMarkResolved = onMarkResolved,
+                            onRetest = onRetest
+                        )
+                    }
+
+                if (latestForPage != null && latestDiff != null) {
+                    DetailsCard(
+                        sourceText = block.text,
+                        expanded = detailsExpanded,
+                        onToggle = onToggleDetails,
+                        latestDiff = latestDiff,
+                        editableTranscript = editableTranscript,
+                        onTranscriptChange = { editableTranscript = it },
+                        onRecompute = { onRecompute(block, latestForPage, editableTranscript.trim()) },
+                        isAiLoading = isAiLoading,
+                        onAiFeedback = { onAiFeedback(block, latestForPage) },
+                        aiFeedback = latestForPage.aiFeedback
                     )
                 }
-
-            if (hasSession && latestDiff != null) {
-                DetailsCard(
-                    sourceText = curBlock.text,
-                    expanded = detailsExpanded,
-                    onToggle = onToggleDetails,
-                    latestDiff = latestDiff,
-                    editableTranscript = editableTranscript,
-                    onTranscriptChange = onTranscriptChange,
-                    onRecompute = onRecompute,
-                    isAiLoading = isAiLoading,
-                    onAiFeedback = onAiFeedback,
-                    aiFeedback = aiFeedback
-                )
             }
         }
 

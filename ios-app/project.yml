@@ -20,8 +20,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.readcraft.app
         PRODUCT_NAME: ReadCraft
-        MARKETING_VERSION: "1.7.0"
-        CURRENT_PROJECT_VERSION: "18"
+        MARKETING_VERSION: "1.8.0"
+        CURRENT_PROJECT_VERSION: "19"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: Info.plist
