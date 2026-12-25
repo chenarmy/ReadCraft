@@ -4,7 +4,7 @@ import {
   applyUpdateProxyPrefix
 } from '@/utils/jsonHelper.uts'
 
-export const APP_CURRENT_VERSION = '1.7.0'
+export const APP_CURRENT_VERSION = '1.8.0'
 export const VERSION_MANIFEST_URL = 'https://github.com/chenarmy/ReadCraft/releases/latest/download/version.json'
 export const GITHUB_LATEST_API_URL = 'https://api.github.com/repos/chenarmy/ReadCraft/releases/latest'
 export const RELEASES_PAGE_URL = 'https://github.com/chenarmy/ReadCraft/releases'
