@@ -2714,12 +2714,12 @@ console.log('   PASSED downloads by task record');
 console.log('8) Validating uni-app x manifest.json, pages.json, TabBar PNGs & ArcoIcon SVGs...');
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
 assert.ok(manifest['uni-app-x'] !== undefined, 'manifest.json must declare uni-app-x');
-assert.equal(manifest.versionName, '1.9.0', 'manifest versionName must be 1.4.1');
-assert.equal(String(manifest.versionCode), '190', 'manifest versionCode must be 141');
+assert.equal(manifest.versionName, '1.9.1', 'manifest versionName must be 1.4.1');
+assert.equal(String(manifest.versionCode), '191', 'manifest versionCode must be 141');
 const perms = manifest['app-android'].distribute.permissions.join('\n');
 assert.ok(perms.includes('CAMERA') && perms.includes('RECORD_AUDIO'), 'Missing camera/record permissions');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-assert.equal(pkg.version, '1.9.0', 'package.json version must be 1.4.1');
+assert.equal(pkg.version, '1.9.1', 'package.json version must be 1.4.1');
 
 const pagesJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'pages.json'), 'utf8'));
 for (const p of pagesJson.pages) {

@@ -1,6 +1,6 @@
 {
   "name": "readcraft-uniappx",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "private": true,
   "description": "读伴 ReadCraft · 基于 uni-app x 的背诵与作业检查助手（暖纸底色、楷体诗文、一屏一件事）",
   "scripts": {
