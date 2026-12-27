@@ -15,10 +15,10 @@ struct HomeworkHomeView: View {
     @State private var currentPage: Int = 1
     @State private var showCamera: Bool = false
     @State private var pickedPhotoItem: PhotosPickerItem? = nil
-    /// 相机拍完还没弹出的照片：等相机弹层完全收起后再交给框选页，避免两个弹层抢着弹出（框选页会空白或被一起收掉）
+    /// 相机拍完还没弹出的照片：等相机弹层完全收起后再交给框选页，避免两个弹层抢着弹出
     @State private var pendingCameraImage: UIImage? = nil
-    @State private var cropImage: UIImage? = nil
-    @State private var showCropper: Bool = false
+    /// 要框选的照片；非空时弹出框选页。用 item 驱动而不是 isPresented：同一次更新里先放图再置 isPresented，框选页会读到旧的空值而整屏空白
+    @State private var cropImage: CropImageItem? = nil
     @State private var alertMsg: String = ""
     @State private var showAlert: Bool = false
     @State private var deleteTarget: HomeworkRecord? = nil
@@ -117,39 +117,35 @@ struct HomeworkHomeView: View {
                     if let data = try? await newItem.loadTransferable(type: Data.self),
                        let img = UIImage(data: data) {
                         await MainActor.run {
-                            cropImage = img
-                            showCropper = true
+                            cropImage = CropImageItem(image: img)
                             pickedPhotoItem = nil
                         }
                     }
                 }
             }
             .sheet(isPresented: $showCamera, onDismiss: {
-                // 相机弹层完全收起后再显示框选页：同一次更新里又关 sheet 又开 fullScreenCover，框选页会空白或被一起收掉
+                // 相机弹层完全收起后再显示框选页，两个弹层不抢着弹
                 guard let img = pendingCameraImage else { return }
                 pendingCameraImage = nil
                 DispatchQueue.main.async {
-                    cropImage = img
-                    showCropper = true
+                    cropImage = CropImageItem(image: img)
                 }
             }) {
                 CameraPickerView(sourceType: .camera) { img in
                     pendingCameraImage = img
                 }
             }
-            .fullScreenCover(isPresented: $showCropper) {
-                if let img = cropImage {
-                    ImageCropperSheet(
-                        image: img,
-                        onCancel: { showCropper = false },
-                        onConfirm: { cropped in
-                            showCropper = false
-                            if let url = store.saveImageToDisk(cropped, prefix: "hw") {
-                                runGrade(url: url)
-                            }
+            .fullScreenCover(item: $cropImage) { item in
+                ImageCropperSheet(
+                    image: item.image,
+                    onCancel: { cropImage = nil },
+                    onConfirm: { cropped in
+                        cropImage = nil
+                        if let url = store.saveImageToDisk(cropped, prefix: "hw") {
+                            runGrade(url: url)
                         }
-                    )
-                }
+                    }
+                )
             }
             .alert("提示", isPresented: $showAlert) {
                 Button("好的", role: .cancel) {}

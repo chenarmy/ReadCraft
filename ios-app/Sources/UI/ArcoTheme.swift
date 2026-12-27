@@ -371,6 +371,13 @@ struct DocumentPickerView: UIViewControllerRepresentable {
     }
 }
 
+/// 要框选的一张照片。框选页用 `fullScreenCover(item:)` 由它驱动：
+/// 之前用 `isPresented` + 同一次更新里先放图，框选页读到的是旧的空值，整屏空白。
+struct CropImageItem: Identifiable {
+    let id = UUID()
+    let image: UIImage
+}
+
 struct ImageCropperSheet: View {
     let image: UIImage
     let onCancel: () -> Void
