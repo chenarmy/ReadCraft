@@ -321,26 +321,20 @@ check "右滑回第 1 段" "第 1 / 3 段"
 adb shell input keyevent 4
 sleep 2
 
-# 我的篇目的筛选：按教材标签筛（状态数字跟着变），按标题搜索，清除后恢复
-shot 20w-today-filters 2
-check "教材筛选行" "全部教材"
-tap_text "小学·一年级上册 1" 1 2
-shot 20x-today-filter-tag 1
+# 我的篇目的筛选弹窗：筛选图标 → 勾一个教材 →「查看 N 篇」→ 列表只剩那一册、摘要行出现 → 清除后恢复
+shot 20w-today-filter-entry 2
+tap_text "筛选" 1 2
+shot 20x-today-filter-sheet 1
+tap_text "小学·一年级上册 1" 1 1
+shot 20y-today-filter-sheet-tag 1
+tap_prefix "查看 "
+sleep 2
+shot 20z-today-filter-applied 1
 check "按教材筛选后只剩这一册" "全部 1"
 check "状态数字跟着教材变" "今日复习 1"
-tap_text "全部教材" 1 1
-tap_text "搜索标题" 1 1
-adb shell input text "sonnet"
-sleep 1
-adb shell input keyevent 111
-sleep 1
-shot 20y-today-search 1
-check "搜索后只剩匹配的一篇" "全部 1"
-check "搜索命中的是英语篇目" "练习中 1"
-tap_text "清除搜索" 1 1
-sleep 1
-shot 20z-today-search-cleared 1
-check "清除搜索后恢复" "全部 6"
+tap_text "清除筛选" 1 2
+shot 210-today-filter-cleared 1
+check "清除筛选后恢复" "全部 6"
 
 tap_text "《静夜思》·李白" 1 3
 shot 21-practice-pending 2

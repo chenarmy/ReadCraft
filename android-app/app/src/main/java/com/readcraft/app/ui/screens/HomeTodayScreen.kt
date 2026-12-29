@@ -8,12 +8,19 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -21,11 +28,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
@@ -33,15 +43,20 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.readcraft.app.data.LocalStoreRepository
 import com.readcraft.app.domain.ArticleFilter
+import com.readcraft.app.domain.ArticleFilterOptions
+import com.readcraft.app.domain.ArticleSort
 import com.readcraft.app.domain.HomeAgenda
 import com.readcraft.app.domain.PaginationEngine
 import com.readcraft.app.model.AppSettings
@@ -72,9 +89,19 @@ import com.readcraft.app.ui.components.LoadMoreFooter
 import com.readcraft.app.ui.theme.ArcoColors
 import com.readcraft.app.ui.theme.ReadingFontFamily
 
+/** 状态筛选的几个标签（列表上方和筛选弹窗里共用同一组） */
+private val STATUS_FILTERS = listOf(
+    "all" to "全部",
+    "practice" to "练习中",
+    "review" to "今日复习",
+    "passed" to "已过关",
+    "archived" to "已归档"
+)
+
 /**
  * 「今日」：孩子每天进来的一页。顶部是今日任务卡（只给一个主操作），下面是「我的篇目」。
  * 家长中心（设置）的入口在右上角的齿轮，不再占用底部 Tab。
+ * 篇目多的时候：列表上方是状态标签；点「筛选」图标打开弹窗，按搜索、教材、语言、来源、只看、排序筛。
  */
 @Composable
 fun ReadingHomeScreen(
@@ -86,9 +113,9 @@ fun ReadingHomeScreen(
 ) {
     val settings = snapshot.settings
     var activeFilter by remember { mutableStateOf("all") }
-    // 教材筛选："" = 全部教材；搜索：按标题包含（空 = 不限）
-    var activeTag by remember { mutableStateOf("") }
-    var searchQuery by remember { mutableStateOf("") }
+    // 筛选弹窗里的条件（状态不算在内，它就是上面的 activeFilter）
+    var options by remember { mutableStateOf(ArticleFilterOptions()) }
+    var showFilterSheet by remember { mutableStateOf(false) }
     var currentPage by remember { mutableIntStateOf(1) }
     var deleteTarget by remember { mutableStateOf<ArticleItem?>(null) }
     // 批量删除：选择模式、已选的篇目 id、确认框
@@ -97,29 +124,36 @@ fun ReadingHomeScreen(
     var showBatchConfirm by remember { mutableStateOf(false) }
     val nowMs = remember(snapshot.articles, settings) { System.currentTimeMillis() }
 
-    val summaries = remember(snapshot.articles, settings, nowMs) {
-        snapshot.articles.associate { it.id to HomeAgenda.summarize(it, settings, nowMs) }
+    // 教材、来源、语言的可选项都按整个文库算，不受其它条件影响
+    val tagCounts = remember(snapshot.articles) { ArticleFilter.tagCounts(snapshot.articles) }
+    val sourceCounts = remember(snapshot.articles) { ArticleFilter.sourceCounts(snapshot.articles) }
+    val langCounts = remember(snapshot.articles) { ArticleFilter.langCounts(snapshot.articles) }
+    // 选中的教材 / 来源 / 语言在文库里已经不存在时当作没选
+    val effectiveOptions = remember(options, tagCounts, sourceCounts, langCounts) {
+        ArticleFilter.sanitized(options, tagCounts, sourceCounts, langCounts)
+    }
+    // 同时满足所有条件的篇目：状态标签上的数字和下面的列表都以它为准
+    val scoped = remember(snapshot.articles, effectiveOptions) { ArticleFilter.apply(snapshot.articles, effectiveOptions) }
+    val summaries = remember(scoped, settings, nowMs) {
+        scoped.associate { it.id to HomeAgenda.summarize(it, settings, nowMs) }
     }
     val tasks = remember(snapshot.articles, settings, nowMs) { HomeAgenda.todayTasks(snapshot.articles, settings, nowMs) }
     val doneCount = tasks.count { it.doneToday }
     val focusTask = tasks.firstOrNull { !it.doneToday }
 
-    // 教材标签和篇数是整个文库的，不受搜索和状态筛选影响；选中的标签失效时回到「全部教材」
-    val tagCounts = remember(snapshot.articles) { ArticleFilter.tagCounts(snapshot.articles) }
-    val effectiveTag = ArticleFilter.effectiveTag(tagCounts, activeTag)
-    val scoped = remember(snapshot.articles, searchQuery, effectiveTag) {
-        ArticleFilter.scoped(snapshot.articles, searchQuery, effectiveTag)
-    }
-    // 状态筛选上的数字 = 当前搜索 + 教材范围内各状态的篇数，和列表里看到的一致
     val counts = remember(summaries, scoped) {
-        listOf("all", "practice", "review", "passed", "archived").associateWith { key ->
-            scoped.count { ArticleFilter.matchesStatus(summaries[it.id]?.state ?: "practice", key) }
+        STATUS_FILTERS.associate { (key, _) ->
+            key to scoped.count { ArticleFilter.matchesStatus(summaries[it.id]?.state ?: "practice", key) }
         }
     }
     val filtered = remember(summaries, activeFilter, scoped) {
         scoped.filter { ArticleFilter.matchesStatus(summaries[it.id]?.state ?: "practice", activeFilter) }
     }
     val paged = PaginationEngine.paginateList(filtered, currentPage, settings.listPageSize, cumulative = true)
+    val activeCount = ArticleFilter.activeCount(effectiveOptions)
+    val summaryText = remember(effectiveOptions, tagCounts, sourceCounts) {
+        ArticleFilter.describe(effectiveOptions, tagCounts.map { it.tag }, sourceCounts.map { it.value })
+    }
 
     // 选择模式下「全选」按当前筛选下的全部篇目算，不只是已经滚动加载出来的那些
     val allSelected = filtered.isNotEmpty() && filtered.all { it.id in selectedIds }
@@ -128,14 +162,6 @@ fun ReadingHomeScreen(
     fun exitSelection() {
         selecting = false
         selectedIds = emptySet()
-    }
-
-    // 教材或搜索变了：回到第 1 页、退出批量选择模式并清空已选（状态筛选在它自己的点击里做同样的事）
-    fun applySearchAndTag(tag: String = activeTag, query: String = searchQuery) {
-        activeTag = tag
-        searchQuery = query
-        currentPage = 1
-        if (selecting) exitSelection()
     }
 
     fun deleteArticle(article: ArticleItem) {
@@ -194,6 +220,8 @@ fun ReadingHomeScreen(
                                 .padding(horizontal = 14.dp, vertical = 12.dp)
                         )
                     } else {
+                        // 筛选图标：有条件生效时是主色，右上角的小圆标写着条件个数
+                        FilterIconButton(activeCount = activeCount, onClick = { showFilterSheet = true })
                         Text(
                             "批量",
                             fontSize = 15.sp,
@@ -202,7 +230,7 @@ fun ReadingHomeScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable { selectedIds = emptySet(); selecting = true }
-                                .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)
+                                .padding(start = 6.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)
                         )
                         Text(
                             "添加",
@@ -218,27 +246,12 @@ fun ReadingHomeScreen(
                 }
             }
 
-            // 搜索标题：输入即筛选；有内容时右侧可以一键清除
-            item(key = "search") {
-                ArticleSearchField(
-                    query = searchQuery,
-                    onQueryChange = { applySearchAndTag(query = it) },
-                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
-                )
-            }
-
             item(key = "filters") {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(
-                        "all" to "全部",
-                        "practice" to "练习中",
-                        "review" to "今日复习",
-                        "passed" to "已过关",
-                        "archived" to "已归档"
-                    ).forEach { (key, label) ->
+                    STATUS_FILTERS.forEach { (key, label) ->
                         HomeChip(
                             text = "$label ${counts[key] ?: 0}",
                             selected = activeFilter == key,
@@ -253,21 +266,41 @@ fun ReadingHomeScreen(
                 }
             }
 
-            // 教材筛选：文库里的标签不足 2 种时没有筛选的意义，整行不显示
-            if (tagCounts.size >= 2) {
-                item(key = "tags") {
+            // 筛选摘要：有条件生效时才显示，一眼看到现在筛了什么，右边可以一键清除
+            if (activeCount > 0) {
+                item(key = "summary") {
                     Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ArcoColors.PrimaryLight)
+                            .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        HomeChip(text = "全部教材", selected = effectiveTag.isEmpty(), onClick = { applySearchAndTag(tag = "") })
-                        tagCounts.forEach { tc ->
-                            HomeChip(
-                                text = "${tc.tag} ${tc.count}",
-                                selected = effectiveTag == tc.tag,
-                                onClick = { applySearchAndTag(tag = tc.tag) }
-                            )
-                        }
+                        Icon(Icons.Rounded.FilterList, contentDescription = null, tint = ArcoColors.Primary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            summaryText,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = ArcoColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(vertical = 8.dp)
+                        )
+                        Text(
+                            "清除筛选",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ArcoColors.Primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    options = ArticleFilterOptions()
+                                    currentPage = 1
+                                }
+                                .padding(horizontal = 10.dp, vertical = 12.dp)
+                        )
                     }
                 }
             }
@@ -276,24 +309,24 @@ fun ReadingHomeScreen(
                 item(key = "empty") {
                     if (snapshot.articles.isEmpty()) {
                         EmptyHome(onPick = { onAddArticle(true) }, onCapture = { onAddArticle(false) })
-                    } else if (searchQuery.isNotBlank() && scoped.isEmpty()) {
-                        ArcoCard {
-                            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    "没有找到标题包含「${searchQuery.trim()}」的篇目",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = ArcoColors.TextSecondary,
-                                    textAlign = TextAlign.Center
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text("换个关键词，或清空搜索", fontSize = 13.sp, color = ArcoColors.TextMuted, textAlign = TextAlign.Center)
-                            }
-                        }
                     } else {
                         ArcoCard {
                             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("这一类暂时没有篇目", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextSecondary)
+                                if (activeCount > 0) {
+                                    Text("没有符合筛选条件的篇目", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextSecondary, textAlign = TextAlign.Center)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text("放宽一点条件，或者清除筛选", fontSize = 13.sp, color = ArcoColors.TextMuted, textAlign = TextAlign.Center)
+                                    Spacer(Modifier.height(12.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            options = ArticleFilterOptions()
+                                            currentPage = 1
+                                        },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) { Text("清除筛选", color = ArcoColors.Primary) }
+                                } else {
+                                    Text("这一类暂时没有篇目", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextSecondary)
+                                }
                             }
                         }
                     }
@@ -401,6 +434,277 @@ fun ReadingHomeScreen(
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } }
         )
     }
+
+    // 筛选弹窗：里面的修改先留在草稿上，点「查看 N 篇」才生效
+    if (showFilterSheet) {
+        FilterSheet(
+            articles = snapshot.articles,
+            settings = settings,
+            nowMs = nowMs,
+            tagCounts = tagCounts,
+            sourceCounts = sourceCounts,
+            langCounts = langCounts,
+            initialOptions = effectiveOptions,
+            initialFilter = activeFilter,
+            onCancel = { showFilterSheet = false },
+            onApply = { newOptions, newFilter ->
+                options = newOptions
+                activeFilter = newFilter
+                currentPage = 1
+                if (selecting) exitSelection()
+                showFilterSheet = false
+            }
+        )
+    }
+}
+
+/** 筛选图标：没有条件生效时是次要文字色；有条件时是主色，右上角小圆标写着条件个数 */
+@Composable
+private fun FilterIconButton(activeCount: Int, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(width = 38.dp, height = 44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            Icons.Rounded.FilterList,
+            contentDescription = "筛选",
+            tint = if (activeCount > 0) ArcoColors.Primary else ArcoColors.TextSecondary,
+            modifier = Modifier.size(22.dp)
+        )
+        if (activeCount > 0) {
+            Text(
+                "$activeCount",
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 4.dp)
+                    .background(ArcoColors.Primary, CircleShape)
+                    .defaultMinSize(minWidth = 16.dp)
+                    .padding(horizontal = 3.dp)
+            )
+        }
+    }
+}
+
+/**
+ * 筛选弹窗（从底部弹出）：搜索、状态、教材、语言、来源、只看、排序。
+ * 除了搜索都要用点选；点「查看 N 篇」才生效并收起，点「取消」或下滑放弃这次的改动。
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun FilterSheet(
+    articles: List<ArticleItem>,
+    settings: AppSettings,
+    nowMs: Long,
+    tagCounts: List<ArticleFilter.TagCount>,
+    sourceCounts: List<ArticleFilter.OptionCount>,
+    langCounts: List<ArticleFilter.OptionCount>,
+    initialOptions: ArticleFilterOptions,
+    initialFilter: String,
+    onCancel: () -> Unit,
+    onApply: (ArticleFilterOptions, String) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var draft by remember { mutableStateOf(initialOptions) }
+    var draftFilter by remember { mutableStateOf(initialFilter) }
+
+    // 「查看 N 篇」的数字按弹窗里当前的条件实时算
+    val previewCount = remember(draft, draftFilter, articles, tagCounts, sourceCounts, langCounts, settings, nowMs) {
+        val scoped = ArticleFilter.apply(articles, ArticleFilter.sanitized(draft, tagCounts, sourceCounts, langCounts))
+        scoped.count { ArticleFilter.matchesStatus(HomeAgenda.summarize(it, settings, nowMs).state, draftFilter) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onCancel,
+        sheetState = sheetState,
+        containerColor = ArcoColors.CardBg,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.92f)
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("筛选篇目", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    draft = ArticleFilterOptions()
+                    draftFilter = "all"
+                }) { Text("重置", color = ArcoColors.Primary, fontWeight = FontWeight.SemiBold) }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                FilterSearchField(
+                    query = draft.query,
+                    onQueryChange = { draft = draft.copy(query = it) },
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+
+                FilterSection("状态") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        STATUS_FILTERS.forEach { (key, label) ->
+                            HomeChip(text = label, selected = draftFilter == key, onClick = { draftFilter = key })
+                        }
+                    }
+                }
+
+                FilterSection("教材") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        tagCounts.forEach { tc ->
+                            val on = tc.tag in draft.tags
+                            HomeChip(
+                                text = "${tc.tag} ${tc.count}",
+                                selected = on,
+                                onClick = { draft = draft.copy(tags = if (on) draft.tags - tc.tag else draft.tags + tc.tag) }
+                            )
+                        }
+                    }
+                }
+
+                // 文库里只有一种语言 / 来源时，这一行没有筛选的意义
+                if (langCounts.size >= 2) {
+                    FilterSection("语言") {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            HomeChip(text = "全部", selected = draft.lang.isEmpty(), onClick = { draft = draft.copy(lang = "") })
+                            langCounts.forEach { lc ->
+                                HomeChip(text = lc.label, selected = draft.lang == lc.value, onClick = { draft = draft.copy(lang = lc.value) })
+                            }
+                        }
+                    }
+                }
+
+                if (sourceCounts.size >= 2) {
+                    FilterSection("来源") {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            sourceCounts.forEach { sc ->
+                                val on = sc.value in draft.sources
+                                HomeChip(
+                                    text = "${sc.label} ${sc.count}",
+                                    selected = on,
+                                    onClick = { draft = draft.copy(sources = if (on) draft.sources - sc.value else draft.sources + sc.value) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                FilterSection("只看") {
+                    Column {
+                        FilterSwitchRow(
+                            label = "还有没读准的句子",
+                            checked = draft.onlyWithErrors,
+                            onCheckedChange = { draft = draft.copy(onlyWithErrors = it) }
+                        )
+                        FilterSwitchRow(
+                            label = "练过的（有朗读记录）",
+                            checked = draft.onlyPracticed,
+                            onCheckedChange = { draft = draft.copy(onlyPracticed = it) }
+                        )
+                    }
+                }
+
+                FilterSection("排序") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ArticleSort.entries.forEach { sort ->
+                            HomeChip(text = sort.label, selected = draft.sort == sort, onClick = { draft = draft.copy(sort = sort) })
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("取消", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextPrimary) }
+                Button(
+                    onClick = { onApply(draft, draftFilter) },
+                    modifier = Modifier.weight(1.5f).height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary)
+                ) { Text("查看 $previewCount 篇", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+    }
+}
+
+/** 弹窗里的一节：左边行名，下面是选项 */
+@Composable
+private fun FilterSection(title: String, content: @Composable () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ArcoColors.TextPrimary)
+        Spacer(Modifier.height(8.dp))
+        content()
+    }
+}
+
+@Composable
+private fun FilterSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 14.sp, color = ArcoColors.TextPrimary, modifier = Modifier.weight(1f))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = ArcoColors.Primary, uncheckedTrackColor = ArcoColors.Border)
+        )
+    }
+}
+
+/** 弹窗里的搜索框：唯一要打字的地方，可以不填 */
+@Composable
+private fun FilterSearchField(query: String, onQueryChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    val focusManager = LocalFocusManager.current
+    TextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = modifier.fillMaxWidth(),
+        placeholder = { Text("搜索标题", fontSize = 15.sp, color = ArcoColors.TextMuted) },
+        leadingIcon = {
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = ArcoColors.TextMuted, modifier = Modifier.size(20.dp))
+        },
+        trailingIcon = if (query.isEmpty()) {
+            null
+        } else {
+            {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "清除搜索", tint = ArcoColors.TextMuted, modifier = Modifier.size(18.dp))
+                }
+            }
+        },
+        singleLine = true,
+        textStyle = LocalTextStyle.current.copy(fontSize = 15.sp, color = ArcoColors.TextPrimary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+        shape = RoundedCornerShape(12.dp),
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = ArcoColors.FillSubtle,
+            unfocusedContainerColor = ArcoColors.FillSubtle,
+            focusedIndicatorColor = ArcoColors.Primary,
+            unfocusedIndicatorColor = Color.Transparent,
+            cursorColor = ArcoColors.Primary
+        )
+    )
 }
 
 @Composable
@@ -622,42 +926,6 @@ private fun SmallAction(label: String, color: Color, onClick: () -> Unit) {
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 14.dp)
-    )
-}
-
-/** 搜索标题：输入即筛选；和卡片一个底色的圆角输入框，有内容时右侧一键清除 */
-@Composable
-private fun ArticleSearchField(query: String, onQueryChange: (String) -> Unit, modifier: Modifier = Modifier) {
-    val focusManager = LocalFocusManager.current
-    TextField(
-        value = query,
-        onValueChange = onQueryChange,
-        modifier = modifier.fillMaxWidth(),
-        placeholder = { Text("搜索标题", fontSize = 15.sp, color = ArcoColors.TextMuted) },
-        leadingIcon = {
-            Icon(Icons.Rounded.Search, contentDescription = null, tint = ArcoColors.TextMuted, modifier = Modifier.size(20.dp))
-        },
-        trailingIcon = if (query.isEmpty()) {
-            null
-        } else {
-            {
-                IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Rounded.Close, contentDescription = "清除搜索", tint = ArcoColors.TextMuted, modifier = Modifier.size(18.dp))
-                }
-            }
-        },
-        singleLine = true,
-        textStyle = LocalTextStyle.current.copy(fontSize = 15.sp, color = ArcoColors.TextPrimary),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-        shape = RoundedCornerShape(12.dp),
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = ArcoColors.CardBg,
-            unfocusedContainerColor = ArcoColors.CardBg,
-            focusedIndicatorColor = ArcoColors.Primary,
-            unfocusedIndicatorColor = Color.Transparent,
-            cursorColor = ArcoColors.Primary
-        )
     )
 }
 
