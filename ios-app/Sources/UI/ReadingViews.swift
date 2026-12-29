@@ -21,7 +21,7 @@ private extension Array {
 
 // MARK: - 今日
 
-/// 「我的篇目」的筛选项
+/// 「我的篇目」的状态筛选项：列表上方的状态标签和筛选弹窗里的「状态」是同一个值，两边同步
 private struct HomeFilter {
     let key: String
     let label: String
@@ -29,23 +29,23 @@ private struct HomeFilter {
 
 /// 「今日」：孩子每天进来的一页。上面是今日任务卡（只给一个主操作），下面是「我的篇目」。
 /// 家长中心的入口在右上角的齿轮，不再占用底部 Tab。
+/// 篇目多的时候：列表上方只放状态标签；标题行的筛选图标打开弹窗，按搜索、教材、语言、来源、只看、排序筛
+/// （docs/design/v1.8-interactions.md 第 4 节）。
 struct ReadingHomeView: View {
     @EnvironmentObject var store: LocalStore
     let aiClient: AiClient
     let appUpdater: AppUpdater
     /// 打开添加篇目页的请求：首次引导结束时也能由外层发起
     @Binding var addRequest: AddArticleRequest?
-    /// 外层每次切回「今日」时加一：把筛选复位到「全部」、搜索清空、教材回「全部教材」
+    /// 外层每次切回「今日」时加一：把筛选复位到「全部」、条件恢复默认
     let resetToken: Int
 
+    /// 状态标签：all | practice | review | passed | archived（和弹窗里的「状态」是同一个值）
     @State private var activeFilter: String = "all"
-    /// 搜索关键词：输入即筛选，空 = 不限
-    @State private var searchText: String = ""
-    /// 选中的教材标签："" = 全部教材。失效（文库里不足 2 种标签，或这个标签已经不在了）时按「全部教材」处理
-    @State private var activeTag: String = ""
+    /// 生效中的筛选条件（搜索 / 教材 / 语言 / 来源 / 只看 / 排序）。只在弹窗里点「查看 N 篇」才写回；默认值 = 不限
+    @State private var options: ArticleFilterOptions = ArticleFilterOptions()
+    @State private var showFilterSheet: Bool = false
     @State private var currentPage: Int = 1
-    /// 搜索框是否获得焦点：按搜索键或离开首页时收起键盘
-    @FocusState private var isSearchFocused: Bool
     @State private var deleteTarget: ArticleItem? = nil
     @State private var showSettings: Bool = false
     /// 批量删除的选择模式与已选篇目
@@ -56,7 +56,7 @@ struct ReadingHomeView: View {
     @State private var pendingOpenArticleId: String? = nil
     @State private var path: [PracticeRoute] = []
 
-    private static let filters: [HomeFilter] = [
+    fileprivate static let filters: [HomeFilter] = [
         HomeFilter(key: "all", label: "全部"),
         HomeFilter(key: "practice", label: "练习中"),
         HomeFilter(key: "review", label: "今日复习"),
@@ -64,11 +64,11 @@ struct ReadingHomeView: View {
         HomeFilter(key: "archived", label: "已归档")
     ]
 
-    /// 「全部」不含已归档的；其余按状态一一对应（规则在 ArticleFilter.matchesStatus，与 Android 相同）
-    private func filterCounts(_ summaries: [String: HomeAgenda.ArticleSummary]) -> [String: Int] {
+    /// 状态标签上的数字 = 其它条件筛过之后各状态的篇数（所见即所得）。「全部」不含已归档的；其余按状态一一对应
+    private func filterCounts(_ scoped: [ArticleItem], summaries: [String: HomeAgenda.ArticleSummary]) -> [String: Int] {
         var counts: [String: Int] = [:]
         for f in Self.filters {
-            counts[f.key] = summaries.values.filter { ArticleFilter.matchesStatus($0.state, filterKey: f.key) }.count
+            counts[f.key] = scoped.filter { ArticleFilter.matchesStatus(summaries[$0.id]?.state ?? "practice", filterKey: f.key) }.count
         }
         return counts
     }
@@ -77,26 +77,29 @@ struct ReadingHomeView: View {
         let settings = store.snapshot.settings
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let articles = store.snapshot.articles
-        // 教材标签上的篇数按整个文库算，不受搜索和状态筛选影响；选中的标签失效时按「全部教材」处理
+        // 教材 / 来源 / 语言的可选项按整个文库算，不受条件和状态筛选影响
         let tagCounts = ArticleFilter.tagCounts(articles)
-        let tag = ArticleFilter.effectiveTag(tagCounts, selected: activeTag)
-        // 搜索 + 教材范围内的篇目：状态标签上的数字和下面的列表都以它为准（三个条件是「并且」的关系）
-        let scoped = ArticleFilter.scoped(articles, query: searchText, tag: tag)
+        let sourceCounts = ArticleFilter.sourceCounts(articles)
+        let langCounts = ArticleFilter.langCounts(articles)
+        // 选中的教材 / 来源 / 语言在文库里已经不存在时，当作没选
+        let effective = ArticleFilter.sanitized(options, tagCounts: tagCounts, sourceCounts: sourceCounts, langCounts: langCounts)
+        // 同时满足所有条件的篇目（已排序）：状态标签上的数字和下面的列表都以它为准（各条件是「并且」的关系）
+        let scoped = ArticleFilter.apply(articles, effective)
+        let activeCount = ArticleFilter.activeCount(effective)
+        let summary = ArticleFilter.describe(effective, tagOrder: tagCounts.map { $0.tag }, sourceOrder: sourceCounts.map { $0.value })
+        // 每篇的状态：列表、状态数字和筛选弹窗里的「查看 N 篇」都按它算
         let summaries = Dictionary(
-            scoped.map { ($0.id, HomeAgenda.summarize(article: $0, settings: settings, nowMs: nowMs)) },
+            articles.map { ($0.id, HomeAgenda.summarize(article: $0, settings: settings, nowMs: nowMs)) },
             uniquingKeysWith: { first, _ in first }
         )
         // 今日任务卡不受筛选影响
         let tasks = HomeAgenda.todayTasks(articles: articles, settings: settings, nowMs: nowMs)
         let filtered = scoped.filter { ArticleFilter.matchesStatus(summaries[$0.id]?.state ?? "practice", filterKey: activeFilter) }
         let paged = PaginationEngine.paginateList(filtered, page: currentPage, pageSize: settings.listPageSize, cumulative: true)
-        let counts = filterCounts(summaries)
+        let counts = filterCounts(scoped, summaries: summaries)
         // 「全选」按当前筛选下的全部篇目算，不只是已经加载出来的那几篇
         let filteredIds = Set(filtered.map { $0.id })
         let allSelected = !filteredIds.isEmpty && filteredIds.allSatisfy { selectedIds.contains($0) }
-        // 搜索 + 教材范围内一篇都没有：空态显示「没有找到标题包含「关键词」的篇目」，而不是「这一类暂时没有篇目」
-        let trimmedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let missedQuery = (!trimmedSearch.isEmpty && scoped.isEmpty) ? trimmedSearch : ""
 
         return NavigationStack(path: $path) {
             ScrollView {
@@ -113,13 +116,12 @@ struct ReadingHomeView: View {
                         onPick: { addRequest = AddArticleRequest(openLibrary: true) }
                     )
 
-                    sectionHeader
-                    searchField
+                    sectionHeader(activeCount: activeCount)
                     filterChips(counts)
-                    tagChips(tagCounts, selected: tag)
+                    filterSummary(summary)
 
                     if paged.list.isEmpty {
-                        emptyState(hasAnyArticle: !articles.isEmpty, missedQuery: missedQuery)
+                        emptyState(hasAnyArticle: !articles.isEmpty, hasActiveFilter: activeCount > 0)
                     } else {
                         ForEach(paged.list) { art in
                             ArticleRow(
@@ -185,7 +187,7 @@ struct ReadingHomeView: View {
                 }
             }
             .onAppear {
-                // 进入首页（冷启动 / 切回今日 Tab）时，「我的篇目」默认停在「全部」，搜索清空，教材回「全部教材」
+                // 进入首页（冷启动 / 切回今日 Tab）时，「我的篇目」默认停在「全部」，条件全部恢复默认
                 resetFilters()
             }
             .onDisappear {
@@ -196,26 +198,30 @@ struct ReadingHomeView: View {
                 resetFilters()
             }
             .onChange(of: path.count) { count in
-                // 进入其它页面或从朗读页返回首页时退出选择模式并收起搜索键盘；返回首页时筛选也全部复位
-                isSearchFocused = false
+                // 进入其它页面或从朗读页返回首页时退出选择模式并清空已选；返回首页时筛选也全部复位
                 exitSelectionMode()
                 if count == 0 {
                     resetFilters()
                 }
             }
-            .onChange(of: searchText) { _ in
-                // 输入即筛选：每改一个字都回到第 1 页，并退出批量选择模式
-                applyFilterChange()
-            }
-            .onChange(of: tagCounts) { counts in
-                // 选中的标签删光了（文库里不足 2 种标签，或这个标签已经不在了）：回到「全部教材」
-                if !activeTag.isEmpty && ArticleFilter.effectiveTag(counts, selected: activeTag).isEmpty {
-                    activeTag = ""
-                    currentPage = 1
-                }
-            }
             .navigationDestination(for: PracticeRoute.self) { route in
                 ArticlePracticeView(articleId: route.articleId, aiClient: aiClient, initialPage: route.initialPage, openErrors: route.openErrors)
+            }
+            .sheet(isPresented: $showFilterSheet) {
+                // 筛选弹窗：里面的修改先留在草稿上，点「查看 N 篇」才写回；「取消」或下滑丢弃草稿
+                ArticleFilterSheet(
+                    options: effective,
+                    filter: activeFilter,
+                    articles: articles,
+                    tagCounts: tagCounts,
+                    sourceCounts: sourceCounts,
+                    langCounts: langCounts,
+                    states: summaries.mapValues { $0.state }
+                ) { newOptions, newFilter in
+                    options = newOptions
+                    activeFilter = newFilter
+                    applyFilterChange()
+                }
             }
             .sheet(isPresented: $showSettings) {
                 ParentCenterView(aiClient: aiClient, appUpdater: appUpdater)
@@ -237,8 +243,8 @@ struct ReadingHomeView: View {
         }
     }
 
-    /// 小标题「我的篇目」与右侧操作：普通模式是「批量」「添加」，选择模式只剩「完成」
-    private var sectionHeader: some View {
+    /// 小标题「我的篇目」与右侧操作：普通模式从左到右是「筛选」「批量」「添加」，选择模式只剩「完成」
+    private func sectionHeader(activeCount: Int) -> some View {
         HStack(spacing: 12) {
             Text("我的篇目")
                 .font(.system(size: 18, weight: .bold))
@@ -257,6 +263,7 @@ struct ReadingHomeView: View {
                 .buttonStyle(.plain)
             } else {
                 HStack(spacing: 0) {
+                    filterButton(activeCount: activeCount)
                     Button(action: { enterSelectionMode() }) {
                         Text("批量")
                             .font(.system(size: 15, weight: .semibold))
@@ -285,48 +292,32 @@ struct ReadingHomeView: View {
         .padding(.top, 8)
     }
 
-    /// 搜索框：白底圆角（和卡片一个底色，圆角 12，最小高度 44），左侧放大镜；有内容时右侧出现「清除」。
-    /// 输入即筛选，不用点搜索键；按搜索键只是收起键盘
-    private var searchField: some View {
-        let hasText = !searchText.isEmpty
-        return HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundColor(Arco.textMuted)
-                .frame(width: 20, height: 20)
-                .accessibilityHidden(true)
-            TextField("搜索标题", text: $searchText)
-                .font(.system(size: 15))
-                .foregroundColor(Arco.textPrimary)
-                .keyboardType(.webSearch)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .focused($isSearchFocused)
-                .onSubmit { isSearchFocused = false }
-                .frame(minHeight: Arco.minTapSize)
-            if hasText {
-                // 「清除」按钮：图标 18pt，可点区域 44pt，和文字之间留 8pt
-                Button(action: { searchText = "" }) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 18))
-                        .foregroundColor(Arco.textMuted)
-                        .frame(width: Arco.minTapSize, height: Arco.minTapSize)
-                        .contentShape(Rectangle())
+    /// 筛选入口（4.1）：没有条件生效时是次要文字色；有条件生效时是主色，
+    /// 右上角一个小圆标写着生效条件的个数（不含状态）
+    private func filterButton(activeCount: Int) -> some View {
+        let hasFilters = activeCount > 0
+        return Button(action: { showFilterSheet = true }) {
+            Image(systemName: "line.3.horizontal.decrease.circle")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundColor(hasFilters ? Arco.primary : Arco.textSecondary)
+                .overlay(alignment: .topTrailing) {
+                    if hasFilters {
+                        Text("\(activeCount)")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 4)
+                            .frame(minWidth: 16, minHeight: 16)
+                            .background(Capsule().fill(Arco.primary))
+                            // 小圆标和图标同色，描一圈页面底色把它们分开
+                            .overlay(Capsule().stroke(Arco.pageBg, lineWidth: 1.5))
+                            .offset(x: 7, y: -7)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除搜索")
-            }
+                .frame(width: Arco.minTapSize, height: Arco.minTapSize)
+                .contentShape(Rectangle())
         }
-        .padding(.leading, 12)
-        // 「清除」按钮自带 44pt 的可点区域，右边只留一点；没有按钮时和左边对称
-        .padding(.trailing, hasText ? 2 : 12)
-        .frame(minHeight: Arco.minTapSize)
-        .background(Arco.cardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Arco.border, lineWidth: 1)
-        )
+        .buttonStyle(.plain)
+        .accessibilityLabel(hasFilters ? "筛选，\(activeCount) 个条件生效" : "筛选")
     }
 
     /// 状态筛选：标签放在横向滚动容器里，数量再长也不会挤压两边的元素
@@ -343,25 +334,43 @@ struct ReadingHomeView: View {
         }
     }
 
-    /// 教材筛选：和状态筛选一样的一行横向滚动标签，第一格「全部教材」，之后每个标签「标签 N」（N 是整个文库里的篇数）。
-    /// 文库里的标签不足 2 种时整行不显示
+    /// 筛选摘要（4.3）：有条件生效时显示在状态标签下面——图标 + 条件文字（最多两行）+ 右侧「清除筛选」
     @ViewBuilder
-    private func tagChips(_ tagCounts: [ArticleFilter.TagCount], selected: String) -> some View {
-        if tagCounts.count >= 2 {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    RcChip(text: "全部教材", selected: selected.isEmpty) {
-                        activeTag = ""
-                        applyFilterChange()
-                    }
-                    ForEach(tagCounts, id: \.tag) { tc in
-                        RcChip(text: "\(tc.tag) \(tc.count)", selected: selected == tc.tag) {
-                            activeTag = tc.tag
-                            applyFilterChange()
-                        }
-                    }
+    private func filterSummary(_ text: String) -> some View {
+        if !text.isEmpty {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(Arco.primary)
+                    .frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+                Text(text)
+                    .font(.system(size: 13))
+                    .lineSpacing(4)
+                    .foregroundColor(Arco.textPrimary)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 8)
+                Button(action: { clearFilters() }) {
+                    Text("清除筛选")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Arco.primary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: Arco.minTapSize)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除筛选")
             }
+            .padding(.leading, 12)
+            .padding(.trailing, 4)
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity)
+            .background(Arco.primaryLight, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
@@ -421,18 +430,22 @@ struct ReadingHomeView: View {
         selectedIds.removeAll()
     }
 
-    /// 任何一个筛选条件（搜索 / 状态 / 教材）变了：回到第 1 页，退出批量选择模式并清空已选。
-    /// 搜索每敲一个字都会进来：已经在第 1 页、也不在选择模式时不重复写状态，免得列表多刷一遍
+    /// 任何一个筛选条件变了（弹窗里点「查看」、清除筛选）：回到第 1 页，退出批量选择模式并清空已选
     private func applyFilterChange() {
         if currentPage != 1 { currentPage = 1 }
         if isSelecting || !selectedIds.isEmpty { exitSelectionMode() }
     }
 
-    /// 回到首页 / 从朗读页返回时的筛选复位：状态回「全部」，搜索清空，教材回「全部教材」，回到第 1 页
+    /// 「清除筛选」：所有条件恢复默认（状态标签不变）
+    private func clearFilters() {
+        options = ArticleFilterOptions()
+        applyFilterChange()
+    }
+
+    /// 回到首页 / 从朗读页返回时的筛选复位：状态回「全部」，条件恢复默认，回到第 1 页
     private func resetFilters() {
         activeFilter = "all"
-        activeTag = ""
-        searchText = ""
+        options = ArticleFilterOptions()
         currentPage = 1
         exitSelectionMode()
     }
@@ -462,23 +475,42 @@ struct ReadingHomeView: View {
         currentPage = 1
     }
 
-    /// missedQuery：搜索 + 教材范围内一篇都没有时的关键词；空串表示不是搜索无结果，沿用原来的空态
+    /// 空态（4.3）：一篇都没有 →「还没有篇目」；有条件生效却筛不出 →「没有符合筛选条件的篇目」+「清除筛选」；
+    /// 否则「这一类暂时没有篇目」
     @ViewBuilder
-    private func emptyState(hasAnyArticle: Bool, missedQuery: String = "") -> some View {
-        if hasAnyArticle && !missedQuery.isEmpty {
+    private func emptyState(hasAnyArticle: Bool, hasActiveFilter: Bool) -> some View {
+        if hasAnyArticle && hasActiveFilter {
             ArcoCard {
-                // 卡片自带 16pt 内边距；两行之间留 4pt（与 Android 相同）
-                VStack(spacing: 4) {
-                    Text("没有找到标题包含「\(missedQuery)」的篇目")
+                // 卡片自带 16pt 内边距
+                VStack(spacing: 0) {
+                    Text("没有符合筛选条件的篇目")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(Arco.textSecondary)
                         .multilineTextAlignment(.center)
-                    Text("换个关键词，或清空搜索")
+                    Text("放宽一点条件，或者清除筛选")
                         .font(.system(size: 13))
                         .foregroundColor(Arco.textMuted)
                         .multilineTextAlignment(.center)
+                        .padding(.top, 4)
+                    Button(action: { clearFilters() }) {
+                        Text("清除筛选")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(Arco.primary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 18)
+                            .frame(minHeight: Arco.minTapSize)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(Arco.primary, lineWidth: 1)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除筛选")
+                    .padding(.top, 12)
                 }
                 .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
             }
         } else if hasAnyArticle {
             ArcoCard {
@@ -519,6 +551,303 @@ struct ReadingHomeView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
             }
+        }
+    }
+}
+
+/// 「筛选篇目」弹窗（4.2）：从底部弹出，可以下滑或点「取消」关闭。从上到下：搜索、状态、教材、语言、来源、只看、排序，
+/// 底部「取消」和「查看 N 篇」。除了搜索都用点选；改动先放在草稿上，点「查看 N 篇」才写回并关闭，
+/// 「重置」把草稿恢复默认（状态回「全部」、搜索清空）但不关闭。
+private struct ArticleFilterSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    /// 文库和各行的可选项：按整个文库算，不随弹窗里的条件变
+    let articles: [ArticleItem]
+    let tagCounts: [ArticleFilter.TagCount]
+    let sourceCounts: [ArticleFilter.OptionCount]
+    let langCounts: [ArticleFilter.OptionCount]
+    /// 每篇的状态（HomeAgenda.summarize 的 state）：算「查看 N 篇」用
+    let states: [String: String]
+    /// 点「查看 N 篇」：把草稿（条件 + 状态）写回
+    let onApply: (ArticleFilterOptions, String) -> Void
+
+    /// 草稿：弹窗里的修改都在它上面，关掉弹窗就丢掉
+    @State private var draftOptions: ArticleFilterOptions
+    @State private var draftFilter: String
+    @FocusState private var queryFocused: Bool
+
+    init(
+        options: ArticleFilterOptions,
+        filter: String,
+        articles: [ArticleItem],
+        tagCounts: [ArticleFilter.TagCount],
+        sourceCounts: [ArticleFilter.OptionCount],
+        langCounts: [ArticleFilter.OptionCount],
+        states: [String: String],
+        onApply: @escaping (ArticleFilterOptions, String) -> Void
+    ) {
+        self.articles = articles
+        self.tagCounts = tagCounts
+        self.sourceCounts = sourceCounts
+        self.langCounts = langCounts
+        self.states = states
+        self.onApply = onApply
+        _draftOptions = State(initialValue: options)
+        _draftFilter = State(initialValue: filter)
+    }
+
+    /// 「查看 N 篇」的 N：按弹窗里当前的条件（其它条件 + 状态）实时算
+    private var previewCount: Int {
+        let effective = ArticleFilter.sanitized(draftOptions, tagCounts: tagCounts, sourceCounts: sourceCounts, langCounts: langCounts)
+        return ArticleFilter.apply(articles, effective)
+            .filter { ArticleFilter.matchesStatus(states[$0.id] ?? "practice", filterKey: draftFilter) }
+            .count
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 20) {
+                        searchField
+                        section("状态") { statusChips }
+                        // 文库里一个标签都没有时（空文库）没有可选的，整行不显示
+                        if !tagCounts.isEmpty {
+                            section("教材") { tagChips }
+                        }
+                        // 文库里只有一种语言 / 不足 2 种来源时，这一行没有筛选的意义
+                        if langCounts.count >= 2 {
+                            section("语言") { langChips }
+                        }
+                        if sourceCounts.count >= 2 {
+                            section("来源") { sourceChips }
+                        }
+                        section("只看") { toggles }
+                        section("排序") { sortChips }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                }
+                bottomBar
+            }
+            .background(Arco.pageBg.ignoresSafeArea())
+            .navigationTitle("筛选篇目")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("重置") { resetDraft() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    /// 弹窗里的一节：上面是行名，下面是选项（标签多了自动换行）
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(Arco.textPrimary)
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 搜索框：唯一要打字的地方，可以不填。浅底圆角 12，左侧放大镜；有内容时右侧出现「清除」。按搜索键只是收起键盘
+    private var searchField: some View {
+        let hasText = !draftOptions.query.isEmpty
+        return HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(Arco.textMuted)
+                .frame(width: 20, height: 20)
+                .accessibilityHidden(true)
+            TextField("搜索标题", text: $draftOptions.query)
+                .font(.system(size: 15))
+                .foregroundColor(Arco.textPrimary)
+                .keyboardType(.webSearch)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($queryFocused)
+                .onSubmit { queryFocused = false }
+                .frame(minHeight: Arco.minTapSize)
+            if hasText {
+                // 「清除」按钮：图标 18pt，可点区域 44pt
+                Button(action: { draftOptions.query = "" }) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 18))
+                        .foregroundColor(Arco.textMuted)
+                        .frame(width: Arco.minTapSize, height: Arco.minTapSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.leading, 12)
+        // 「清除」按钮自带 44pt 的可点区域，右边只留一点；没有按钮时和左边对称
+        .padding(.trailing, hasText ? 2 : 12)
+        .frame(minHeight: Arco.minTapSize)
+        .background(Arco.fillSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    /// 状态：单选，和列表上方的状态标签是同一个值
+    private var statusChips: some View {
+        RcFlowLayout(spacing: 8) {
+            ForEach(ReadingHomeView.filters, id: \.key) { f in
+                RcChip(text: f.label, selected: draftFilter == f.key) { draftFilter = f.key }
+            }
+        }
+    }
+
+    /// 教材：多选，文库里每个标签一个「标签 N」；一个都不选 = 全部教材
+    private var tagChips: some View {
+        RcFlowLayout(spacing: 8) {
+            ForEach(tagCounts, id: \.tag) { tc in
+                let on = draftOptions.tags.contains(tc.tag)
+                RcChip(text: "\(tc.tag) \(tc.count)", selected: on) {
+                    if on { draftOptions.tags.remove(tc.tag) } else { draftOptions.tags.insert(tc.tag) }
+                }
+            }
+        }
+    }
+
+    /// 语言：单选（全部 + 文库里出现过的每种语言）
+    private var langChips: some View {
+        RcFlowLayout(spacing: 8) {
+            RcChip(text: "全部", selected: draftOptions.lang.isEmpty) { draftOptions.lang = "" }
+            ForEach(langCounts, id: \.value) { lc in
+                RcChip(text: lc.label, selected: draftOptions.lang == lc.value) { draftOptions.lang = lc.value }
+            }
+        }
+    }
+
+    /// 来源：多选，文库里出现过的来源各一个「来源 N」；一个都不选 = 全部来源
+    private var sourceChips: some View {
+        RcFlowLayout(spacing: 8) {
+            ForEach(sourceCounts, id: \.value) { sc in
+                let on = draftOptions.sources.contains(sc.value)
+                RcChip(text: "\(sc.label) \(sc.count)", selected: on) {
+                    if on { draftOptions.sources.remove(sc.value) } else { draftOptions.sources.insert(sc.value) }
+                }
+            }
+        }
+    }
+
+    /// 只看：两个开关
+    private var toggles: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle(isOn: $draftOptions.onlyWithErrors) {
+                Text("还有没读准的句子")
+                    .font(.system(size: 14))
+                    .foregroundColor(Arco.textPrimary)
+            }
+            .tint(Arco.primary)
+            Toggle(isOn: $draftOptions.onlyPracticed) {
+                Text("练过的（有朗读记录）")
+                    .font(.system(size: 14))
+                    .foregroundColor(Arco.textPrimary)
+            }
+            .tint(Arco.primary)
+        }
+    }
+
+    /// 排序：单选（默认 / 最近练过 / 标题）
+    private var sortChips: some View {
+        RcFlowLayout(spacing: 8) {
+            ForEach(ArticleSort.allCases, id: \.self) { sort in
+                RcChip(text: sort.label, selected: draftOptions.sort == sort) { draftOptions.sort = sort }
+            }
+        }
+    }
+
+    /// 底部固定：「取消」和主按钮「查看 N 篇」（N 按弹窗里当前的条件实时算）
+    private var bottomBar: some View {
+        HStack(spacing: 10) {
+            Button(action: { dismiss() }) {
+                Text("取消")
+            }
+            .buttonStyle(RcSecondaryButtonStyle(color: Arco.textPrimary, bg: Arco.cardBg))
+            Button(action: applyDraft) {
+                Text("查看 \(previewCount) 篇")
+            }
+            .buttonStyle(RcPrimaryButtonStyle())
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .background(Arco.cardBg)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Arco.border)
+                .frame(height: 1)
+        }
+    }
+
+    /// 「重置」：把弹窗里的条件全部恢复默认（状态回「全部」、搜索清空），不关闭弹窗
+    private func resetDraft() {
+        draftOptions = ArticleFilterOptions()
+        draftFilter = "all"
+    }
+
+    /// 「查看 N 篇」：草稿写回正式的条件和状态，再收起弹窗
+    private func applyDraft() {
+        onApply(draftOptions, draftFilter)
+        dismiss()
+    }
+}
+
+/// 自动换行的标签布局（iOS 16 的 Layout 协议）：一行放不下就换到下一行，iPhone SE 的宽度下也不裁切。
+/// 用在筛选弹窗里的各排标签上。
+private struct RcFlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    /// 把每个子视图排成若干行：返回各自的 frame 和整体大小
+    private func arrange(_ subviews: Subviews, maxWidth: CGFloat) -> (rects: [CGRect], size: CGSize) {
+        var rects: [CGRect] = []
+        rects.reserveCapacity(subviews.count)
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+        for subview in subviews {
+            var size = subview.sizeThatFits(.unspecified)
+            // 单个标签比一行还宽：让它在这一行内省略，而不是伸出去被裁掉
+            if size.width > maxWidth {
+                size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            }
+            if x > 0 && x + spacing + size.width > maxWidth {
+                // 这一行放不下了，换行
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            let left = x > 0 ? x + spacing : 0
+            rects.append(CGRect(x: left, y: y, width: size.width, height: size.height))
+            x = left + size.width
+            rowHeight = max(rowHeight, size.height)
+            totalWidth = max(totalWidth, x)
+        }
+        let height = subviews.isEmpty ? 0 : y + rowHeight
+        return (rects, CGSize(width: totalWidth, height: height))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .greatestFiniteMagnitude
+        let (_, size) = arrange(subviews, maxWidth: maxWidth)
+        // 给了宽度就占满这一行，placeSubviews 才能按同样的宽度排
+        return CGSize(width: proposal.width ?? size.width, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (rects, _) = arrange(subviews, maxWidth: bounds.width)
+        for (subview, rect) in zip(subviews, rects) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
+                proposal: ProposedViewSize(width: rect.width, height: rect.height)
+            )
         }
     }
 }

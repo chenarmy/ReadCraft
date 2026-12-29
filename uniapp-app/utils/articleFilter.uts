@@ -1,10 +1,28 @@
 import { ArticleItem } from '@/types/models.uts'
 
 /**
- * 「我的篇目」的筛选：按标题搜索、按教材标签（tag）筛，以及状态筛选的计数范围。
+ * 「我的篇目」的筛选（v1.11）：弹窗里的搜索、教材、语言、来源、只看、排序，以及状态筛选的计数范围。
  * 纯计算，不碰界面。规则见 docs/design/v1.8-interactions.md 第 4 节；
  * 与 Android / iOS 端的 ArticleFilter 同名同义，三端必须算出相同结果。
  */
+
+/** 列表的排序方式（弹窗里单选） */
+export type ArticleSort = 'DEFAULT' | 'RECENT_PRACTICED' | 'TITLE'
+
+/** 筛选条件（状态筛选不在这里：它和列表上方的状态标签是同一个值） */
+export type ArticleFilterOptions = {
+  /** 搜索；空 = 不限 */
+  query: string
+  /** 教材（篇目的标签）；空 = 全部教材 */
+  tags: Array<string>
+  /** '' = 全部；ZH | EN | MIXED */
+  lang: string
+  /** 来源（sourceType 的原值）；空 = 全部来源 */
+  sources: Array<string>
+  onlyWithErrors: boolean
+  onlyPracticed: boolean
+  sort: ArticleSort
+}
 
 /** 文库里一个标签和它的篇数 */
 export type TagCount = {
@@ -12,13 +30,93 @@ export type TagCount = {
   count: number
 }
 
+/** 一种可选的值（来源 / 语言）：value 是存档里的原值，label 是给家长看的 */
+export type OptionCount = {
+  value: string
+  label: string
+  count: number
+}
+
+/** 一种排序方式和它的说法 */
+export type SortOption = {
+  value: ArticleSort
+  label: string
+}
+
+/** 排序方式和它的说法，按弹窗里显示的先后：DEFAULT → 默认、RECENT_PRACTICED → 最近练过、TITLE → 标题 */
+export const ARTICLE_SORT_LABELS: Array<SortOption> = [
+  { value: 'DEFAULT', label: '默认' },
+  { value: 'RECENT_PRACTICED', label: '最近练过' },
+  { value: 'TITLE', label: '标题' }
+]
+
 /** 标签为空的篇目在筛选里归到这一类 */
 export const UNTAGGED_TAG = '未分类'
+
+/** 拍照 / 图片识别录入的篇目，存档里的来源写的是这个 */
+export const SOURCE_CAMERA_RAW = 'DeepSeek OCR'
+export const SOURCE_CAMERA_LABEL = '拍照识别'
+export const SOURCE_OTHER_LABEL = '其它'
+
+/** 默认的筛选条件：什么都不限，按添加时间排 */
+export function defaultFilterOptions(): ArticleFilterOptions {
+  return {
+    query: '',
+    tags: [],
+    lang: '',
+    sources: [],
+    onlyWithErrors: false,
+    onlyPracticed: false,
+    sort: 'DEFAULT'
+  }
+}
+
+/** 列表里有没有这个值 */
+function containsString(list: Array<string>, value: string): boolean {
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] == value) return true
+  }
+  return false
+}
+
+/** 两组条件是否一样（教材、来源不看先后顺序） */
+function sameStringSet(a: Array<string>, b: Array<string>): boolean {
+  if (a.length != b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (!containsString(b, a[i])) return false
+  }
+  return true
+}
+
+/** 两组条件是否一样：用来判断弹窗里的草稿和正式条件有没有差别 */
+export function sameFilterOptions(a: ArticleFilterOptions, b: ArticleFilterOptions): boolean {
+  return a.query == b.query
+    && sameStringSet(a.tags, b.tags)
+    && a.lang == b.lang
+    && sameStringSet(a.sources, b.sources)
+    && a.onlyWithErrors == b.onlyWithErrors
+    && a.onlyPracticed == b.onlyPracticed
+    && a.sort == b.sort
+}
 
 /** 篇目的教材标签：空串或只有空格的归为「未分类」，其余去掉首尾空格后原样返回 */
 export function tagOf(article: ArticleItem): string {
   const t = article.tag.trim()
   return t.length > 0 ? t : UNTAGGED_TAG
+}
+
+/** 来源给家长看的说法：拍照识别录入的存档里写的是内部名字；空白的归「其它」；其余原样 */
+export function sourceLabel(sourceType: string): string {
+  if (sourceType.trim().length == 0) return SOURCE_OTHER_LABEL
+  if (sourceType == SOURCE_CAMERA_RAW) return SOURCE_CAMERA_LABEL
+  return sourceType
+}
+
+/** 语言给家长看的说法：认不出来的一律当中文 */
+export function langLabel(lang: string): string {
+  if (lang == 'EN') return '英文'
+  if (lang == 'MIXED') return '中英混合'
+  return '中文'
 }
 
 /** 搜索是否命中：标题包含输入的文字就算（不分大小写、忽略首尾空格）；空 = 不限 */
@@ -37,36 +135,40 @@ export function matchesState(state: string, key: string): boolean {
   return state != 'archived'
 }
 
-/** a 应排在 b 后面时返回正数：篇数少的在后；篇数相同按标签字符串升序（和 Kotlin 的 String.compareTo 一致） */
-function compareTagCounts(a: TagCount, b: TagCount): number {
+/** a 应排在 b 后面时返回正数：篇数少的在后；篇数相同按值字符串升序（和 Kotlin 的 String.compareTo 一致） */
+function compareOptionCounts(a: OptionCount, b: OptionCount): number {
   if (a.count != b.count) return a.count > b.count ? -1 : 1
-  if (a.tag == b.tag) return 0
-  return a.tag < b.tag ? -1 : 1
+  if (a.value == b.value) return 0
+  return a.value < b.value ? -1 : 1
 }
 
 /**
- * 文库里每个标签的篇数（整个文库，不受搜索和状态筛选影响）：
- * 先按篇数从多到少，篇数相同按标签字符串升序。
+ * 按某个值给篇目计数：先按篇数从多到少，篇数相同按值升序。
+ * labelOf 把值换成给家长看的说法（来源、语言用）。
  */
-export function tagCounts(articles: Array<ArticleItem>): Array<TagCount> {
-  const out: Array<TagCount> = []
+function countOptions(
+  articles: Array<ArticleItem>,
+  valueOf: (a: ArticleItem) => string,
+  labelOf: (v: string) => string
+): Array<OptionCount> {
+  const out: Array<OptionCount> = []
   for (let i = 0; i < articles.length; i++) {
-    const tag = tagOf(articles[i])
+    const value = valueOf(articles[i])
     let found = false
     for (let k = 0; k < out.length; k++) {
-      if (out[k].tag == tag) {
+      if (out[k].value == value) {
         out[k].count++
         found = true
         break
       }
     }
-    if (!found) out.push({ tag: tag, count: 1 })
+    if (!found) out.push({ value: value, label: labelOf(value), count: 1 })
   }
-  // 插入排序（标签种类很少）
+  // 插入排序（可选项很少）
   for (let i = 1; i < out.length; i++) {
     const cur = out[i]
     let j = i - 1
-    while (j >= 0 && compareTagCounts(out[j], cur) > 0) {
+    while (j >= 0 && compareOptionCounts(out[j], cur) > 0) {
       out[j + 1] = out[j]
       j--
     }
@@ -75,25 +177,212 @@ export function tagCounts(articles: Array<ArticleItem>): Array<TagCount> {
   return out
 }
 
-/** 当前搜索 + 教材范围内的篇目（两个条件是「并且」，空的条件不限），保持原来的先后顺序 */
-export function scopedArticles(articles: Array<ArticleItem>, query: string, tag: string): Array<ArticleItem> {
-  const out: Array<ArticleItem> = []
-  const t = tag.trim()
-  for (let i = 0; i < articles.length; i++) {
-    const a = articles[i]
-    if (!matchesSearch(a, query)) continue
-    if (t.length > 0 && tagOf(a) != t) continue
-    out.push(a)
+/** 文库里每个标签的篇数（整个文库，不受搜索和状态筛选影响）：先按篇数从多到少，篇数相同按标签字符串升序 */
+export function tagCounts(articles: Array<ArticleItem>): Array<TagCount> {
+  const options = countOptions(articles, (a: ArticleItem): string => tagOf(a), (v: string): string => v)
+  const out: Array<TagCount> = []
+  for (let i = 0; i < options.length; i++) {
+    out.push({ tag: options[i].value, count: options[i].count })
   }
   return out
 }
 
-/** 有效标签：文库里的标签不足 2 种、或选中的标签已经不在了 → ''（全部教材） */
-export function effectiveTag(counts: Array<TagCount>, selected: string): string {
-  if (counts.length < 2) return ''
-  if (selected.length == 0) return ''
-  for (let i = 0; i < counts.length; i++) {
-    if (counts[i].tag == selected) return selected
+/** 文库里出现过的每种来源各几篇：value 是 sourceType 的原值，label 是给家长看的说法；排序同 tagCounts */
+export function sourceCounts(articles: Array<ArticleItem>): Array<OptionCount> {
+  return countOptions(articles, (a: ArticleItem): string => a.sourceType, (v: string): string => sourceLabel(v))
+}
+
+/** 文库里每种语言各几篇：value 是 lang 的原值，label 是语言名；排序同 tagCounts */
+export function langCounts(articles: Array<ArticleItem>): Array<OptionCount> {
+  return countOptions(articles, (a: ArticleItem): string => a.lang, (v: string): string => langLabel(v))
+}
+
+/** 最近一次朗读是什么时候（朗读记录里最晚的 createdAt）；没练过为 0 */
+export function lastPracticedAt(article: ArticleItem): number {
+  let latest = 0
+  for (let i = 0; i < article.sessions.length; i++) {
+    if (article.sessions[i].createdAt > latest) latest = article.sessions[i].createdAt
+  }
+  return latest
+}
+
+/** 选中的教材 / 来源 / 语言在文库里已经不存在时当作没选，免得选了却一篇都看不到 */
+export function sanitizedFilterOptions(
+  options: ArticleFilterOptions,
+  tagCounts: Array<TagCount>,
+  sourceCounts: Array<OptionCount>,
+  langCounts: Array<OptionCount>
+): ArticleFilterOptions {
+  const tags: Array<string> = []
+  for (let i = 0; i < options.tags.length; i++) {
+    let exists = false
+    for (let k = 0; k < tagCounts.length; k++) {
+      if (tagCounts[k].tag == options.tags[i]) {
+        exists = true
+        break
+      }
+    }
+    if (exists) tags.push(options.tags[i])
+  }
+  const sources: Array<string> = []
+  for (let i = 0; i < options.sources.length; i++) {
+    let exists = false
+    for (let k = 0; k < sourceCounts.length; k++) {
+      if (sourceCounts[k].value == options.sources[i]) {
+        exists = true
+        break
+      }
+    }
+    if (exists) sources.push(options.sources[i])
+  }
+  let lang = ''
+  for (let k = 0; k < langCounts.length; k++) {
+    if (langCounts[k].value == options.lang) {
+      lang = options.lang
+      break
+    }
+  }
+  return {
+    query: options.query,
+    tags: tags,
+    lang: lang,
+    sources: sources,
+    onlyWithErrors: options.onlyWithErrors,
+    onlyPracticed: options.onlyPracticed,
+    sort: options.sort
+  }
+}
+
+/** 还有没有没读准的句子（未解决的错句） */
+function hasUnresolvedErrors(article: ArticleItem): boolean {
+  for (let i = 0; i < article.pendingErrors.length; i++) {
+    if (!article.pendingErrors[i].resolved) return true
+  }
+  return false
+}
+
+/** 这一篇是否同时满足所有条件（搜索 ∧ 教材 ∧ 语言 ∧ 来源 ∧ 两个开关） */
+function matchesOptions(article: ArticleItem, options: ArticleFilterOptions): boolean {
+  if (!matchesSearch(article, options.query)) return false
+  if (options.tags.length > 0 && !containsString(options.tags, tagOf(article))) return false
+  if (options.lang.length > 0 && article.lang != options.lang) return false
+  if (options.sources.length > 0 && !containsString(options.sources, article.sourceType)) return false
+  if (options.onlyWithErrors && !hasUnresolvedErrors(article)) return false
+  if (options.onlyPracticed && article.sessions.length == 0) return false
+  return true
+}
+
+/** 排序时带着最近练过的时间，免得比较一次算一次 */
+type SortEntry = {
+  article: ArticleItem
+  last: number
+}
+
+/** a 应排在 b 后面时返回正数（相等返回 0，排序才稳定） */
+function compareEntries(a: SortEntry, b: SortEntry, sort: ArticleSort): number {
+  if (sort == 'TITLE') {
+    if (a.article.title != b.article.title) return a.article.title < b.article.title ? -1 : 1
+  } else if (sort == 'RECENT_PRACTICED') {
+    if (a.last != b.last) return a.last > b.last ? -1 : 1
+  }
+  if (a.article.createdAt == b.article.createdAt) return 0
+  return a.article.createdAt > b.article.createdAt ? -1 : 1
+}
+
+/**
+ * 同时满足所有条件的篇目，再按排序方式排（稳定）：
+ * DEFAULT 添加时间新的在前；RECENT_PRACTICED 最近练过的在前（没练过的在最后）；TITLE 标题升序。
+ * 后两种里相同的再按添加时间新的在前。
+ */
+export function applyArticleFilter(articles: Array<ArticleItem>, options: ArticleFilterOptions): Array<ArticleItem> {
+  const kept: Array<SortEntry> = []
+  for (let i = 0; i < articles.length; i++) {
+    const a = articles[i]
+    if (!matchesOptions(a, options)) continue
+    kept.push({ article: a, last: lastPracticedAt(a) })
+  }
+  // 插入排序：稳定的，相同先后的篇目保持原来的顺序
+  for (let i = 1; i < kept.length; i++) {
+    const cur = kept[i]
+    let j = i - 1
+    while (j >= 0 && compareEntries(kept[j], cur, options.sort) > 0) {
+      kept[j + 1] = kept[j]
+      j--
+    }
+    kept[j + 1] = cur
+  }
+  const out: Array<ArticleItem> = []
+  for (let i = 0; i < kept.length; i++) {
+    out.push(kept[i].article)
+  }
+  return out
+}
+
+/** 生效条件的个数（筛选图标上的小圆标）：搜索非空、教材、语言、来源、两个开关、排序不是默认，各算 1 */
+export function activeFilterCount(options: ArticleFilterOptions): number {
+  let c = 0
+  if (options.query.trim().length > 0) c++
+  if (options.tags.length > 0) c++
+  if (options.lang.length > 0) c++
+  if (options.sources.length > 0) c++
+  if (options.onlyWithErrors) c++
+  if (options.onlyPracticed) c++
+  if (options.sort != 'DEFAULT') c++
+  return c
+}
+
+/** 某种排序方式的说法 */
+function sortLabelOf(sort: ArticleSort): string {
+  for (let i = 0; i < ARTICLE_SORT_LABELS.length; i++) {
+    if (ARTICLE_SORT_LABELS[i].value == sort) return ARTICLE_SORT_LABELS[i].label
   }
   return ''
+}
+
+/** 按 order 的先后挑出 selected 里选中的值（selected 里不在 order 里的不要） */
+function pickInOrder(order: Array<string>, selected: Array<string>): Array<string> {
+  const out: Array<string> = []
+  for (let i = 0; i < order.length; i++) {
+    if (containsString(selected, order[i])) out.push(order[i])
+  }
+  return out
+}
+
+/** 最多列 3 个名字，再多写成「A、B、C 等 N 个」 */
+function joinNames(names: Array<string>): string {
+  if (names.length > 3) return names[0] + '、' + names[1] + '、' + names[2] + ' 等 ' + names.length + ' 个'
+  let s = ''
+  for (let i = 0; i < names.length; i++) {
+    if (i > 0) s += '、'
+    s += names[i]
+  }
+  return s
+}
+
+/**
+ * 筛选摘要的文字：各条件用「 · 」连起来（搜索 →「关键词」、教材 → 标签名、语言 → 语言名、来源 → 来源名、
+ * 开关 →「还有错句」「练过的」、排序 →「按最近练过」「按标题」）；没有条件时是空串。
+ * tagOrder / sourceOrder 是弹窗里列出的先后（tagCounts / sourceCounts 的顺序），摘要照这个顺序写。
+ */
+export function describeFilterOptions(options: ArticleFilterOptions, tagOrder: Array<string>, sourceOrder: Array<string>): string {
+  const parts: Array<string> = []
+  const q = options.query.trim()
+  if (q.length > 0) parts.push('「' + q + '」')
+  if (options.tags.length > 0) parts.push(joinNames(pickInOrder(tagOrder, options.tags)))
+  if (options.lang.length > 0) parts.push(langLabel(options.lang))
+  if (options.sources.length > 0) {
+    const picked = pickInOrder(sourceOrder, options.sources)
+    const labels: Array<string> = []
+    for (let i = 0; i < picked.length; i++) labels.push(sourceLabel(picked[i]))
+    parts.push(joinNames(labels))
+  }
+  if (options.onlyWithErrors) parts.push('还有错句')
+  if (options.onlyPracticed) parts.push('练过的')
+  if (options.sort != 'DEFAULT') parts.push('按' + sortLabelOf(options.sort))
+  let s = ''
+  for (let i = 0; i < parts.length; i++) {
+    if (i > 0) s += ' · '
+    s += parts[i]
+  }
+  return s
 }

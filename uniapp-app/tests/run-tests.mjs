@@ -12,7 +12,10 @@ function splitTopLevelParams(params) {
   const out = [];
   let depth = 0;
   let cur = '';
-  for (const ch of params) {
+  for (let i = 0; i < params.length; i++) {
+    const ch = params[i];
+    // 箭头函数类型里的 => 不是尖括号：`mutator: (t: T) => T, next: string` 不能把后面的参数吞掉
+    if (ch === '=' && params[i + 1] === '>') { cur += '=>'; i++; continue; }
     if (ch === '<' || ch === '(' || ch === '[' || ch === '{') depth++;
     else if (ch === '>' || ch === ')' || ch === ']' || ch === '}') depth--;
     if (ch === ',' && depth === 0) {
@@ -898,100 +901,199 @@ assert.equal(agenda.maskActionLabel(2), '看原文');
 assert.equal(agenda.maskActionLabel(3), '遮住原文');
 console.log('   PASSED homeAgenda.uts');
 
-console.log('6.5) Testing articleFilter.uts (title search, textbook tag filter, scope of the state counts — same assertions as Android / iOS)...');
-// 「我的篇目」的搜索 + 教材筛选是纯逻辑（规格 v1.8 第 4 节），三端按同一组断言覆盖。
-// 标题、标签都是现编的占位内容，不放任何教材目录或教材文件。
+console.log('6.5) Testing articleFilter.uts (filter sheet: search, tags, lang, sources, switches, sort, summary — same assertions as Android / iOS)...');
+// 「我的篇目」的筛选是纯逻辑（规格 v1.8 第 4 节 / 4.4），三端按同一组断言覆盖。
+// 标题、标签、来源都是现编的占位内容，不放任何教材目录或教材文件。
 const articleFilter = loadUtsModule('utils/articleFilter.uts');
-const mkTagged = (id, title, tag) => ({ id, title, lang: 'ZH', tag });
+const AF = articleFilter;
 
-// tagOf：空串或只有空格 → 未分类；其余去掉首尾空格后原样返回
-assert.equal(articleFilter.tagOf(mkTagged('a', '示例一', '')), '未分类');
-assert.equal(articleFilter.tagOf(mkTagged('a', '示例一', '   ')), '未分类', 'Only spaces count as no tag');
-assert.equal(articleFilter.tagOf(mkTagged('a', '示例一', ' 语文·一年级上册 ')), '语文·一年级上册', 'Spaces at both ends are trimmed');
-assert.equal(articleFilter.tagOf(mkTagged('a', '示例一', '语文·一年级上册')), '语文·一年级上册', 'A tag is returned as written');
+// 夹具（与 Android ArticleFilterTest / iOS ArticleFilterTests 相同）
+const sess = (createdAt) => ({ id: `s${createdAt}`, articleId: 'a', createdAt, createdAtLabel: '', mode: '看原文朗读', recognizedText: '床前明月光', accuracy: 95, errorCount: 0 });
+const pend = (resolved) => ({ sentenceIndex: 0, pageIndex: 0, text: '床前明月光', summary: '漏读', resolved });
+const mkFix = (id, title, tag, lang, sourceType, createdAt, extra = {}) => ({
+  id, title, tag, lang, sourceType, sourceImagePath: '', content: '床前明月光', pages: [], status: 'PRACTICING', archived: false,
+  createdAt, updatedAt: createdAt, lastPassedAt: 0, reviewStage: 0, sessions: [], pendingErrors: [], ...extra
+});
+const a1 = mkFix('a1', '《静夜思》·李白', '语文·一年级上册', 'ZH', '背诵库', 101);
+const a2 = mkFix('a2', '《咏鹅》·骆宾王', '语文·一年级上册', 'ZH', 'PDF 识别', 102, { sessions: [sess(500)], pendingErrors: [pend(false)] });
+const a3 = mkFix('a3', 'Sonnet 18', '英语·基础', 'EN', 'DeepSeek OCR', 103, { sessions: [sess(900)] });
+const a4 = mkFix('a4', '江南', '', 'ZH', '', 104, { pendingErrors: [pend(true)] });
+const fixture = [a1, a2, a3, a4];
+const idsOf = (list) => list.map((a) => a.id);
+/** 带若干条件的默认选项 */
+const opts = (extra = {}) => ({ ...AF.defaultFilterOptions(), ...extra });
+/** 把数组当集合比较（tags / sources 不看顺序） */
+const sorted = (list) => [...list].sort();
+const tagOrder = AF.tagCounts(fixture).map((c) => c.tag);
+const sourceOrder = AF.sourceCounts(fixture).map((c) => c.value);
 
-// matchesSearch：标题包含就算命中，不分大小写、忽略首尾空格；空 = 不限
-const jingyeArt = mkTagged('jingye', '《静夜思》·李白', '语文·一年级上册');
-const yongeArt = mkTagged('yonge', '《咏鹅》·骆宾王', '语文·一年级上册');
-const sonnetArt = mkTagged('sonnet', "Sonnet 18: Shall I compare thee to a summer's day?", '英语·基础');
-assert.equal(articleFilter.matchesSearch(jingyeArt, '  静夜 '), true, 'Spaces at both ends are ignored');
-assert.equal(articleFilter.matchesSearch(jingyeArt, '李白'), true, 'The author is part of the title');
-assert.equal(articleFilter.matchesSearch(jingyeArt, '静夜思》'), true, 'A partial title with the closing bracket matches its own title');
-assert.equal(articleFilter.matchesSearch(sonnetArt, 'summer'), true);
-assert.equal(articleFilter.matchesSearch(sonnetArt, 'SUMMER'), true, 'Search ignores case');
-assert.equal(articleFilter.matchesSearch(sonnetArt, 'shall i compare'), true, 'Lower-case query against mixed-case title');
-assert.equal(articleFilter.matchesSearch(yongeArt, '静夜思》'), false, 'Another article is not matched');
-assert.equal(articleFilter.matchesSearch(yongeArt, '静夜'), false);
-assert.equal(articleFilter.matchesSearch(yongeArt, 'summer'), false);
-assert.equal(articleFilter.matchesSearch(yongeArt, ''), true, 'An empty query matches everything');
-assert.equal(articleFilter.matchesSearch(sonnetArt, '    '), true, 'A blank query matches everything');
-assert.equal(articleFilter.matchesSearch(mkTagged('x', '', 't'), '任何'), false, 'A blank title never matches a keyword');
+// 1. tagOf：'' 和 '   ' → 未分类；' 语文·一年级上册 ' → 语文·一年级上册
+assert.equal(AF.tagOf(a4), '未分类');
+assert.equal(AF.tagOf({ ...a4, tag: '   ' }), '未分类', 'Only spaces count as no tag');
+assert.equal(AF.tagOf({ ...a1, tag: ' 语文·一年级上册 ' }), '语文·一年级上册', 'Spaces at both ends are trimmed');
+assert.equal(AF.tagOf(a1), '语文·一年级上册', 'A tag is returned as written');
 
-// tagCounts：整个文库的篇数，先按 count 降序（3, 2, 2, 1），count 相同时按 tag 字符串升序（< 比较）
-const taggedLib = [
-  jingyeArt, yongeArt, mkTagged('chunxiao', '《春晓》·孟浩然', ' 语文·一年级上册 '),
-  mkTagged('math1', '《加法》', '数学·三年级下册'), mkTagged('math2', '《减法》', '数学·三年级下册'),
-  sonnetArt,
-  mkTagged('blank1', '没有标签的一篇', ''), mkTagged('blank2', '只有空格的一篇', '   ')
-];
-assert.deepEqual(articleFilter.tagCounts(taggedLib), [
-  { tag: '语文·一年级上册', count: 3 },
-  { tag: '数学·三年级下册', count: 2 },
-  { tag: '未分类', count: 2 },
+// 2. sourceLabel：'DeepSeek OCR' → 拍照识别；'' → 其它；'PDF 识别' → PDF 识别
+assert.equal(AF.sourceLabel('DeepSeek OCR'), '拍照识别');
+assert.equal(AF.sourceLabel(''), '其它');
+assert.equal(AF.sourceLabel('PDF 识别'), 'PDF 识别');
+assert.equal(AF.sourceLabel('   '), '其它', 'A blank source counts as 其它');
+assert.equal(AF.sourceLabel('背诵库'), '背诵库', 'Other sources are shown as written');
+
+// 3. langLabel：ZH → 中文，EN → 英文，MIXED → 中英混合，'XX' → 中文
+assert.equal(AF.langLabel('ZH'), '中文');
+assert.equal(AF.langLabel('EN'), '英文');
+assert.equal(AF.langLabel('MIXED'), '中英混合');
+assert.equal(AF.langLabel('XX'), '中文', 'Unknown languages count as Chinese');
+
+// 4. matchesSearch：'  静夜 ' 命中 a1；'sonnet' 和 'SONNET' 命中 a3；'咏鹅' 不命中 a1；空串对 a1 为 true
+assert.equal(AF.matchesSearch(a1, '  静夜 '), true, 'Spaces at both ends are ignored');
+assert.equal(AF.matchesSearch(a3, 'sonnet'), true);
+assert.equal(AF.matchesSearch(a3, 'SONNET'), true, 'Search ignores case');
+assert.equal(AF.matchesSearch(a1, '咏鹅'), false, 'Another article is not matched');
+assert.equal(AF.matchesSearch(a1, ''), true, 'An empty query matches everything');
+assert.equal(AF.matchesSearch(a1, '   '), true, 'A blank query matches everything');
+
+// 5. tagCounts(夹具) → [('语文·一年级上册', 2), ('未分类', 1), ('英语·基础', 1)]：先篇数降序，再名称升序
+assert.deepEqual(AF.tagCounts(fixture), [
+  { tag: '语文·一年级上册', count: 2 },
+  { tag: '未分类', count: 1 },
   { tag: '英语·基础', count: 1 }
 ]);
-assert.deepEqual(articleFilter.tagCounts(taggedLib).map(c => c.count), [3, 2, 2, 1]);
-{
-  const tied = articleFilter.tagCounts(taggedLib).filter(c => c.count === 2).map(c => c.tag);
-  assert.deepEqual(tied, [...tied].sort(), 'Tags with the same count are in ascending string order (<)');
-}
-assert.deepEqual(articleFilter.tagCounts([]), []);
-assert.deepEqual(articleFilter.tagCounts([jingyeArt]), [{ tag: '语文·一年级上册', count: 1 }]);
-assert.equal(taggedLib.length, 8, 'tagCounts must not mutate its input');
+assert.deepEqual(AF.tagCounts([]), []);
+assert.equal(fixture.length, 4, 'tagCounts must not mutate its input');
 
-// scopedArticles：query 和 tag 同时给时是「并且」；只给其一时只按它筛；保持原来的先后顺序
-const idsOf = list => list.map(a => a.id);
-assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, '', '')), idsOf(taggedLib), 'No conditions: everything in the original order');
-assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, '静夜', '')), ['jingye']);
-assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, '  静夜  ', '')), ['jingye'], 'Spaces at both ends are ignored');
-assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, 'SUMMER', '')), ['sonnet']);
-assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, '', '语文·一年级上册')), ['jingye', 'yonge', 'chunxiao'], 'Only a tag: every article of that tag');
-assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, '', '未分类')), ['blank1', 'blank2'], 'Articles without a tag form the 未分类 group');
-assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, '静夜', '语文·一年级上册')), ['jingye'], 'Both given: the article must satisfy both');
-assert.deepEqual(articleFilter.scopedArticles(taggedLib, '静夜', '数学·三年级下册'), [], 'Both given: search and tag are AND');
-assert.deepEqual(articleFilter.scopedArticles(taggedLib, '春晓', '未分类'), []);
-assert.deepEqual(articleFilter.scopedArticles(taggedLib, 'summer', '英语·基础'), [sonnetArt]);
-assert.deepEqual(articleFilter.scopedArticles(taggedLib, '   ', '   '), taggedLib, 'Blank conditions mean no limit');
+// 6. sourceCounts(夹具) → [('', '其它', 1), ('DeepSeek OCR', '拍照识别', 1), ('PDF 识别', 'PDF 识别', 1), ('背诵库', '背诵库', 1)]
+assert.deepEqual(AF.sourceCounts(fixture), [
+  { value: '', label: '其它', count: 1 },
+  { value: 'DeepSeek OCR', label: '拍照识别', count: 1 },
+  { value: 'PDF 识别', label: 'PDF 识别', count: 1 },
+  { value: '背诵库', label: '背诵库', count: 1 }
+]);
+// 篇数多的在前；篇数相同按原值升序
+assert.deepEqual(AF.sourceCounts([a1, { ...a2, sourceType: '背诵库' }, a3, a4]).map((c) => `${c.value}:${c.count}`), ['背诵库:2', ':1', 'DeepSeek OCR:1']);
 
-// effectiveTag：只有一种标签 → ''；选中的标签不在列表里 → ''；列表里有 → 原样返回
-const twoCounts = [{ tag: '语文·一年级上册', count: 3 }, { tag: '英语·基础', count: 1 }];
-assert.equal(articleFilter.effectiveTag([], ''), '');
-assert.equal(articleFilter.effectiveTag([], '语文·一年级上册'), '');
-assert.equal(articleFilter.effectiveTag([{ tag: '语文·一年级上册', count: 3 }], '语文·一年级上册'), '', 'Only one tag in the library: back to 全部教材');
-assert.equal(articleFilter.effectiveTag(twoCounts, '语文·一年级上册'), '语文·一年级上册', 'A tag in the list is kept as written');
-assert.equal(articleFilter.effectiveTag(twoCounts, '英语·基础'), '英语·基础');
-assert.equal(articleFilter.effectiveTag(twoCounts, ''), '', 'Nothing selected means 全部教材');
-assert.equal(articleFilter.effectiveTag(twoCounts, '数学·三年级下册'), '', 'A tag that is no longer in the library falls back to 全部教材');
-assert.equal(articleFilter.effectiveTag(twoCounts, ' 语文·一年级上册 '), '', 'Tags are compared exactly');
+// 7. langCounts(夹具) → [('ZH', '中文', 3), ('EN', '英文', 1)]
+assert.deepEqual(AF.langCounts(fixture), [
+  { value: 'ZH', label: '中文', count: 3 },
+  { value: 'EN', label: '英文', count: 1 }
+]);
 
-// 状态筛选上的数字 = 当前搜索 + 教材范围内各状态的篇数（沿用 HomeAgenda 的 state），范围变了数字跟着变
-const countState = (list, key) => list.filter(a => articleFilter.matchesState(agenda.summarize(a, defaultSettings, summaryNow).state, key)).length;
-const stateLib = [
-  { ...mkArticle('s_jingye', 'PRACTICING', 0, 0, 1), title: '《静夜思》·李白', tag: '语文·一年级上册' },
-  { ...mkArticle('s_yonge', 'PASSED', summaryNow - 2 * dayMs, 0, 2), title: '《咏鹅》·骆宾王', tag: '语文·一年级上册' },
-  { ...mkArticle('s_chunxiao', 'PASSED', summaryNow - 3600 * 1000, 1, 3), title: '《春晓》·孟浩然', tag: '语文·一年级上册' },
-  { ...mkArticle('s_arch', 'PRACTICING', 0, 0, 4, true), title: '《静夜思》（旧）', tag: '语文·一年级上册' },
-  { ...mkArticle('s_math', 'PRACTICING', 0, 0, 5), title: '《加法》', tag: '数学·三年级下册' },
-  { ...mkArticle('s_sonnet', 'PRACTICING', 0, 0, 6), title: "Sonnet 18: Shall I compare thee to a summer's day?", tag: '英语·基础' }
-];
+// 8. lastPracticedAt：a2 → 500；a1 → 0
+assert.equal(AF.lastPracticedAt(a2), 500);
+assert.equal(AF.lastPracticedAt(a1), 0);
+assert.equal(AF.lastPracticedAt({ ...a1, sessions: [sess(20), sess(300), sess(100)] }), 300, 'The latest session wins');
+
+// 9. applyArticleFilter：排序 + 条件「并且」
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts())), ['a4', 'a3', 'a2', 'a1'], 'DEFAULT: newest createdAt first');
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ sort: 'TITLE' }))), ['a3', 'a2', 'a1', 'a4'], 'TITLE: ascending by title string');
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ sort: 'RECENT_PRACTICED' }))), ['a3', 'a2', 'a4', 'a1'], 'RECENT_PRACTICED: practiced first by recency, unpracticed last by createdAt');
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ tags: ['语文·一年级上册'] }))), ['a2', 'a1']);
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ lang: 'EN' }))), ['a3']);
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ sources: ['DeepSeek OCR'] }))), ['a3']);
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ sources: [''] }))), ['a4'], 'A blank source is selected by its raw value');
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ onlyWithErrors: true }))), ['a2'], 'Only unresolved errors count');
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ onlyPracticed: true }))), ['a3', 'a2']);
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ tags: ['语文·一年级上册'], onlyPracticed: true }))), ['a2'], 'Conditions are combined with AND');
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ query: '静夜' }))), ['a1']);
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ query: 'SONNET', sources: ['背诵库'] }))), [], 'Search AND sources');
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ tags: ['未分类'] }))), ['a4'], 'Untagged articles form the 未分类 group');
+assert.deepEqual(AF.applyArticleFilter([], opts()), []);
+// 排序稳定：同一标题、同一时间的两篇保持原来的先后
+const dupA = mkFix('d1', '同题', 't', 'ZH', '', 10);
+const dupB = mkFix('d2', '同题', 't', 'ZH', '', 10);
+assert.deepEqual(idsOf(AF.applyArticleFilter([dupA, dupB, dupB], opts({ sort: 'TITLE' }))), ['d1', 'd2', 'd2'], 'Sort is stable');
+assert.deepEqual(idsOf(AF.applyArticleFilter([dupA, dupB], opts())), ['d1', 'd2'], 'Equal createdAt keeps the original order');
+assert.equal(fixture.length, 4, 'applyArticleFilter must not mutate its input');
+
+// 10. activeFilterCount：默认 → 0；query = 'x' → 1；tags 两个 → 1；lang = 'EN' → 1；sources 一个 → 1；onlyWithErrors → 1；onlyPracticed → 1；sort = 'TITLE' → 1；全部设上 → 7
+assert.equal(AF.activeFilterCount(opts()), 0);
+assert.equal(AF.activeFilterCount(opts({ query: 'x' })), 1);
+assert.equal(AF.activeFilterCount(opts({ query: '   ' })), 0, 'A blank query is no condition');
+assert.equal(AF.activeFilterCount(opts({ tags: ['A', 'B'] })), 1, 'Several tags still count once');
+assert.equal(AF.activeFilterCount(opts({ lang: 'EN' })), 1);
+assert.equal(AF.activeFilterCount(opts({ sources: ['背诵库'] })), 1);
+assert.equal(AF.activeFilterCount(opts({ onlyWithErrors: true })), 1);
+assert.equal(AF.activeFilterCount(opts({ onlyPracticed: true })), 1);
+assert.equal(AF.activeFilterCount(opts({ sort: 'TITLE' })), 1);
+assert.equal(AF.activeFilterCount(opts({ query: 'x', tags: ['A'], lang: 'EN', sources: ['背诵库'], onlyWithErrors: true, onlyPracticed: true, sort: 'TITLE' })), 7);
+assert.deepEqual(AF.ARTICLE_SORT_LABELS.map((s) => `${s.value}=${s.label}`), ['DEFAULT=默认', 'RECENT_PRACTICED=最近练过', 'TITLE=标题'], 'Sort labels in sheet order');
+
+// 11. describeFilterOptions（tagOrder / sourceOrder 分别是 tagCounts / sourceCounts 的顺序）
+assert.equal(AF.describeFilterOptions(opts(), tagOrder, sourceOrder), '');
+assert.equal(AF.describeFilterOptions(opts({ query: ' 风 ' }), tagOrder, sourceOrder), '「风」', 'The query is trimmed and quoted');
+assert.equal(AF.describeFilterOptions(opts({ tags: ['未分类', '语文·一年级上册'] }), tagOrder, sourceOrder), '语文·一年级上册、未分类', 'Tags are listed in tagOrder, not in selection order');
+const five = ['A', 'B', 'C', 'D', 'E'];
+assert.equal(AF.describeFilterOptions(opts({ tags: five }), five, sourceOrder), 'A、B、C 等 5 个');
+assert.equal(AF.describeFilterOptions(opts({ tags: ['A', 'B', 'C'] }), five, sourceOrder), 'A、B、C');
+assert.equal(AF.describeFilterOptions(opts({ tags: ['A', 'B', 'C', 'D'] }), five, sourceOrder), 'A、B、C 等 4 个');
+assert.equal(AF.describeFilterOptions(opts({ lang: 'EN' }), tagOrder, sourceOrder), '英文');
+assert.equal(AF.describeFilterOptions(opts({ sources: ['DeepSeek OCR', '背诵库'] }), tagOrder, sourceOrder), '拍照识别、背诵库', 'Sources are listed by label in sourceOrder');
+assert.equal(AF.describeFilterOptions(opts({ onlyWithErrors: true }), tagOrder, sourceOrder), '还有错句');
+assert.equal(AF.describeFilterOptions(opts({ onlyPracticed: true }), tagOrder, sourceOrder), '练过的');
+assert.equal(AF.describeFilterOptions(opts({ sort: 'RECENT_PRACTICED' }), tagOrder, sourceOrder), '按最近练过');
+assert.equal(AF.describeFilterOptions(opts({ sort: 'TITLE' }), tagOrder, sourceOrder), '按标题');
+assert.equal(
+  AF.describeFilterOptions(opts({ query: '风', tags: ['语文·一年级上册'], onlyWithErrors: true, sort: 'TITLE' }), tagOrder, sourceOrder),
+  '「风」 · 语文·一年级上册 · 还有错句 · 按标题'
+);
+// 全部条件都写上时，顺序是：搜索 · 教材 · 语言 · 来源 · 还有错句 · 练过的 · 排序
+assert.equal(
+  AF.describeFilterOptions(opts({ query: '风', tags: ['语文·一年级上册'], lang: 'ZH', sources: ['PDF 识别'], onlyWithErrors: true, onlyPracticed: true, sort: 'RECENT_PRACTICED' }), tagOrder, sourceOrder),
+  '「风」 · 语文·一年级上册 · 中文 · PDF 识别 · 还有错句 · 练过的 · 按最近练过'
+);
+// tags 里不在 tagOrder 里的名字不写进摘要
+assert.equal(AF.describeFilterOptions(opts({ tags: ['语文·一年级上册', '不见了'] }), tagOrder, sourceOrder), '语文·一年级上册');
+
+// 12. sanitizedFilterOptions：tags / sources / lang 里有文库里已不存在的值会被丢掉；lang 变成 '' 时要变回 ''（全部）
+const cleaned = AF.sanitizedFilterOptions(opts({ tags: ['语文·一年级上册', '不见了'], sources: ['背诵库', '没了'], lang: 'MIXED' }), AF.tagCounts(fixture), AF.sourceCounts(fixture), AF.langCounts(fixture));
+assert.deepEqual(sorted(cleaned.tags), ['语文·一年级上册']);
+assert.deepEqual(sorted(cleaned.sources), ['背诵库']);
+assert.equal(cleaned.lang, '', 'A language that is no longer in the library falls back to 全部');
+assert.equal(cleaned.query, '');
+assert.equal(cleaned.onlyWithErrors, false);
+assert.equal(cleaned.sort, 'DEFAULT', 'Everything else is kept as it was');
+const kept = AF.sanitizedFilterOptions(opts({ query: '风', tags: ['未分类'], sources: ['DeepSeek OCR'], lang: 'EN', onlyPracticed: true, sort: 'TITLE' }), AF.tagCounts(fixture), AF.sourceCounts(fixture), AF.langCounts(fixture));
+assert.deepEqual(kept, { query: '风', tags: ['未分类'], lang: 'EN', sources: ['DeepSeek OCR'], onlyWithErrors: false, onlyPracticed: true, sort: 'TITLE' }, 'Values that still exist are kept');
+assert.equal(AF.sanitizedFilterOptions(opts({ lang: 'ZH' }), AF.tagCounts(fixture), AF.sourceCounts(fixture), AF.langCounts(fixture)).lang, 'ZH');
+// 空的来源也能被选中：'' 在 sourceCounts 里
+assert.deepEqual(AF.sanitizedFilterOptions(opts({ sources: [''] }), AF.tagCounts(fixture), AF.sourceCounts(fixture), AF.langCounts(fixture)).sources, ['']);
+
+// sameFilterOptions：草稿和正式条件有没有差别
+assert.equal(AF.sameFilterOptions(opts(), opts()), true);
+assert.equal(AF.sameFilterOptions(opts({ tags: ['A', 'B'] }), opts({ tags: ['B', 'A'] })), true, 'tags / sources are compared as sets');
+assert.equal(AF.sameFilterOptions(opts({ sources: ['A'] }), opts({ sources: ['A', 'A'] })), false);
+assert.equal(AF.sameFilterOptions(opts({ query: 'a' }), opts({ query: 'a ' })), false, 'The query is compared as typed');
+assert.equal(AF.sameFilterOptions(opts({ sort: 'TITLE' }), opts()), false);
+assert.equal(AF.sameFilterOptions(opts({ onlyPracticed: true }), opts({ onlyWithErrors: true })), false);
+assert.notEqual(AF.defaultFilterOptions(), AF.defaultFilterOptions(), 'defaultFilterOptions returns a fresh object every time');
+AF.defaultFilterOptions().tags.push('x');
+assert.deepEqual(AF.defaultFilterOptions().tags, [], 'The tags array of a fresh default is not shared');
+
+// 13. matchesState：'practice' 属于 'all' 和 'practice'；'archived' 不属于 'all'，属于 'archived'；'review' 不属于 'passed'
+assert.equal(AF.matchesState('practice', 'all'), true);
+assert.equal(AF.matchesState('practice', 'practice'), true);
+assert.equal(AF.matchesState('archived', 'all'), false);
+assert.equal(AF.matchesState('archived', 'archived'), true);
+assert.equal(AF.matchesState('review', 'passed'), false);
+assert.equal(AF.matchesState('review', 'review'), true);
+assert.equal(AF.matchesState('passed', 'passed'), true);
+assert.equal(AF.matchesState('passed', 'all'), true);
+
+// 状态标签上的数字 = 其它条件范围内各状态的篇数（页面用 applyArticleFilter + matchesState 算，所见即所得）
 const STATE_KEYS = ['all', 'practice', 'review', 'passed', 'archived'];
-assert.deepEqual(STATE_KEYS.map(k => countState(articleFilter.scopedArticles(stateLib, '', ''), k)), [5, 3, 1, 1, 1], 'Whole library: 全部 leaves out the archived one');
-assert.deepEqual(STATE_KEYS.map(k => countState(articleFilter.scopedArticles(stateLib, '静夜', ''), k)), [1, 1, 0, 0, 1], 'Search 静夜: one practicing, one archived (still counted under 已归档)');
-assert.deepEqual(STATE_KEYS.map(k => countState(articleFilter.scopedArticles(stateLib, '', '数学·三年级下册'), k)), [1, 1, 0, 0, 0], 'Tag 数学·三年级下册: only that textbook is counted');
-assert.deepEqual(STATE_KEYS.map(k => countState(articleFilter.scopedArticles(stateLib, '', '语文·一年级上册'), k)), [3, 1, 1, 1, 1], 'Tag 语文·一年级上册: 3 unarchived + 1 archived');
-assert.deepEqual(STATE_KEYS.map(k => countState(articleFilter.scopedArticles(stateLib, 'SUMMER', '英语·基础'), k)), [1, 1, 0, 0, 0]);
-assert.deepEqual(STATE_KEYS.map(k => countState(articleFilter.scopedArticles(stateLib, '不存在的篇目', ''), k)), [0, 0, 0, 0, 0], 'No search hit: every count is 0');
-assert.deepEqual(articleFilter.tagCounts(stateLib).map(c => `${c.tag} ${c.count}`), ['语文·一年级上册 4', '数学·三年级下册 1', '英语·基础 1'], 'Tag counts cover the whole library, archived articles included');
+const stateFix = [
+  { ...a1, status: 'PRACTICING' },
+  { ...a2, status: 'PASSED', lastPassedAt: summaryNow - 2 * dayMs },
+  { ...a3, status: 'PRACTICING' },
+  { ...a4, archived: true }
+];
+const countStates = (scoped) => STATE_KEYS.map((k) => scoped.filter((a) => AF.matchesState(agenda.summarize(a, defaultSettings, summaryNow).state, k)).length);
+assert.deepEqual(countStates(AF.applyArticleFilter(stateFix, opts())), [3, 2, 1, 0, 1], 'Whole library: 全部 leaves out the archived one');
+assert.deepEqual(countStates(AF.applyArticleFilter(stateFix, opts({ tags: ['语文·一年级上册'] }))), [2, 1, 1, 0, 0], 'Tag 语文·一年级上册: only that textbook is counted');
+assert.deepEqual(countStates(AF.applyArticleFilter(stateFix, opts({ lang: 'EN' }))), [1, 1, 0, 0, 0]);
+assert.deepEqual(countStates(AF.applyArticleFilter(stateFix, opts({ onlyWithErrors: true }))), [1, 0, 1, 0, 0]);
+assert.deepEqual(countStates(AF.applyArticleFilter(stateFix, opts({ query: '不存在的篇目' }))), [0, 0, 0, 0, 0], 'No search hit: every count is 0');
 console.log('   PASSED articleFilter.uts');
 
 console.log('7) Testing storage.uts (v1.4 settings defaults, old-backup compatibility, library items)...');
@@ -2810,12 +2912,12 @@ console.log('   PASSED downloads by task record');
 console.log('8) Validating uni-app x manifest.json, pages.json, TabBar PNGs & ArcoIcon SVGs...');
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
 assert.ok(manifest['uni-app-x'] !== undefined, 'manifest.json must declare uni-app-x');
-assert.equal(manifest.versionName, '1.10.0', 'manifest versionName must be 1.4.1');
-assert.equal(String(manifest.versionCode), '1100', 'manifest versionCode must be 141');
+assert.equal(manifest.versionName, '1.11.0', 'manifest versionName must be 1.4.1');
+assert.equal(String(manifest.versionCode), '1110', 'manifest versionCode must be 141');
 const perms = manifest['app-android'].distribute.permissions.join('\n');
 assert.ok(perms.includes('CAMERA') && perms.includes('RECORD_AUDIO'), 'Missing camera/record permissions');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-assert.equal(pkg.version, '1.10.0', 'package.json version must be 1.4.1');
+assert.equal(pkg.version, '1.11.0', 'package.json version must be 1.4.1');
 
 const pagesJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'pages.json'), 'utf8'));
 for (const p of pagesJson.pages) {
@@ -2864,6 +2966,11 @@ for (const file of uvueFiles) {
   if (styleMatch) {
     assert.ok(!/^\s*(view|text|image|button)\s*\{/m.test(styleMatch[1]), `Tag selector found in ${path.relative(ROOT, file)}`);
   }
+}
+
+// 筛选图标（「我的篇目」标题行 + 摘要行）的颜色是按条件动态绑定的（:tone="..."），上面的静态扫描扫不到，单独核对两份资产都在
+for (const tone of ['ink2', 'accent']) {
+  assert.ok(fs.existsSync(path.join(ROOT, `static/icons/filter-${tone}.svg`)), `Missing ArcoIcon asset filter-${tone}.svg (filter button on pages/reading/index.uvue, tone bound dynamically)`);
 }
 
 // 界面文案里不能出现技术词（规格第 5 节）

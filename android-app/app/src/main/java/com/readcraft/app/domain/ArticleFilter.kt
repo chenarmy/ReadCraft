@@ -131,12 +131,11 @@ object ArticleFilter {
     fun describe(options: ArticleFilterOptions, tagOrder: List<String>, sourceOrder: List<String>): String {
         val parts = mutableListOf<String>()
         options.query.trim().takeIf { it.isNotEmpty() }?.let { parts.add("「$it」") }
-        if (options.tags.isNotEmpty()) {
-            parts.add(joinNames(tagOrder.filter { it in options.tags }))
-        }
+        // 名字按文库里的顺序列；选中的都不在文库里时这一段不写
+        tagOrder.filter { it in options.tags }.takeIf { it.isNotEmpty() }?.let { parts.add(joinNames(it)) }
         if (options.lang.isNotEmpty()) parts.add(langLabel(options.lang))
-        if (options.sources.isNotEmpty()) {
-            parts.add(joinNames(sourceOrder.filter { it in options.sources }.map { sourceLabel(it) }))
+        sourceOrder.filter { it in options.sources }.takeIf { it.isNotEmpty() }?.let { names ->
+            parts.add(joinNames(names.map { sourceLabel(it) }))
         }
         if (options.onlyWithErrors) parts.add("还有错句")
         if (options.onlyPracticed) parts.add("练过的")

@@ -33,13 +33,20 @@
           </view>
         </view>
 
-        <!-- 我的篇目 -->
+        <!-- 我的篇目：标题行右侧 筛选图标 → 批量 → 添加（选择模式下只剩「完成」） -->
         <view class="sec-head">
           <text class="sec-title">我的篇目</text>
           <view v-if="selecting" class="sec-action" @click="exitSelection">
             <text class="sec-action-text">完成</text>
           </view>
           <view v-else class="head-actions">
+            <view class="filter-btn" @click="openFilterSheet">
+              <ArcoIcon name="filter" :tone="activeCount > 0 ? 'accent' : 'ink2'" :size="22" />
+              <!-- 有条件生效时右上角的小圆标：生效条件的个数（不含状态） -->
+              <view v-if="activeCount > 0" class="filter-badge">
+                <text class="filter-badge-text">{{ activeCount }}</text>
+              </view>
+            </view>
             <view class="sec-action" @click="enterSelection">
               <text class="sec-action-text">批量</text>
             </view>
@@ -50,23 +57,7 @@
           </view>
         </view>
 
-        <!-- 搜索标题：输入即筛选（任何条件变了都回到第 1 页、退出批量选择） -->
-        <view class="search-box">
-          <ArcoIcon name="search" tone="muted" :size="18" />
-          <input
-            class="search-input"
-            :value="searchQuery"
-            @input="onSearchInput"
-            confirm-type="search"
-            placeholder="搜索标题"
-            :placeholder-style="'color:#A59B90'"
-          />
-          <view v-if="searchQuery.length > 0" class="search-clear" @click="clearSearch">
-            <ArcoIcon name="close-circle" tone="muted" :size="18" />
-          </view>
-        </view>
-
-        <!-- 筛选：先状态（原有），再教材（文库里的标签不足 2 种时整行不显示） -->
+        <!-- 状态筛选（原有的一行）；列表上方只留这一行，其它条件收进筛选弹窗 -->
         <view class="chip-area">
           <scroll-view class="chip-scroll" direction="horizontal" :show-scrollbar="false">
             <view class="chip-row">
@@ -81,22 +72,14 @@
               </view>
             </view>
           </scroll-view>
-          <scroll-view v-if="showTagFilter" class="chip-scroll chip-scroll-tag" direction="horizontal" :show-scrollbar="false">
-            <view class="chip-row">
-              <view class="chip" :class="activeTag == '' ? 'chip-active' : ''" @click="changeTag('')">
-                <text class="chip-text" :class="activeTag == '' ? 'chip-text-active' : ''">全部教材</text>
-              </view>
-              <view
-                v-for="t in tagList"
-                :key="t.tag"
-                class="chip"
-                :class="activeTag == t.tag ? 'chip-active' : ''"
-                @click="changeTag(t.tag)"
-              >
-                <text class="chip-text" :class="activeTag == t.tag ? 'chip-text-active' : ''">{{ t.tag }} {{ t.count }}</text>
-              </view>
+          <!-- 筛选摘要：有条件生效时才显示，一眼看到现在筛了什么，右边一键清除 -->
+          <view v-if="activeCount > 0" class="summary-row">
+            <ArcoIcon name="filter" tone="accent" :size="16" />
+            <text class="summary-text l2">{{ filterSummary }}</text>
+            <view class="summary-clear" @click="clearFilter">
+              <text class="summary-clear-text">清除筛选</text>
             </view>
-          </scroll-view>
+          </view>
         </view>
 
         <!-- 空状态 -->
@@ -108,10 +91,13 @@
           <AppButton label="拍照或粘贴" kind="outline" size="15" @click="goCapture" />
         </view>
         <view v-else-if="pagedRows.list.length == 0" class="empty-card">
-          <!-- 输入了关键词但搜索 + 教材范围内一篇都没有：搜索空态；否则沿用「这一类暂时没有篇目」 -->
-          <template v-if="searchEmpty">
-            <text class="empty-title empty-title-search">没有找到标题包含「{{ trimmedQuery }}」的篇目</text>
-            <text class="empty-hint">换个关键词，或清空搜索</text>
+          <!-- 有条件生效却一篇都没有：筛选空态，卡片里给一个「清除筛选」；否则沿用「这一类暂时没有篇目」 -->
+          <template v-if="filterEmpty">
+            <text class="empty-title empty-title-filter">没有符合筛选条件的篇目</text>
+            <text class="empty-hint">放宽一点条件，或者清除筛选</text>
+            <view class="empty-btn-wrap">
+              <AppButton label="清除筛选" kind="outline" size="14" :block="false" @click="clearFilter" />
+            </view>
           </template>
           <text v-else class="empty-title">这一类暂时没有篇目</text>
         </view>
@@ -188,6 +174,147 @@
         </view>
       </view>
     </view>
+
+    <!-- 筛选弹窗：从底部弹出；里面的修改先留在草稿上，点「查看 N 篇」才生效，点「取消」/ 遮罩 / 下滑丢弃 -->
+    <view v-if="showFilterSheet" class="overlay" @click="cancelFilterSheet">
+      <view class="sheet" :style="{ height: sheetHeight + 'px' }" @click.stop="noop">
+        <!-- 把手 + 标题行可以往下一拉关掉弹窗 -->
+        <view class="sheet-grab" @touchstart="onSheetTouchStart" @touchend="onSheetTouchEnd">
+          <view class="sheet-handle">
+            <view class="sheet-handle-bar" />
+          </view>
+          <view class="sheet-head">
+            <text class="sheet-title">筛选篇目</text>
+            <view class="sheet-reset" @click="resetDraft">
+              <text class="sheet-reset-text">重置</text>
+            </view>
+          </view>
+        </view>
+        <scroll-view class="sheet-scroll" direction="vertical" :show-scrollbar="false">
+          <view class="sheet-body">
+            <!-- 1. 搜索：唯一要打字的地方，可以不填 -->
+            <view class="search-box">
+              <ArcoIcon name="search" tone="muted" :size="18" />
+              <input
+                class="search-input"
+                :value="draft.query"
+                @input="onDraftQueryInput"
+                @confirm="onDraftQueryConfirm"
+                confirm-type="search"
+                placeholder="搜索标题"
+                :placeholder-style="'color:#A59B90'"
+              />
+              <view v-if="draft.query.length > 0" class="search-clear" @click="setDraftQuery('')">
+                <ArcoIcon name="close-circle" tone="muted" :size="18" />
+              </view>
+            </view>
+            <!-- 2. 状态：和列表上方的状态标签是同一个值 -->
+            <view class="frow">
+              <text class="frow-label">状态</text>
+              <view class="chip-wrap">
+                <view
+                  v-for="f in filters"
+                  :key="f.key"
+                  class="chip wchip"
+                  :class="draftState == f.key ? 'chip-active' : ''"
+                  @click="setDraftState(f.key)"
+                >
+                  <text class="chip-text wchip-text" :class="draftState == f.key ? 'chip-text-active' : ''">{{ f.label }}</text>
+                </view>
+              </view>
+            </view>
+            <!-- 3. 教材：多选，一个都不选 = 全部教材 -->
+            <view class="frow">
+              <text class="frow-label">教材</text>
+              <view class="chip-wrap">
+                <view
+                  v-for="t in tagList"
+                  :key="t.tag"
+                  class="chip wchip"
+                  :class="draftHas(draft.tags, t.tag) ? 'chip-active' : ''"
+                  @click="toggleDraftTag(t.tag)"
+                >
+                  <text class="chip-text wchip-text" :class="draftHas(draft.tags, t.tag) ? 'chip-text-active' : ''">{{ t.tag }} {{ t.count }}</text>
+                </view>
+              </view>
+            </view>
+            <!-- 4. 语言：单选；文库里只有一种语言时整行不显示 -->
+            <view v-if="langList.length >= 2" class="frow">
+              <text class="frow-label">语言</text>
+              <view class="chip-wrap">
+                <view class="chip wchip" :class="draft.lang == '' ? 'chip-active' : ''" @click="setDraftLang('')">
+                  <text class="chip-text wchip-text" :class="draft.lang == '' ? 'chip-text-active' : ''">全部</text>
+                </view>
+                <view
+                  v-for="l in langList"
+                  :key="l.value"
+                  class="chip wchip"
+                  :class="draft.lang == l.value ? 'chip-active' : ''"
+                  @click="setDraftLang(l.value)"
+                >
+                  <text class="chip-text wchip-text" :class="draft.lang == l.value ? 'chip-text-active' : ''">{{ l.label }}</text>
+                </view>
+              </view>
+            </view>
+            <!-- 5. 来源：多选；不足 2 种时整行不显示，一个都不选 = 全部来源 -->
+            <view v-if="sourceList.length >= 2" class="frow">
+              <text class="frow-label">来源</text>
+              <view class="chip-wrap">
+                <view
+                  v-for="(s, si) in sourceList"
+                  :key="si"
+                  class="chip wchip"
+                  :class="draftHas(draft.sources, s.value) ? 'chip-active' : ''"
+                  @click="toggleDraftSource(s.value)"
+                >
+                  <text class="chip-text wchip-text" :class="draftHas(draft.sources, s.value) ? 'chip-text-active' : ''">{{ s.label }} {{ s.count }}</text>
+                </view>
+              </view>
+            </view>
+            <!-- 6. 只看：两个开关 -->
+            <view class="frow">
+              <text class="frow-label">只看</text>
+              <view class="opt-row" @click="toggleDraftOnlyWithErrors">
+                <text class="opt-text">还有没读准的句子</text>
+                <view class="toggle" :class="draft.onlyWithErrors ? 'toggle-on' : ''">
+                  <view class="knob" />
+                </view>
+              </view>
+              <view class="opt-row" @click="toggleDraftOnlyPracticed">
+                <text class="opt-text">练过的（有朗读记录）</text>
+                <view class="toggle" :class="draft.onlyPracticed ? 'toggle-on' : ''">
+                  <view class="knob" />
+                </view>
+              </view>
+            </view>
+            <!-- 7. 排序：单选 -->
+            <view class="frow">
+              <text class="frow-label">排序</text>
+              <view class="chip-wrap">
+                <view
+                  v-for="s in ARTICLE_SORT_LABELS"
+                  :key="s.value"
+                  class="chip wchip"
+                  :class="draft.sort == s.value ? 'chip-active' : ''"
+                  @click="setDraftSort(s.value)"
+                >
+                  <text class="chip-text wchip-text" :class="draft.sort == s.value ? 'chip-text-active' : ''">{{ s.label }}</text>
+                </view>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+        <!-- 底部固定：取消 + 查看 N 篇（N 按弹窗里当前的条件实时算） -->
+        <view class="sheet-foot">
+          <view class="foot-cancel" @click="cancelFilterSheet">
+            <text class="foot-cancel-text">取消</text>
+          </view>
+          <view class="foot-apply" @click="applyDraft">
+            <text class="foot-apply-text">查看 {{ previewCount }} 篇</text>
+          </view>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -216,17 +343,26 @@ import {
   todayCardSubtitle,
   progressBarTasks,
   focusTask,
-  langLabel,
   TodayTask,
   ArticleSummary
 } from '@/utils/homeAgenda.uts'
 import {
+  ArticleFilterOptions,
+  ArticleSort,
   TagCount,
+  OptionCount,
+  ARTICLE_SORT_LABELS,
   tagOf,
+  langLabel,
   matchesState,
   tagCounts,
-  scopedArticles,
-  effectiveTag
+  sourceCounts,
+  langCounts,
+  defaultFilterOptions,
+  sanitizedFilterOptions,
+  applyArticleFilter,
+  activeFilterCount,
+  describeFilterOptions
 } from '@/utils/articleFilter.uts'
 
 type ArticleRow = {
@@ -240,9 +376,12 @@ type FilterDef = {
 }
 
 const statusBarHeight = ref<number>(0)
+/** 筛选弹窗的高度：窗口高度的九成（弹窗从底部弹出，里面滚动） */
+const sheetHeight = ref<number>(0)
 try {
   const info = uni.getSystemInfoSync()
   statusBarHeight.value = info.statusBarHeight > 0 ? info.statusBarHeight : 0
+  sheetHeight.value = Math.round((info.windowHeight > 0 ? info.windowHeight : 640) * 0.9)
 } catch (e) {}
 
 const filters: Array<FilterDef> = [
@@ -255,16 +394,23 @@ const filters: Array<FilterDef> = [
 
 const allArticles = ref<Array<ArticleItem>>([])
 const settings = ref<AppSettings>(createDefaultSettings())
+/** 状态筛选（列表上方的状态标签；弹窗里的状态单选是同一个值） */
 const activeFilter = ref<string>('all')
-/** 搜索框里的文字（标题包含它才算命中，空 = 不限） */
-const searchQuery = ref<string>('')
-/** 选中的教材标签；'' = 全部教材 */
-const selectedTag = ref<string>('')
+/** 正式生效的筛选条件（搜索、教材、语言、来源、只看、排序）：弹窗里点「查看」才写回 */
+const filterOptions = ref<ArticleFilterOptions>(defaultFilterOptions())
+/** 筛选弹窗开没开 */
+const showFilterSheet = ref<boolean>(false)
+/** 弹窗里的草稿：点「查看」才写回 filterOptions，点「取消」直接丢弃 */
+const draft = ref<ArticleFilterOptions>(defaultFilterOptions())
+const draftState = ref<string>('all')
 const currentPage = ref<number>(1)
 const pageSize = ref<number>(10)
 const nowMs = ref<number>(Date.now())
 const selecting = ref<boolean>(false)
 const selectedIds = ref<Array<string>>([])
+/** 下滑关闭弹窗：记下手指按下的位置，松开时往下拉过一段就算 */
+let sheetTouchX: number = 0
+let sheetTouchY: number = 0
 
 /** 进入 / 退出批量选择模式；退出时清空已选 */
 function enterSelection(): void {
@@ -277,13 +423,39 @@ function exitSelection(): void {
   selectedIds.value = []
 }
 
+/** 教材、来源、语言的可选项都按整个文库算，不受其它条件影响；已按篇数从多到少排好 */
+const tagList = computed((): Array<TagCount> => {
+  return tagCounts(allArticles.value)
+})
+
+const sourceList = computed((): Array<OptionCount> => {
+  return sourceCounts(allArticles.value)
+})
+
+const langList = computed((): Array<OptionCount> => {
+  return langCounts(allArticles.value)
+})
+
+/** 弹窗里列出的先后：筛选摘要照这个顺序写 */
+const tagOrder = computed((): Array<string> => {
+  const out: Array<string> = []
+  for (let i = 0; i < tagList.value.length; i++) out.push(tagList.value[i].tag)
+  return out
+})
+
+const sourceOrder = computed((): Array<string> => {
+  const out: Array<string> = []
+  for (let i = 0; i < sourceList.value.length; i++) out.push(sourceList.value[i].value)
+  return out
+})
+
 function refreshData(): void {
   nowMs.value = Date.now()
   settings.value = loadSettings()
   pageSize.value = settings.value.listPageSize > 0 ? settings.value.listPageSize : 10
   allArticles.value = loadArticles()
-  // 选中的标签失效了（删到不足 2 种、或这个标签已经不在了）：回到「全部教材」
-  if (effectiveTag(tagCounts(allArticles.value), selectedTag.value) == '') selectedTag.value = ''
+  // 选中的教材 / 来源 / 语言在文库里已经不存在了（删光了）：当作没选
+  filterOptions.value = sanitizedFilterOptions(filterOptions.value, tagList.value, sourceList.value, langList.value)
 }
 
 onShow(() => {
@@ -295,31 +467,31 @@ onShow(() => {
   }
   refreshData()
   // 每次回到首页（切回今日 Tab / 从其他页面返回 / 回到前台）时，「我的篇目」默认停在「全部」：
-  // 状态回「全部」、搜索清空、教材回「全部教材」
+  // 状态回「全部」、筛选条件全部恢复默认
   activeFilter.value = 'all'
-  searchQuery.value = ''
-  selectedTag.value = ''
+  filterOptions.value = defaultFilterOptions()
   currentPage.value = 1
 })
 
-/** 文库里每个标签的篇数（整个文库，不受搜索和状态筛选影响），已按篇数从多到少排好 */
-const tagList = computed((): Array<TagCount> => {
-  return tagCounts(allArticles.value)
+/** 实际生效的条件：文库里已经不存在的教材 / 来源 / 语言当作没选 */
+const effectiveOptions = computed((): ArticleFilterOptions => {
+  return sanitizedFilterOptions(filterOptions.value, tagList.value, sourceList.value, langList.value)
 })
 
-/** 实际生效的教材标签：文库里的标签不足 2 种、或选中的标签已经不在了 → ''（全部教材） */
-const activeTag = computed((): string => {
-  return effectiveTag(tagList.value, selectedTag.value)
+/** 生效条件的个数（不含状态）：筛选图标上的小圆标 */
+const activeCount = computed((): number => {
+  return activeFilterCount(effectiveOptions.value)
 })
 
-/** 文库里的标签不足 2 种时，教材筛选整行不显示 */
-const showTagFilter = computed((): boolean => {
-  return tagList.value.length >= 2
+/** 筛选摘要的文字；没有条件时是空串 */
+const filterSummary = computed((): string => {
+  if (activeCount.value == 0) return ''
+  return describeFilterOptions(effectiveOptions.value, tagOrder.value, sourceOrder.value)
 })
 
-/** 当前搜索 + 教材范围内的篇目：状态筛选上的数字和列表都从这里出（三个条件是「并且」） */
+/** 当前条件范围内的篇目（同时满足所有条件，已按排序方式排好）：状态标签上的数字和列表都从这里出 */
 const scopedRows = computed((): Array<ArticleRow> => {
-  const scoped = scopedArticles(allArticles.value, searchQuery.value, activeTag.value)
+  const scoped = applyArticleFilter(allArticles.value, effectiveOptions.value)
   const out: Array<ArticleRow> = []
   for (let i = 0; i < scoped.length; i++) {
     const art = scoped[i]
@@ -328,15 +500,11 @@ const scopedRows = computed((): Array<ArticleRow> => {
   return out
 })
 
-function matchesFilter(row: ArticleRow, key: string): boolean {
-  return matchesState(row.summary.state, key)
-}
-
-/** 某个状态在当前搜索 + 教材范围内的篇数（和列表里看到的一致） */
+/** 某个状态在当前条件范围内的篇数（和列表里看到的一致） */
 function countOf(key: string): number {
   let c = 0
   for (let i = 0; i < scopedRows.value.length; i++) {
-    if (matchesFilter(scopedRows.value[i], key)) c++
+    if (matchesState(scopedRows.value[i].summary.state, key)) c++
   }
   return c
 }
@@ -344,7 +512,7 @@ function countOf(key: string): number {
 const filteredRows = computed((): Array<ArticleRow> => {
   const out: Array<ArticleRow> = []
   for (let i = 0; i < scopedRows.value.length; i++) {
-    if (matchesFilter(scopedRows.value[i], activeFilter.value)) out.push(scopedRows.value[i])
+    if (matchesState(scopedRows.value[i].summary.state, activeFilter.value)) out.push(scopedRows.value[i])
   }
   return out
 })
@@ -353,11 +521,23 @@ const pagedRows = computed((): PageResult<ArticleRow> => {
   return paginateList<ArticleRow>(filteredRows.value, currentPage.value, pageSize.value, true)
 })
 
-/** 搜索框里的文字去掉首尾空格（空态里回显的关键词） */
-const trimmedQuery = computed((): string => searchQuery.value.trim())
+/** 筛选空态：有条件生效、当前状态下却一篇都没有（文库不为空）→「没有符合筛选条件的篇目」+ 清除筛选 */
+const filterEmpty = computed((): boolean => {
+  return allArticles.value.length > 0 && activeCount.value > 0 && pagedRows.value.list.length == 0
+})
 
-/** 搜索空态：输入了关键词，但搜索 + 教材范围内一篇都没有；其它空列表沿用「这一类暂时没有篇目」 */
-const searchEmpty = computed((): boolean => trimmedQuery.value.length > 0 && scopedRows.value.length == 0)
+/** 「查看 N 篇」的数字：按弹窗里的草稿 + 状态实时算 */
+const previewCount = computed((): number => {
+  const scoped = applyArticleFilter(
+    allArticles.value,
+    sanitizedFilterOptions(draft.value, tagList.value, sourceList.value, langList.value)
+  )
+  let c = 0
+  for (let i = 0; i < scoped.length; i++) {
+    if (matchesState(summarize(scoped[i], settings.value, nowMs.value).state, draftState.value)) c++
+  }
+  return c
+})
 
 const tasks = computed((): Array<TodayTask> => {
   return todayTasks(allArticles.value, settings.value, nowMs.value)
@@ -465,7 +645,7 @@ function confirmBatchDelete(): void {
   })
 }
 
-/** 任一个筛选条件（状态 / 搜索 / 教材）变了：回到第 1 页、退出批量选择模式并清空已选 */
+/** 任一个筛选条件（状态 / 搜索 / 教材 / 语言 / 来源 / 只看 / 排序）变了：回到第 1 页、退出批量选择模式并清空已选 */
 function resetForConditionChange(): void {
   exitSelection()
   currentPage.value = 1
@@ -476,24 +656,134 @@ function changeFilter(nextFilter: string): void {
   resetForConditionChange()
 }
 
-function changeTag(nextTag: string): void {
-  selectedTag.value = nextTag
+/** 清除筛选（摘要行 / 空态卡片）：搜索、教材、语言、来源、只看、排序恢复默认，状态不动 */
+function clearFilter(): void {
+  filterOptions.value = defaultFilterOptions()
   resetForConditionChange()
 }
 
-/** 搜索框的文字变了：只多打了首尾空格时范围没变，不用回第 1 页、退出选择模式 */
-function setQuery(next: string): void {
-  const changed = next.trim() != searchQuery.value.trim()
-  searchQuery.value = next
-  if (changed) resetForConditionChange()
+function noop(): void {}
+
+/** 收起软键盘；个别平台没有这个接口也不影响后面的流程 */
+function hideKeyboardQuietly(): void {
+  try {
+    uni.hideKeyboard()
+  } catch (e) {}
 }
 
-function onSearchInput(e: UniInputEvent): void {
-  setQuery(e.detail.value)
+/** 打开筛选弹窗：草稿从正式条件（去掉文库里已经不存在的）和当前状态抄一份 */
+function openFilterSheet(): void {
+  hideKeyboardQuietly()
+  draft.value = sanitizedFilterOptions(filterOptions.value, tagList.value, sourceList.value, langList.value)
+  draftState.value = activeFilter.value
+  showFilterSheet.value = true
 }
 
-function clearSearch(): void {
-  setQuery('')
+/** 取消 / 点遮罩 / 下滑：丢弃草稿 */
+function cancelFilterSheet(): void {
+  showFilterSheet.value = false
+  hideKeyboardQuietly()
+}
+
+/** 点「查看 N 篇」：草稿写回正式条件（状态一起），回到第 1 页、退出批量选择 */
+function applyDraft(): void {
+  showFilterSheet.value = false
+  hideKeyboardQuietly()
+  filterOptions.value = draft.value
+  activeFilter.value = draftState.value
+  resetForConditionChange()
+}
+
+/** 重置：草稿恢复默认（状态回「全部」、搜索清空），不关闭弹窗 */
+function resetDraft(): void {
+  draft.value = defaultFilterOptions()
+  draftState.value = 'all'
+  hideKeyboardQuietly()
+}
+
+/** 多选里加上 / 去掉一个值，返回新的数组 */
+function toggled(list: Array<string>, value: string): Array<string> {
+  const out: Array<string> = []
+  let removed = false
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] == value) {
+      removed = true
+    } else {
+      out.push(list[i])
+    }
+  }
+  if (!removed) out.push(value)
+  return out
+}
+
+/** 多选里有没有这个值 */
+function draftHas(list: Array<string>, value: string): boolean {
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] == value) return true
+  }
+  return false
+}
+
+function onDraftQueryInput(e: UniInputEvent): void {
+  draft.value.query = e.detail.value
+}
+
+/** 键盘上的「搜索」：收起键盘，露出底下的「查看 N 篇」 */
+function onDraftQueryConfirm(): void {
+  hideKeyboardQuietly()
+}
+
+function setDraftQuery(next: string): void {
+  draft.value.query = next
+}
+
+function setDraftState(next: string): void {
+  draftState.value = next
+  hideKeyboardQuietly()
+}
+
+function toggleDraftTag(tag: string): void {
+  draft.value.tags = toggled(draft.value.tags, tag)
+  hideKeyboardQuietly()
+}
+
+function setDraftLang(next: string): void {
+  draft.value.lang = next
+  hideKeyboardQuietly()
+}
+
+function toggleDraftSource(source: string): void {
+  draft.value.sources = toggled(draft.value.sources, source)
+  hideKeyboardQuietly()
+}
+
+function toggleDraftOnlyWithErrors(): void {
+  draft.value.onlyWithErrors = !draft.value.onlyWithErrors
+  hideKeyboardQuietly()
+}
+
+function toggleDraftOnlyPracticed(): void {
+  draft.value.onlyPracticed = !draft.value.onlyPracticed
+  hideKeyboardQuietly()
+}
+
+function setDraftSort(next: ArticleSort): void {
+  draft.value.sort = next
+  hideKeyboardQuietly()
+}
+
+function onSheetTouchStart(e: UniTouchEvent): void {
+  if (e.touches.length == 0) return
+  sheetTouchX = e.touches[0].clientX
+  sheetTouchY = e.touches[0].clientY
+}
+
+/** 松开时往下拉过 60 以上、而且主要是竖向的：当作下滑，关掉弹窗 */
+function onSheetTouchEnd(e: UniTouchEvent): void {
+  if (e.changedTouches.length == 0) return
+  const dx = e.changedTouches[0].clientX - sheetTouchX
+  const dy = e.changedTouches[0].clientY - sheetTouchY
+  if (dy > 60 && dy > dx && dy > -dx) cancelFilterSheet()
 }
 
 function loadMoreArticles(): void {
@@ -556,14 +846,20 @@ function confirmDelete(art: ArticleItem): void {
 
 onHide(() => {
   exitSelection()
+  showFilterSheet.value = false
 })
 
 onUnload(() => {
   exitSelection()
+  showFilterSheet.value = false
 })
 
-/** 安卓返回键 / 浏览器后退：选择模式下先退出选择模式，不离开页面 */
+/** 安卓返回键 / 浏览器后退：筛选弹窗开着先关弹窗；选择模式下先退出选择模式，都不离开页面 */
 onBackPress(() => {
+  if (showFilterSheet.value) {
+    cancelFilterSheet()
+    return true
+  }
   if (selecting.value) {
     exitSelection()
     return true
@@ -685,7 +981,7 @@ onBackPress(() => {
   line-height: 1.3;
 }
 
-/* 小标题 + 添加 */
+/* 小标题 + 筛选 + 批量 + 添加 */
 .sec-head {
   flex-direction: row;
   align-items: center;
@@ -704,6 +1000,39 @@ onBackPress(() => {
 .head-actions {
   flex-direction: row;
   align-items: center;
+}
+/* 筛选图标：可点区域 44x44，里面是 22 的漏斗线条图标；有条件生效时右上角叠一个小圆标 */
+.filter-btn {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  /* 图标往左下让一点，右上角留给小圆标 */
+  padding-right: 4px;
+  padding-top: 2px;
+}
+/* 小圆标 18（含 2 的页面底色描边，和图标隔开），数字最多一位（生效条件最多 7 个） */
+.filter-badge {
+  position: absolute;
+  top: 3px;
+  right: 0px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  border-width: 2px;
+  border-style: solid;
+  border-color: #F4EEE3;
+  background-color: #E2551B;
+  align-items: center;
+  justify-content: center;
+}
+.filter-badge-text {
+  font-size: 10px;
+  font-weight: 700;
+  color: #FFFFFF;
+  line-height: 12px;
+  text-align: center;
 }
 .sec-action {
   padding-left: 14px;
@@ -736,45 +1065,13 @@ onBackPress(() => {
   line-height: 1.3;
 }
 
-/* 搜索标题：白底圆角输入框（和卡片一个底色），最小高度 44 */
-.search-box {
-  flex-direction: row;
-  align-items: center;
-  background-color: #FFFDF8;
-  border-radius: 12px;
-  padding-left: 12px;
-  padding-right: 2px;
-  min-height: 44px;
-  margin-top: 6px;
-}
-.search-input {
-  flex: 1;
-  font-size: 15px;
-  color: #2B2520;
-  height: 44px;
-  /* input 自带白底，和搜索框的底色对齐，否则中间会浮出一块更白的矩形 */
-  background-color: #FFFDF8;
-  padding-left: 8px;
-  padding-right: 8px;
-}
-/* 清除按钮：可点区域 40x40，里面是 18 的圆叉图标，和输入的文字隔着 8 以上 */
-.search-clear {
-  width: 40px;
-  height: 40px;
-  align-items: center;
-  justify-content: center;
-}
-
-/* 筛选：状态一行，教材一行（可点区域 44 高） */
+/* 筛选：状态一行（可点区域 44 高） */
 .chip-area {
   margin-bottom: 12px;
 }
 .chip-scroll {
   height: 48px;
   margin-top: 6px;
-}
-.chip-scroll-tag {
-  margin-top: 4px;
 }
 .chip-row {
   flex-direction: row;
@@ -792,6 +1089,10 @@ onBackPress(() => {
   justify-content: center;
   flex-shrink: 0;
 }
+/* 弹窗里的标签：弹窗本身是米白底，没选中时用页面底色当底才看得出是一颗标签（写在 .chip-active 前面，选中时仍是主色） */
+.wchip {
+  background-color: #F4EEE3;
+}
 .chip-active {
   background-color: #E2551B;
 }
@@ -803,6 +1104,44 @@ onBackPress(() => {
 .chip-text-active {
   color: #FFFFFF;
   font-weight: 600;
+}
+
+/* 筛选摘要：浅橙底的一行，漏斗图标 + 条件文字（最多两行）+ 右侧「清除筛选」 */
+.summary-row {
+  flex-direction: row;
+  align-items: center;
+  background-color: #FCE7D8;
+  border-radius: 12px;
+  padding-left: 12px;
+  padding-right: 4px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  margin-top: 6px;
+}
+.summary-text {
+  flex: 1;
+  font-size: 13px;
+  color: #2B2520;
+  line-height: 18px;
+  margin-left: 8px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.summary-clear {
+  flex-shrink: 0;
+  padding-left: 10px;
+  padding-right: 10px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  min-height: 44px;
+  justify-content: center;
+  margin-left: 4px;
+}
+.summary-clear-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: #E2551B;
+  line-height: 1.3;
 }
 
 /* 空状态 */
@@ -823,8 +1162,8 @@ onBackPress(() => {
   line-height: 1.4;
   font-family: 'Kaiti SC', 'STKaiti', 'KaiTi', '楷体', 'Songti SC', 'SimSun', serif;
 }
-/* 搜索空态：标题里带着关键词，可能很长会换行，换行后仍居中 */
-.empty-title-search {
+/* 筛选空态的标题：可能换行，换行后仍居中 */
+.empty-title-filter {
   text-align: center;
 }
 .empty-hint {
@@ -833,6 +1172,9 @@ onBackPress(() => {
   line-height: 1.5;
   margin-top: 6px;
   text-align: center;
+}
+.empty-btn-wrap {
+  margin-top: 14px;
 }
 .empty-sub {
   font-size: 14px;
@@ -1039,12 +1381,218 @@ onBackPress(() => {
   color: #FFFFFF;
   line-height: 1.3;
 }
+
+/* 筛选弹窗：遮罩 + 贴着底边的卡片（和其它弹层一样没有动画，点遮罩关闭）
+   z-index 要盖过网页端底部 Tab 栏（998）：这一页是 Tab 页；App 端的 Tab 栏在页面之外，弹层本来就只在页面里 */
+.overlay {
+  position: fixed;
+  left: 0px;
+  top: 0px;
+  right: 0px;
+  bottom: 0px;
+  background-color: rgba(43, 37, 32, 0.45);
+  z-index: 1000;
+  justify-content: flex-end;
+}
+.sheet {
+  background-color: #FFFDF8;
+  border-top-left-radius: 22px;
+  border-top-right-radius: 22px;
+  overflow: hidden;
+}
+/* 把手 + 标题行：按住往下一拉可以关掉弹窗 */
+.sheet-grab {
+  padding-top: 6px;
+}
+.sheet-handle {
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+}
+.sheet-handle-bar {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background-color: #D6C9B6;
+}
+.sheet-head {
+  flex-direction: row;
+  align-items: center;
+  padding-left: 20px;
+  padding-right: 8px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.sheet-title {
+  flex: 1;
+  font-size: 18px;
+  font-weight: 700;
+  color: #2B2520;
+  line-height: 1.3;
+  padding-right: 8px;
+}
+.sheet-reset {
+  padding-left: 14px;
+  padding-right: 14px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  min-height: 44px;
+  justify-content: center;
+}
+.sheet-reset-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: #E2551B;
+  line-height: 1.3;
+}
+.sheet-scroll {
+  flex: 1;
+}
+.sheet-body {
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 10px;
+  padding-bottom: 20px;
+}
+/* 弹窗里搜索标题：浅底圆角输入框（弹窗本身是米白底），最小高度 44 */
+.search-box {
+  flex-direction: row;
+  align-items: center;
+  background-color: #F4EEE3;
+  border-radius: 12px;
+  padding-left: 12px;
+  padding-right: 2px;
+  min-height: 44px;
+}
+.search-input {
+  flex: 1;
+  font-size: 15px;
+  color: #2B2520;
+  height: 44px;
+  /* input 自带白底，和搜索框的底色对齐，否则中间会浮出一块更白的矩形 */
+  background-color: #F4EEE3;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+/* 清除按钮：可点区域 40x40，里面是 18 的圆叉图标，和输入的文字隔着 8 以上 */
+.search-clear {
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+}
+/* 弹窗里的每一节：上面是行名，下面是选项；节与节之间留 16 */
+.frow {
+  margin-top: 16px;
+}
+.frow-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.4;
+}
+/* 标签自动换行；标签之间横竖都留 8（最后一行的下边距抵消掉，节间距才是 16） */
+.chip-wrap {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  margin-bottom: -8px;
+}
+.wchip {
+  margin-bottom: 8px;
+  /* 比一行还长的标签缩到一行宽、在自己里面折行（uni-app x 默认 flex-shrink 为 0，max-width 不支持百分比） */
+  flex-shrink: 1;
+}
+.wchip-text {
+  text-align: center;
+}
+/* 只看：两个开关，行高 44，左边文字右边开关 */
+.opt-row {
+  flex-direction: row;
+  align-items: center;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  min-height: 44px;
+}
+.opt-text {
+  flex: 1;
+  font-size: 14px;
+  color: #2B2520;
+  line-height: 1.3;
+  padding-right: 12px;
+}
+.toggle {
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background-color: #D6C9B6;
+  padding-left: 3px;
+  padding-right: 3px;
+  padding-top: 3px;
+  flex-shrink: 0;
+}
+.toggle-on {
+  background-color: #E2551B;
+  justify-content: flex-end;
+}
+.knob {
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background-color: #FFFFFF;
+}
+/* 底部固定：取消（描边）+ 查看 N 篇（主色），两颗都是 48 高 */
+.sheet-foot {
+  flex-direction: row;
+  align-items: center;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 10px;
+  padding-bottom: 12px;
+  border-top-width: 1px;
+  border-top-style: solid;
+  border-top-color: #EDE3D4;
+}
+.foot-cancel {
+  flex: 1;
+  height: 48px;
+  border-radius: 14px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #D6C9B6;
+  background-color: #FFFDF8;
+  align-items: center;
+  justify-content: center;
+  margin-right: 10px;
+}
+.foot-cancel-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: #2B2520;
+  line-height: 1.3;
+}
+.foot-apply {
+  flex: 1.5;
+  height: 48px;
+  border-radius: 14px;
+  background-color: #E2551B;
+  align-items: center;
+  justify-content: center;
+}
+.foot-apply-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: #FFFFFF;
+  line-height: 1.3;
+}
 .l1 { lines: 1; text-overflow: ellipsis; overflow: hidden; }
 .l2 { lines: 2; text-overflow: ellipsis; overflow: hidden; }
 /* #ifdef WEB */
 .l1 { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .l2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-overflow: ellipsis; }
-/* 教材标签可能很长：在横向滚动里不换行、不被压缩 */
+/* 状态标签可能很长：在横向滚动里不换行、不被压缩 */
 .chip-text { white-space: nowrap; }
+/* 弹窗里的标签是自动换行的，太长的一个标签在自己里面折行，不撑破弹窗 */
+.wchip-text { white-space: normal; }
 /* #endif */
 </style>
