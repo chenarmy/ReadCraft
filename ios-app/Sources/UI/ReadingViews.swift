@@ -28,8 +28,8 @@ private struct HomeFilter {
 }
 
 /// 「今日」：孩子每天进来的一页。上面是今日任务卡（只给一个主操作），下面是「我的篇目」。
-/// 家长中心的入口在右上角的齿轮，不再占用底部 Tab。
-/// 篇目多的时候：列表上方只放状态标签；标题行的筛选图标打开弹窗，按搜索、教材、语言、来源、只看、排序筛
+/// 顶部导航栏不写标题（底部 Tab 已经标明是哪一页），只在右上角放家长中心的齿轮，不再占用底部 Tab。
+/// 篇目多的时候：列表上方只放状态标签；标题行右侧是三个图标——筛选（打开弹窗，按搜索、教材、语言、来源、只看、排序筛）、批量、添加
 /// （docs/design/v1.8-interactions.md 第 4 节）。
 struct ReadingHomeView: View {
     @EnvironmentObject var store: LocalStore
@@ -158,8 +158,9 @@ struct ReadingHomeView: View {
             } message: {
                 Text("确定删除选中的 \(selectedIds.count) 篇吗？它们的朗读记录和录音会一起删掉，找不回来。")
             }
-            .navigationTitle("今日")
-            .navigationBarTitleDisplayMode(.large)
+            // 顶部不写「今日」：底部 Tab 已经标明是哪一页。inline + 空标题，导航栏只占一行，右上角只留齿轮
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button(action: { showSettings = true }) {
@@ -243,7 +244,7 @@ struct ReadingHomeView: View {
         }
     }
 
-    /// 小标题「我的篇目」与右侧操作：普通模式从左到右是「筛选」「批量」「添加」，选择模式只剩「完成」
+    /// 小标题「我的篇目」与右侧操作：普通模式从左到右是筛选、批量、添加三个图标，选择模式只剩「完成」文字
     private func sectionHeader(activeCount: Int) -> some View {
         HStack(spacing: 12) {
             Text("我的篇目")
@@ -262,34 +263,30 @@ struct ReadingHomeView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                HStack(spacing: 0) {
+                // 三个图标排成一排：筛选 → 批量 → 添加。每个可点区域 44pt×44pt，之间留 4pt
+                HStack(spacing: 4) {
                     filterButton(activeCount: activeCount)
-                    Button(action: { enterSelectionMode() }) {
-                        Text("批量")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(Arco.primary)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: Arco.minTapSize)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    Button(action: { addRequest = AddArticleRequest(openLibrary: false) }) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus")
-                            Text("添加")
-                        }
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Arco.primary)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: Arco.minTapSize)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    headerIconButton(systemName: "checkmark.square", label: "批量") { enterSelectionMode() }
+                    headerIconButton(systemName: "plus.circle", label: "添加") { addRequest = AddArticleRequest(openLibrary: false) }
                 }
             }
         }
         .padding(.horizontal, 4)
         .padding(.top, 8)
+    }
+
+    /// 标题行的「批量」「添加」图标按钮：主色图标，字号和筛选图标（filterButton）一致；
+    /// 可点区域 44pt×44pt。必须写 accessibilityLabel——不写的话系统会按符号名读成「已选择」「添加」之类的默认值
+    private func headerIconButton(systemName: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundColor(Arco.primary)
+                .frame(width: Arco.minTapSize, height: Arco.minTapSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     /// 筛选入口（4.1）：没有条件生效时是次要文字色；有条件生效时是主色，
