@@ -298,7 +298,7 @@ struct ReadingHomeView: View {
             TextField("搜索标题", text: $searchText)
                 .font(.system(size: 15))
                 .foregroundColor(Arco.textPrimary)
-                .keyboardType(.search)
+                .keyboardType(.webSearch)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
