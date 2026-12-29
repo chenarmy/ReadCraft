@@ -22,7 +22,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -31,10 +35,13 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,11 +53,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.readcraft.app.data.LocalStoreRepository
+import com.readcraft.app.domain.ArticleFilter
 import com.readcraft.app.domain.HomeAgenda
 import com.readcraft.app.domain.PaginationEngine
 import com.readcraft.app.model.AppSettings
@@ -75,6 +86,9 @@ fun ReadingHomeScreen(
 ) {
     val settings = snapshot.settings
     var activeFilter by remember { mutableStateOf("all") }
+    // 教材筛选："" = 全部教材；搜索：按标题包含（空 = 不限）
+    var activeTag by remember { mutableStateOf("") }
+    var searchQuery by remember { mutableStateOf("") }
     var currentPage by remember { mutableIntStateOf(1) }
     var deleteTarget by remember { mutableStateOf<ArticleItem?>(null) }
     // 批量删除：选择模式、已选的篇目 id、确认框
@@ -90,30 +104,20 @@ fun ReadingHomeScreen(
     val doneCount = tasks.count { it.doneToday }
     val focusTask = tasks.firstOrNull { !it.doneToday }
 
-    val counts = remember(summaries) {
+    // 教材标签和篇数是整个文库的，不受搜索和状态筛选影响；选中的标签失效时回到「全部教材」
+    val tagCounts = remember(snapshot.articles) { ArticleFilter.tagCounts(snapshot.articles) }
+    val effectiveTag = ArticleFilter.effectiveTag(tagCounts, activeTag)
+    val scoped = remember(snapshot.articles, searchQuery, effectiveTag) {
+        ArticleFilter.scoped(snapshot.articles, searchQuery, effectiveTag)
+    }
+    // 状态筛选上的数字 = 当前搜索 + 教材范围内各状态的篇数，和列表里看到的一致
+    val counts = remember(summaries, scoped) {
         listOf("all", "practice", "review", "passed", "archived").associateWith { key ->
-            summaries.values.count {
-                when (key) {
-                    "practice" -> it.state == "practice"
-                    "review" -> it.state == "review"
-                    "passed" -> it.state == "passed"
-                    "archived" -> it.state == "archived"
-                    else -> it.state != "archived"
-                }
-            }
+            scoped.count { ArticleFilter.matchesStatus(summaries[it.id]?.state ?: "practice", key) }
         }
     }
-    val filtered = remember(summaries, activeFilter) {
-        snapshot.articles.filter { a ->
-            val s = summaries[a.id]?.state ?: "practice"
-            when (activeFilter) {
-                "archived" -> s == "archived"
-                "practice" -> s == "practice"
-                "review" -> s == "review"
-                "passed" -> s == "passed"
-                else -> s != "archived"
-            }
-        }
+    val filtered = remember(summaries, activeFilter, scoped) {
+        scoped.filter { ArticleFilter.matchesStatus(summaries[it.id]?.state ?: "practice", activeFilter) }
     }
     val paged = PaginationEngine.paginateList(filtered, currentPage, settings.listPageSize, cumulative = true)
 
@@ -124,6 +128,14 @@ fun ReadingHomeScreen(
     fun exitSelection() {
         selecting = false
         selectedIds = emptySet()
+    }
+
+    // 教材或搜索变了：回到第 1 页、退出批量选择模式并清空已选（状态筛选在它自己的点击里做同样的事）
+    fun applySearchAndTag(tag: String = activeTag, query: String = searchQuery) {
+        activeTag = tag
+        searchQuery = query
+        currentPage = 1
+        if (selecting) exitSelection()
     }
 
     fun deleteArticle(article: ArticleItem) {
@@ -206,6 +218,15 @@ fun ReadingHomeScreen(
                 }
             }
 
+            // 搜索标题：输入即筛选；有内容时右侧可以一键清除
+            item(key = "search") {
+                ArticleSearchField(
+                    query = searchQuery,
+                    onQueryChange = { applySearchAndTag(query = it) },
+                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
+                )
+            }
+
             item(key = "filters") {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -232,10 +253,43 @@ fun ReadingHomeScreen(
                 }
             }
 
+            // 教材筛选：文库里的标签不足 2 种时没有筛选的意义，整行不显示
+            if (tagCounts.size >= 2) {
+                item(key = "tags") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HomeChip(text = "全部教材", selected = effectiveTag.isEmpty(), onClick = { applySearchAndTag(tag = "") })
+                        tagCounts.forEach { tc ->
+                            HomeChip(
+                                text = "${tc.tag} ${tc.count}",
+                                selected = effectiveTag == tc.tag,
+                                onClick = { applySearchAndTag(tag = tc.tag) }
+                            )
+                        }
+                    }
+                }
+            }
+
             if (paged.list.isEmpty()) {
                 item(key = "empty") {
                     if (snapshot.articles.isEmpty()) {
                         EmptyHome(onPick = { onAddArticle(true) }, onCapture = { onAddArticle(false) })
+                    } else if (searchQuery.isNotBlank() && scoped.isEmpty()) {
+                        ArcoCard {
+                            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    "没有找到标题包含「${searchQuery.trim()}」的篇目",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ArcoColors.TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text("换个关键词，或清空搜索", fontSize = 13.sp, color = ArcoColors.TextMuted, textAlign = TextAlign.Center)
+                            }
+                        }
                     } else {
                         ArcoCard {
                             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -568,6 +622,42 @@ private fun SmallAction(label: String, color: Color, onClick: () -> Unit) {
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 14.dp)
+    )
+}
+
+/** 搜索标题：输入即筛选；和卡片一个底色的圆角输入框，有内容时右侧一键清除 */
+@Composable
+private fun ArticleSearchField(query: String, onQueryChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    val focusManager = LocalFocusManager.current
+    TextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = modifier.fillMaxWidth(),
+        placeholder = { Text("搜索标题", fontSize = 15.sp, color = ArcoColors.TextMuted) },
+        leadingIcon = {
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = ArcoColors.TextMuted, modifier = Modifier.size(20.dp))
+        },
+        trailingIcon = if (query.isEmpty()) {
+            null
+        } else {
+            {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "清除搜索", tint = ArcoColors.TextMuted, modifier = Modifier.size(18.dp))
+                }
+            }
+        },
+        singleLine = true,
+        textStyle = LocalTextStyle.current.copy(fontSize = 15.sp, color = ArcoColors.TextPrimary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+        shape = RoundedCornerShape(12.dp),
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = ArcoColors.CardBg,
+            unfocusedContainerColor = ArcoColors.CardBg,
+            focusedIndicatorColor = ArcoColors.Primary,
+            unfocusedIndicatorColor = Color.Transparent,
+            cursorColor = ArcoColors.Primary
+        )
     )
 }
 
