@@ -34,6 +34,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Search
@@ -68,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -173,14 +176,15 @@ fun ReadingHomeScreen(
     BackHandler(enabled = selecting) { exitSelection() }
 
     Column(modifier = Modifier.fillMaxSize().background(ArcoColors.PageBg)) {
+        // 顶部不再写「今日」（底部 Tab 已经标明是哪一页），只留右上角的家长中心入口
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
+                .padding(start = 20.dp, end = 8.dp),
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("今日", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary, modifier = Modifier.weight(1f))
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Rounded.Settings, contentDescription = "家长中心", tint = ArcoColors.TextSecondary, modifier = Modifier.size(26.dp))
             }
@@ -220,28 +224,10 @@ fun ReadingHomeScreen(
                                 .padding(horizontal = 14.dp, vertical = 12.dp)
                         )
                     } else {
-                        // 筛选图标：有条件生效时是主色，右上角的小圆标写着条件个数
-                        FilterIconButton(activeCount = activeCount, onClick = { showFilterSheet = true })
-                        Text(
-                            "批量",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ArcoColors.Primary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { selectedIds = emptySet(); selecting = true }
-                                .padding(start = 6.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)
-                        )
-                        Text(
-                            "添加",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ArcoColors.Primary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onAddArticle(false) }
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                        )
+                        // 三个图标：筛选、批量、添加（有筛选条件生效时筛选图标是主色并带小圆标）
+                        HeaderIcon(icon = Icons.Rounded.FilterList, label = "筛选", badge = activeCount, onClick = { showFilterSheet = true })
+                        HeaderIcon(icon = Icons.Rounded.CheckBox, label = "批量", tint = ArcoColors.Primary, onClick = { selectedIds = emptySet(); selecting = true })
+                        HeaderIcon(icon = Icons.Rounded.AddCircleOutline, label = "添加", tint = ArcoColors.Primary, onClick = { onAddArticle(false) })
                     }
                 }
             }
@@ -458,9 +444,12 @@ fun ReadingHomeScreen(
     }
 }
 
-/** 筛选图标：没有条件生效时是次要文字色；有条件时是主色，右上角小圆标写着条件个数 */
+/**
+ * 标题行右侧的图标按钮（筛选 / 批量 / 添加）。默认是次要文字色；
+ * 给了 badge（筛选条件的个数）且大于 0 时是主色，右上角一个小圆标写着个数。
+ */
 @Composable
-private fun FilterIconButton(activeCount: Int, onClick: () -> Unit) {
+private fun HeaderIcon(icon: ImageVector, label: String, onClick: () -> Unit, tint: Color = ArcoColors.TextSecondary, badge: Int = 0) {
     Box(
         modifier = Modifier
             .size(width = 38.dp, height = 44.dp)
@@ -469,14 +458,14 @@ private fun FilterIconButton(activeCount: Int, onClick: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            Icons.Rounded.FilterList,
-            contentDescription = "筛选",
-            tint = if (activeCount > 0) ArcoColors.Primary else ArcoColors.TextSecondary,
+            icon,
+            contentDescription = label,
+            tint = if (badge > 0) ArcoColors.Primary else tint,
             modifier = Modifier.size(22.dp)
         )
-        if (activeCount > 0) {
+        if (badge > 0) {
             Text(
-                "$activeCount",
+                "$badge",
                 fontSize = 10.sp,
                 lineHeight = 12.sp,
                 fontWeight = FontWeight.Bold,
