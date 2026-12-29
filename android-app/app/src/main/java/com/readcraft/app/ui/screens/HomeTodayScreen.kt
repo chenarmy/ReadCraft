@@ -35,7 +35,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
-import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Search
@@ -226,7 +226,7 @@ fun ReadingHomeScreen(
                     } else {
                         // 三个图标：筛选、批量、添加（有筛选条件生效时筛选图标是主色并带小圆标）
                         HeaderIcon(icon = Icons.Rounded.FilterList, label = "筛选", badge = activeCount, onClick = { showFilterSheet = true })
-                        HeaderIcon(icon = Icons.Rounded.CheckBox, label = "批量", tint = ArcoColors.Primary, onClick = { selectedIds = emptySet(); selecting = true })
+                        HeaderIcon(icon = Icons.Rounded.Checklist, label = "批量", tint = ArcoColors.Primary, onClick = { selectedIds = emptySet(); selecting = true })
                         HeaderIcon(icon = Icons.Rounded.AddCircleOutline, label = "添加", tint = ArcoColors.Primary, onClick = { onAddArticle(false) })
                     }
                 }
