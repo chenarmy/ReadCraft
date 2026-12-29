@@ -898,6 +898,102 @@ assert.equal(agenda.maskActionLabel(2), '看原文');
 assert.equal(agenda.maskActionLabel(3), '遮住原文');
 console.log('   PASSED homeAgenda.uts');
 
+console.log('6.5) Testing articleFilter.uts (title search, textbook tag filter, scope of the state counts — same assertions as Android / iOS)...');
+// 「我的篇目」的搜索 + 教材筛选是纯逻辑（规格 v1.8 第 4 节），三端按同一组断言覆盖。
+// 标题、标签都是现编的占位内容，不放任何教材目录或教材文件。
+const articleFilter = loadUtsModule('utils/articleFilter.uts');
+const mkTagged = (id, title, tag) => ({ id, title, lang: 'ZH', tag });
+
+// tagOf：空串或只有空格 → 未分类；其余去掉首尾空格后原样返回
+assert.equal(articleFilter.tagOf(mkTagged('a', '示例一', '')), '未分类');
+assert.equal(articleFilter.tagOf(mkTagged('a', '示例一', '   ')), '未分类', 'Only spaces count as no tag');
+assert.equal(articleFilter.tagOf(mkTagged('a', '示例一', ' 语文·一年级上册 ')), '语文·一年级上册', 'Spaces at both ends are trimmed');
+assert.equal(articleFilter.tagOf(mkTagged('a', '示例一', '语文·一年级上册')), '语文·一年级上册', 'A tag is returned as written');
+
+// matchesSearch：标题包含就算命中，不分大小写、忽略首尾空格；空 = 不限
+const jingyeArt = mkTagged('jingye', '《静夜思》·李白', '语文·一年级上册');
+const yongeArt = mkTagged('yonge', '《咏鹅》·骆宾王', '语文·一年级上册');
+const sonnetArt = mkTagged('sonnet', "Sonnet 18: Shall I compare thee to a summer's day?", '英语·基础');
+assert.equal(articleFilter.matchesSearch(jingyeArt, '  静夜 '), true, 'Spaces at both ends are ignored');
+assert.equal(articleFilter.matchesSearch(jingyeArt, '李白'), true, 'The author is part of the title');
+assert.equal(articleFilter.matchesSearch(jingyeArt, '静夜思》'), true, 'A partial title with the closing bracket matches its own title');
+assert.equal(articleFilter.matchesSearch(sonnetArt, 'summer'), true);
+assert.equal(articleFilter.matchesSearch(sonnetArt, 'SUMMER'), true, 'Search ignores case');
+assert.equal(articleFilter.matchesSearch(sonnetArt, 'shall i compare'), true, 'Lower-case query against mixed-case title');
+assert.equal(articleFilter.matchesSearch(yongeArt, '静夜思》'), false, 'Another article is not matched');
+assert.equal(articleFilter.matchesSearch(yongeArt, '静夜'), false);
+assert.equal(articleFilter.matchesSearch(yongeArt, 'summer'), false);
+assert.equal(articleFilter.matchesSearch(yongeArt, ''), true, 'An empty query matches everything');
+assert.equal(articleFilter.matchesSearch(sonnetArt, '    '), true, 'A blank query matches everything');
+assert.equal(articleFilter.matchesSearch(mkTagged('x', '', 't'), '任何'), false, 'A blank title never matches a keyword');
+
+// tagCounts：整个文库的篇数，先按 count 降序（3, 2, 2, 1），count 相同时按 tag 字符串升序（< 比较）
+const taggedLib = [
+  jingyeArt, yongeArt, mkTagged('chunxiao', '《春晓》·孟浩然', ' 语文·一年级上册 '),
+  mkTagged('math1', '《加法》', '数学·三年级下册'), mkTagged('math2', '《减法》', '数学·三年级下册'),
+  sonnetArt,
+  mkTagged('blank1', '没有标签的一篇', ''), mkTagged('blank2', '只有空格的一篇', '   ')
+];
+assert.deepEqual(articleFilter.tagCounts(taggedLib), [
+  { tag: '语文·一年级上册', count: 3 },
+  { tag: '数学·三年级下册', count: 2 },
+  { tag: '未分类', count: 2 },
+  { tag: '英语·基础', count: 1 }
+]);
+assert.deepEqual(articleFilter.tagCounts(taggedLib).map(c => c.count), [3, 2, 2, 1]);
+{
+  const tied = articleFilter.tagCounts(taggedLib).filter(c => c.count === 2).map(c => c.tag);
+  assert.deepEqual(tied, [...tied].sort(), 'Tags with the same count are in ascending string order (<)');
+}
+assert.deepEqual(articleFilter.tagCounts([]), []);
+assert.deepEqual(articleFilter.tagCounts([jingyeArt]), [{ tag: '语文·一年级上册', count: 1 }]);
+assert.equal(taggedLib.length, 8, 'tagCounts must not mutate its input');
+
+// scopedArticles：query 和 tag 同时给时是「并且」；只给其一时只按它筛；保持原来的先后顺序
+const idsOf = list => list.map(a => a.id);
+assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, '', '')), idsOf(taggedLib), 'No conditions: everything in the original order');
+assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, '静夜', '')), ['jingye']);
+assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, '  静夜  ', '')), ['jingye'], 'Spaces at both ends are ignored');
+assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, 'SUMMER', '')), ['sonnet']);
+assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, '', '语文·一年级上册')), ['jingye', 'yonge', 'chunxiao'], 'Only a tag: every article of that tag');
+assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, '', '未分类')), ['blank1', 'blank2'], 'Articles without a tag form the 未分类 group');
+assert.deepEqual(idsOf(articleFilter.scopedArticles(taggedLib, '静夜', '语文·一年级上册')), ['jingye'], 'Both given: the article must satisfy both');
+assert.deepEqual(articleFilter.scopedArticles(taggedLib, '静夜', '数学·三年级下册'), [], 'Both given: search and tag are AND');
+assert.deepEqual(articleFilter.scopedArticles(taggedLib, '春晓', '未分类'), []);
+assert.deepEqual(articleFilter.scopedArticles(taggedLib, 'summer', '英语·基础'), [sonnetArt]);
+assert.deepEqual(articleFilter.scopedArticles(taggedLib, '   ', '   '), taggedLib, 'Blank conditions mean no limit');
+
+// effectiveTag：只有一种标签 → ''；选中的标签不在列表里 → ''；列表里有 → 原样返回
+const twoCounts = [{ tag: '语文·一年级上册', count: 3 }, { tag: '英语·基础', count: 1 }];
+assert.equal(articleFilter.effectiveTag([], ''), '');
+assert.equal(articleFilter.effectiveTag([], '语文·一年级上册'), '');
+assert.equal(articleFilter.effectiveTag([{ tag: '语文·一年级上册', count: 3 }], '语文·一年级上册'), '', 'Only one tag in the library: back to 全部教材');
+assert.equal(articleFilter.effectiveTag(twoCounts, '语文·一年级上册'), '语文·一年级上册', 'A tag in the list is kept as written');
+assert.equal(articleFilter.effectiveTag(twoCounts, '英语·基础'), '英语·基础');
+assert.equal(articleFilter.effectiveTag(twoCounts, ''), '', 'Nothing selected means 全部教材');
+assert.equal(articleFilter.effectiveTag(twoCounts, '数学·三年级下册'), '', 'A tag that is no longer in the library falls back to 全部教材');
+assert.equal(articleFilter.effectiveTag(twoCounts, ' 语文·一年级上册 '), '', 'Tags are compared exactly');
+
+// 状态筛选上的数字 = 当前搜索 + 教材范围内各状态的篇数（沿用 HomeAgenda 的 state），范围变了数字跟着变
+const countState = (list, key) => list.filter(a => articleFilter.matchesState(agenda.summarize(a, defaultSettings, summaryNow).state, key)).length;
+const stateLib = [
+  { ...mkArticle('s_jingye', 'PRACTICING', 0, 0, 1), title: '《静夜思》·李白', tag: '语文·一年级上册' },
+  { ...mkArticle('s_yonge', 'PASSED', summaryNow - 2 * dayMs, 0, 2), title: '《咏鹅》·骆宾王', tag: '语文·一年级上册' },
+  { ...mkArticle('s_chunxiao', 'PASSED', summaryNow - 3600 * 1000, 1, 3), title: '《春晓》·孟浩然', tag: '语文·一年级上册' },
+  { ...mkArticle('s_arch', 'PRACTICING', 0, 0, 4, true), title: '《静夜思》（旧）', tag: '语文·一年级上册' },
+  { ...mkArticle('s_math', 'PRACTICING', 0, 0, 5), title: '《加法》', tag: '数学·三年级下册' },
+  { ...mkArticle('s_sonnet', 'PRACTICING', 0, 0, 6), title: "Sonnet 18: Shall I compare thee to a summer's day?", tag: '英语·基础' }
+];
+const STATE_KEYS = ['all', 'practice', 'review', 'passed', 'archived'];
+assert.deepEqual(STATE_KEYS.map(k => countState(articleFilter.scopedArticles(stateLib, '', ''), k)), [5, 3, 1, 1, 1], 'Whole library: 全部 leaves out the archived one');
+assert.deepEqual(STATE_KEYS.map(k => countState(articleFilter.scopedArticles(stateLib, '静夜', ''), k)), [1, 1, 0, 0, 1], 'Search 静夜: one practicing, one archived (still counted under 已归档)');
+assert.deepEqual(STATE_KEYS.map(k => countState(articleFilter.scopedArticles(stateLib, '', '数学·三年级下册'), k)), [1, 1, 0, 0, 0], 'Tag 数学·三年级下册: only that textbook is counted');
+assert.deepEqual(STATE_KEYS.map(k => countState(articleFilter.scopedArticles(stateLib, '', '语文·一年级上册'), k)), [3, 1, 1, 1, 1], 'Tag 语文·一年级上册: 3 unarchived + 1 archived');
+assert.deepEqual(STATE_KEYS.map(k => countState(articleFilter.scopedArticles(stateLib, 'SUMMER', '英语·基础'), k)), [1, 1, 0, 0, 0]);
+assert.deepEqual(STATE_KEYS.map(k => countState(articleFilter.scopedArticles(stateLib, '不存在的篇目', ''), k)), [0, 0, 0, 0, 0], 'No search hit: every count is 0');
+assert.deepEqual(articleFilter.tagCounts(stateLib).map(c => `${c.tag} ${c.count}`), ['语文·一年级上册 4', '数学·三年级下册 1', '英语·基础 1'], 'Tag counts cover the whole library, archived articles included');
+console.log('   PASSED articleFilter.uts');
+
 console.log('7) Testing storage.uts (v1.4 settings defaults, old-backup compatibility, library items)...');
 /** UTSJSONObject 的最小替身：让 storage.uts 里的解析逻辑能在 Node 里跑 */
 class FakeJSONObject {
@@ -2714,12 +2810,12 @@ console.log('   PASSED downloads by task record');
 console.log('8) Validating uni-app x manifest.json, pages.json, TabBar PNGs & ArcoIcon SVGs...');
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
 assert.ok(manifest['uni-app-x'] !== undefined, 'manifest.json must declare uni-app-x');
-assert.equal(manifest.versionName, '1.9.2', 'manifest versionName must be 1.4.1');
-assert.equal(String(manifest.versionCode), '192', 'manifest versionCode must be 141');
+assert.equal(manifest.versionName, '1.10.0', 'manifest versionName must be 1.4.1');
+assert.equal(String(manifest.versionCode), '1100', 'manifest versionCode must be 141');
 const perms = manifest['app-android'].distribute.permissions.join('\n');
 assert.ok(perms.includes('CAMERA') && perms.includes('RECORD_AUDIO'), 'Missing camera/record permissions');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-assert.equal(pkg.version, '1.9.2', 'package.json version must be 1.4.1');
+assert.equal(pkg.version, '1.10.0', 'package.json version must be 1.4.1');
 
 const pagesJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'pages.json'), 'utf8'));
 for (const p of pagesJson.pages) {

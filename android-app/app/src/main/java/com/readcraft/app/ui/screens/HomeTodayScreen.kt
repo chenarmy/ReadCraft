@@ -537,7 +537,7 @@ private fun ArticleRow(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "${HomeAgenda.langLabel(article.lang)} · ${article.tag}",
+                            "${HomeAgenda.langLabel(article.lang)} · ${ArticleFilter.tagOf(article)}",
                             fontSize = 13.sp,
                             color = ArcoColors.TextMuted,
                             maxLines = 1,
@@ -569,7 +569,7 @@ private fun ArticleRow(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "${HomeAgenda.langLabel(article.lang)} · ${article.tag}",
+                            "${HomeAgenda.langLabel(article.lang)} · ${ArticleFilter.tagOf(article)}",
                             fontSize = 13.sp,
                             color = ArcoColors.TextMuted,
                             maxLines = 1,

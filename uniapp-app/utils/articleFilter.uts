@@ -1,0 +1,99 @@
+import { ArticleItem } from '@/types/models.uts'
+
+/**
+ * 「我的篇目」的筛选：按标题搜索、按教材标签（tag）筛，以及状态筛选的计数范围。
+ * 纯计算，不碰界面。规则见 docs/design/v1.8-interactions.md 第 4 节；
+ * 与 Android / iOS 端的 ArticleFilter 同名同义，三端必须算出相同结果。
+ */
+
+/** 文库里一个标签和它的篇数 */
+export type TagCount = {
+  tag: string
+  count: number
+}
+
+/** 标签为空的篇目在筛选里归到这一类 */
+export const UNTAGGED_TAG = '未分类'
+
+/** 篇目的教材标签：空串或只有空格的归为「未分类」，其余去掉首尾空格后原样返回 */
+export function tagOf(article: ArticleItem): string {
+  const t = article.tag.trim()
+  return t.length > 0 ? t : UNTAGGED_TAG
+}
+
+/** 搜索是否命中：标题包含输入的文字就算（不分大小写、忽略首尾空格）；空 = 不限 */
+export function matchesSearch(article: ArticleItem, query: string): boolean {
+  const q = query.trim()
+  if (q.length == 0) return true
+  return article.title.toLowerCase().indexOf(q.toLowerCase()) >= 0
+}
+
+/** 状态筛选是否命中：all 是除已归档以外的全部；其余按 HomeAgenda.summarize 给出的状态 */
+export function matchesState(state: string, key: string): boolean {
+  if (key == 'archived') return state == 'archived'
+  if (key == 'practice') return state == 'practice'
+  if (key == 'review') return state == 'review'
+  if (key == 'passed') return state == 'passed'
+  return state != 'archived'
+}
+
+/** a 应排在 b 后面时返回正数：篇数少的在后；篇数相同按标签字符串升序（和 Kotlin 的 String.compareTo 一致） */
+function compareTagCounts(a: TagCount, b: TagCount): number {
+  if (a.count != b.count) return a.count > b.count ? -1 : 1
+  if (a.tag == b.tag) return 0
+  return a.tag < b.tag ? -1 : 1
+}
+
+/**
+ * 文库里每个标签的篇数（整个文库，不受搜索和状态筛选影响）：
+ * 先按篇数从多到少，篇数相同按标签字符串升序。
+ */
+export function tagCounts(articles: Array<ArticleItem>): Array<TagCount> {
+  const out: Array<TagCount> = []
+  for (let i = 0; i < articles.length; i++) {
+    const tag = tagOf(articles[i])
+    let found = false
+    for (let k = 0; k < out.length; k++) {
+      if (out[k].tag == tag) {
+        out[k].count++
+        found = true
+        break
+      }
+    }
+    if (!found) out.push({ tag: tag, count: 1 })
+  }
+  // 插入排序（标签种类很少）
+  for (let i = 1; i < out.length; i++) {
+    const cur = out[i]
+    let j = i - 1
+    while (j >= 0 && compareTagCounts(out[j], cur) > 0) {
+      out[j + 1] = out[j]
+      j--
+    }
+    out[j + 1] = cur
+  }
+  return out
+}
+
+/** 当前搜索 + 教材范围内的篇目（两个条件是「并且」，空的条件不限），保持原来的先后顺序 */
+export function scopedArticles(articles: Array<ArticleItem>, query: string, tag: string): Array<ArticleItem> {
+  const out: Array<ArticleItem> = []
+  const t = tag.trim()
+  for (let i = 0; i < articles.length; i++) {
+    const a = articles[i]
+    if (!matchesSearch(a, query)) continue
+    if (t.length > 0 && tagOf(a) != t) continue
+    out.push(a)
+  }
+  return out
+}
+
+/** 有效标签：文库里的标签不足 2 种、或选中的标签已经不在了 → ''（全部教材） */
+export function effectiveTag(counts: Array<TagCount>, selected: string): string {
+  if (counts.length < 2) return ''
+  if (selected.length == 0) return ''
+  for (let i = 0; i < counts.length; i++) {
+    if (counts[i].tag == selected) return selected
+  }
+  return ''
+}

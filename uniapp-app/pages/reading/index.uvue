@@ -50,22 +50,57 @@
           </view>
         </view>
 
-        <scroll-view class="chip-scroll" direction="horizontal" :show-scrollbar="false">
-          <view class="chip-row">
-            <view
-              v-for="f in filters"
-              :key="f.key"
-              class="chip"
-              :class="activeFilter == f.key ? 'chip-active' : ''"
-              @click="changeFilter(f.key)"
-            >
-              <text class="chip-text" :class="activeFilter == f.key ? 'chip-text-active' : ''">{{ f.label }} {{ countOf(f.key) }}</text>
-            </view>
+        <!-- 搜索标题：输入即筛选（任何条件变了都回到第 1 页、退出批量选择） -->
+        <view class="search-box">
+          <ArcoIcon name="search" tone="muted" :size="18" />
+          <input
+            class="search-input"
+            :value="searchQuery"
+            @input="onSearchInput"
+            confirm-type="search"
+            placeholder="搜索标题"
+            :placeholder-style="'color:#A59B90'"
+          />
+          <view v-if="searchQuery.length > 0" class="search-clear" @click="clearSearch">
+            <ArcoIcon name="close-circle" tone="muted" :size="18" />
           </view>
-        </scroll-view>
+        </view>
+
+        <!-- 筛选：先状态（原有），再教材（文库里的标签不足 2 种时整行不显示） -->
+        <view class="chip-area">
+          <scroll-view class="chip-scroll" direction="horizontal" :show-scrollbar="false">
+            <view class="chip-row">
+              <view
+                v-for="f in filters"
+                :key="f.key"
+                class="chip"
+                :class="activeFilter == f.key ? 'chip-active' : ''"
+                @click="changeFilter(f.key)"
+              >
+                <text class="chip-text" :class="activeFilter == f.key ? 'chip-text-active' : ''">{{ f.label }} {{ countOf(f.key) }}</text>
+              </view>
+            </view>
+          </scroll-view>
+          <scroll-view v-if="showTagFilter" class="chip-scroll chip-scroll-tag" direction="horizontal" :show-scrollbar="false">
+            <view class="chip-row">
+              <view class="chip" :class="activeTag == '' ? 'chip-active' : ''" @click="changeTag('')">
+                <text class="chip-text" :class="activeTag == '' ? 'chip-text-active' : ''">全部教材</text>
+              </view>
+              <view
+                v-for="t in tagList"
+                :key="t.tag"
+                class="chip"
+                :class="activeTag == t.tag ? 'chip-active' : ''"
+                @click="changeTag(t.tag)"
+              >
+                <text class="chip-text" :class="activeTag == t.tag ? 'chip-text-active' : ''">{{ t.tag }} {{ t.count }}</text>
+              </view>
+            </view>
+          </scroll-view>
+        </view>
 
         <!-- 空状态 -->
-        <view v-if="rows.length == 0" class="empty-card">
+        <view v-if="allArticles.length == 0" class="empty-card">
           <text class="empty-title">还没有篇目</text>
           <text class="empty-sub">从背诵库选一篇，或者拍一页课本</text>
           <AppButton label="从背诵库选一篇" kind="primary" size="15" @click="goPickOne" />
@@ -73,7 +108,12 @@
           <AppButton label="拍照或粘贴" kind="outline" size="15" @click="goCapture" />
         </view>
         <view v-else-if="pagedRows.list.length == 0" class="empty-card">
-          <text class="empty-title">这一类暂时没有篇目</text>
+          <!-- 输入了关键词但搜索 + 教材范围内一篇都没有：搜索空态；否则沿用「这一类暂时没有篇目」 -->
+          <template v-if="searchEmpty">
+            <text class="empty-title empty-title-search">没有找到标题包含「{{ trimmedQuery }}」的篇目</text>
+            <text class="empty-hint">换个关键词，或清空搜索</text>
+          </template>
+          <text v-else class="empty-title">这一类暂时没有篇目</text>
         </view>
 
         <!-- 篇目卡 -->
@@ -96,7 +136,7 @@
               </view>
               <view class="item-left">
                 <text class="item-title l2">{{ row.article.title }}</text>
-                <text class="item-meta l1">{{ langLabel(row.article.lang) }} · {{ row.article.tag }}</text>
+                <text class="item-meta l1">{{ langLabel(row.article.lang) }} · {{ tagOf(row.article) }}</text>
               </view>
               <view class="item-right">
                 <text class="item-state l1" :class="'state-' + row.summary.state">{{ row.summary.primary }}</text>
@@ -180,6 +220,14 @@ import {
   TodayTask,
   ArticleSummary
 } from '@/utils/homeAgenda.uts'
+import {
+  TagCount,
+  tagOf,
+  matchesState,
+  tagCounts,
+  scopedArticles,
+  effectiveTag
+} from '@/utils/articleFilter.uts'
 
 type ArticleRow = {
   article: ArticleItem
@@ -208,6 +256,10 @@ const filters: Array<FilterDef> = [
 const allArticles = ref<Array<ArticleItem>>([])
 const settings = ref<AppSettings>(createDefaultSettings())
 const activeFilter = ref<string>('all')
+/** 搜索框里的文字（标题包含它才算命中，空 = 不限） */
+const searchQuery = ref<string>('')
+/** 选中的教材标签；'' = 全部教材 */
+const selectedTag = ref<string>('')
 const currentPage = ref<number>(1)
 const pageSize = ref<number>(10)
 const nowMs = ref<number>(Date.now())
@@ -230,6 +282,8 @@ function refreshData(): void {
   settings.value = loadSettings()
   pageSize.value = settings.value.listPageSize > 0 ? settings.value.listPageSize : 10
   allArticles.value = loadArticles()
+  // 选中的标签失效了（删到不足 2 种、或这个标签已经不在了）：回到「全部教材」
+  if (effectiveTag(tagCounts(allArticles.value), selectedTag.value) == '') selectedTag.value = ''
 }
 
 onShow(() => {
@@ -240,41 +294,57 @@ onShow(() => {
     return
   }
   refreshData()
-  // 每次回到首页（切回今日 Tab / 从其他页面返回 / 回到前台）时，「我的篇目」默认停在「全部」
+  // 每次回到首页（切回今日 Tab / 从其他页面返回 / 回到前台）时，「我的篇目」默认停在「全部」：
+  // 状态回「全部」、搜索清空、教材回「全部教材」
   activeFilter.value = 'all'
+  searchQuery.value = ''
+  selectedTag.value = ''
   currentPage.value = 1
 })
 
-const rows = computed((): Array<ArticleRow> => {
+/** 文库里每个标签的篇数（整个文库，不受搜索和状态筛选影响），已按篇数从多到少排好 */
+const tagList = computed((): Array<TagCount> => {
+  return tagCounts(allArticles.value)
+})
+
+/** 实际生效的教材标签：文库里的标签不足 2 种、或选中的标签已经不在了 → ''（全部教材） */
+const activeTag = computed((): string => {
+  return effectiveTag(tagList.value, selectedTag.value)
+})
+
+/** 文库里的标签不足 2 种时，教材筛选整行不显示 */
+const showTagFilter = computed((): boolean => {
+  return tagList.value.length >= 2
+})
+
+/** 当前搜索 + 教材范围内的篇目：状态筛选上的数字和列表都从这里出（三个条件是「并且」） */
+const scopedRows = computed((): Array<ArticleRow> => {
+  const scoped = scopedArticles(allArticles.value, searchQuery.value, activeTag.value)
   const out: Array<ArticleRow> = []
-  for (let i = 0; i < allArticles.value.length; i++) {
-    const art = allArticles.value[i]
+  for (let i = 0; i < scoped.length; i++) {
+    const art = scoped[i]
     out.push({ article: art, summary: summarize(art, settings.value, nowMs.value) })
   }
   return out
 })
 
 function matchesFilter(row: ArticleRow, key: string): boolean {
-  const state = row.summary.state
-  if (key == 'archived') return state == 'archived'
-  if (key == 'practice') return state == 'practice'
-  if (key == 'review') return state == 'review'
-  if (key == 'passed') return state == 'passed'
-  return state != 'archived'
+  return matchesState(row.summary.state, key)
 }
 
+/** 某个状态在当前搜索 + 教材范围内的篇数（和列表里看到的一致） */
 function countOf(key: string): number {
   let c = 0
-  for (let i = 0; i < rows.value.length; i++) {
-    if (matchesFilter(rows.value[i], key)) c++
+  for (let i = 0; i < scopedRows.value.length; i++) {
+    if (matchesFilter(scopedRows.value[i], key)) c++
   }
   return c
 }
 
 const filteredRows = computed((): Array<ArticleRow> => {
   const out: Array<ArticleRow> = []
-  for (let i = 0; i < rows.value.length; i++) {
-    if (matchesFilter(rows.value[i], activeFilter.value)) out.push(rows.value[i])
+  for (let i = 0; i < scopedRows.value.length; i++) {
+    if (matchesFilter(scopedRows.value[i], activeFilter.value)) out.push(scopedRows.value[i])
   }
   return out
 })
@@ -282,6 +352,12 @@ const filteredRows = computed((): Array<ArticleRow> => {
 const pagedRows = computed((): PageResult<ArticleRow> => {
   return paginateList<ArticleRow>(filteredRows.value, currentPage.value, pageSize.value, true)
 })
+
+/** 搜索框里的文字去掉首尾空格（空态里回显的关键词） */
+const trimmedQuery = computed((): string => searchQuery.value.trim())
+
+/** 搜索空态：输入了关键词，但搜索 + 教材范围内一篇都没有；其它空列表沿用「这一类暂时没有篇目」 */
+const searchEmpty = computed((): boolean => trimmedQuery.value.length > 0 && scopedRows.value.length == 0)
 
 const tasks = computed((): Array<TodayTask> => {
   return todayTasks(allArticles.value, settings.value, nowMs.value)
@@ -389,10 +465,35 @@ function confirmBatchDelete(): void {
   })
 }
 
-function changeFilter(nextFilter: string): void {
+/** 任一个筛选条件（状态 / 搜索 / 教材）变了：回到第 1 页、退出批量选择模式并清空已选 */
+function resetForConditionChange(): void {
   exitSelection()
-  activeFilter.value = nextFilter
   currentPage.value = 1
+}
+
+function changeFilter(nextFilter: string): void {
+  activeFilter.value = nextFilter
+  resetForConditionChange()
+}
+
+function changeTag(nextTag: string): void {
+  selectedTag.value = nextTag
+  resetForConditionChange()
+}
+
+/** 搜索框的文字变了：只多打了首尾空格时范围没变，不用回第 1 页、退出选择模式 */
+function setQuery(next: string): void {
+  const changed = next.trim() != searchQuery.value.trim()
+  searchQuery.value = next
+  if (changed) resetForConditionChange()
+}
+
+function onSearchInput(e: UniInputEvent): void {
+  setQuery(e.detail.value)
+}
+
+function clearSearch(): void {
+  setQuery('')
 }
 
 function loadMoreArticles(): void {
@@ -635,11 +736,45 @@ onBackPress(() => {
   line-height: 1.3;
 }
 
-/* 筛选 */
+/* 搜索标题：白底圆角输入框（和卡片一个底色），最小高度 44 */
+.search-box {
+  flex-direction: row;
+  align-items: center;
+  background-color: #FFFDF8;
+  border-radius: 12px;
+  padding-left: 12px;
+  padding-right: 2px;
+  min-height: 44px;
+  margin-top: 6px;
+}
+.search-input {
+  flex: 1;
+  font-size: 15px;
+  color: #2B2520;
+  height: 44px;
+  /* input 自带白底，和搜索框的底色对齐，否则中间会浮出一块更白的矩形 */
+  background-color: #FFFDF8;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+/* 清除按钮：可点区域 40x40，里面是 18 的圆叉图标，和输入的文字隔着 8 以上 */
+.search-clear {
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 筛选：状态一行，教材一行（可点区域 44 高） */
+.chip-area {
+  margin-bottom: 12px;
+}
 .chip-scroll {
   height: 48px;
   margin-top: 6px;
-  margin-bottom: 12px;
+}
+.chip-scroll-tag {
+  margin-top: 4px;
 }
 .chip-row {
   flex-direction: row;
@@ -655,6 +790,7 @@ onBackPress(() => {
   margin-right: 8px;
   min-height: 44px;
   justify-content: center;
+  flex-shrink: 0;
 }
 .chip-active {
   background-color: #E2551B;
@@ -686,6 +822,17 @@ onBackPress(() => {
   color: #2B2520;
   line-height: 1.4;
   font-family: 'Kaiti SC', 'STKaiti', 'KaiTi', '楷体', 'Songti SC', 'SimSun', serif;
+}
+/* 搜索空态：标题里带着关键词，可能很长会换行，换行后仍居中 */
+.empty-title-search {
+  text-align: center;
+}
+.empty-hint {
+  font-size: 14px;
+  color: #6E645B;
+  line-height: 1.5;
+  margin-top: 6px;
+  text-align: center;
 }
 .empty-sub {
   font-size: 14px;
@@ -897,5 +1044,7 @@ onBackPress(() => {
 /* #ifdef WEB */
 .l1 { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .l2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-overflow: ellipsis; }
+/* 教材标签可能很长：在横向滚动里不换行、不被压缩 */
+.chip-text { white-space: nowrap; }
 /* #endif */
 </style>

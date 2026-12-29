@@ -643,7 +643,7 @@ private struct ArticleRow: View {
                 .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("\(HomeAgenda.langLabel(lang: article.lang)) · \(article.tag)")
+            Text("\(HomeAgenda.langLabel(lang: article.lang)) · \(ArticleFilter.tagOf(article))")
                 .font(.system(size: 13))
                 .foregroundColor(Arco.textMuted)
                 .lineLimit(1)
