@@ -54,7 +54,7 @@ struct HomeworkHomeView: View {
                             Button(action: { showCamera = true }) {
                                 Label("拍照批改", systemImage: "camera")
                             }
-                            .buttonStyle(RcPrimaryButtonStyle())
+                            .buttonStyle(RcPrimaryButtonStyle(minHeight: 46, cornerRadius: 14, fontSize: 15))
                             .disabled(isGrading)
 
                             PhotosPicker(selection: $pickedPhotoItem, matching: .images) {

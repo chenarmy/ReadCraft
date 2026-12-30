@@ -79,7 +79,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(AndroidColor.WHITE, AndroidColor.WHITE)
+            navigationBarStyle = SystemBarStyle.light(0xFFFFFDF8.toInt(), 0xFFFFFDF8.toInt())
         )
         val app = application as ReadCraftApplication
         val repo = app.repo
@@ -229,7 +229,7 @@ private fun ReadCraftAppRoot(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     Column(modifier = Modifier.fillMaxWidth().background(ArcoColors.CardBg)) {
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(ArcoColors.Border))
+                        Box(Modifier.fillMaxWidth().height(0.75.dp).background(ArcoColors.Border.copy(alpha = 0.85f)))
                         NavigationBar(
                             containerColor = ArcoColors.CardBg,
                             tonalElevation = 0.dp

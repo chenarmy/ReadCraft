@@ -79,10 +79,13 @@ fun ArcoCard(
         modifier = modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = containerColor,
-        border = if (hasBorder) BorderStroke(1.5.dp, borderColor) else null,
-        shadowElevation = 3.dp,
+        border = BorderStroke(
+            if (hasBorder) 1.5.dp else 0.75.dp,
+            if (hasBorder) borderColor else ArcoColors.Border.copy(alpha = 0.75f)
+        ),
+        shadowElevation = 2.dp,
         tonalElevation = 0.dp
     ) {
         Column(modifier = Modifier.padding(16.dp), content = content)
@@ -97,14 +100,14 @@ fun ArcoTag(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
         Text(
             text = text,
             fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             color = textColor,
             maxLines = 1,
             softWrap = false,
@@ -123,8 +126,9 @@ fun ArcoSegmentedBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(ArcoColors.Border)
+            .clip(RoundedCornerShape(12.dp))
+            .background(ArcoColors.FillSubtle)
+            .border(0.75.dp, ArcoColors.Border, RoundedCornerShape(12.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
@@ -133,15 +137,15 @@ fun ArcoSegmentedBar(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (selected) Color.White else Color.Transparent)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (selected) ArcoColors.CardBg else Color.Transparent)
                     .clickable { onSelect(idx) }
-                    .padding(horizontal = 6.dp, vertical = 7.dp),
+                    .padding(horizontal = 8.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (selected) ArcoColors.Primary else ArcoColors.TextSecondary,
                     maxLines = 1,
@@ -169,14 +173,14 @@ fun LoadMoreFooter(
         if (hasMore) {
             OutlinedButton(
                 onClick = onLoadMore,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, ArcoColors.Border),
+                shape = RoundedCornerShape(99.dp),
+                border = BorderStroke(0.75.dp, ArcoColors.Border),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = Color.White,
+                    containerColor = ArcoColors.CardBg,
                     contentColor = ArcoColors.Primary
                 )
             ) {
-                Text("加载更多（已显示 $shownCount / $total）", fontSize = 12.sp)
+                Text("加载更多（已显示 $shownCount / $total）", fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
         } else if (total > 0) {
             Text("已加载全部共 $total 条记录", fontSize = 12.sp, color = ArcoColors.TextMuted)
@@ -194,19 +198,19 @@ fun PageSwitcherBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.White)
-            .border(1.dp, ArcoColors.Border, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(ArcoColors.CardBg)
+            .border(0.75.dp, ArcoColors.Border, RoundedCornerShape(14.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .background(if (page > 1) ArcoColors.PrimaryLight else ArcoColors.PageBg)
                 .clickable(enabled = page > 1) { onPageChange(page - 1) }
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             Text(
                 "上一页",
@@ -225,10 +229,10 @@ fun PageSwitcherBar(
 
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .background(if (page < totalPages) ArcoColors.PrimaryLight else ArcoColors.PageBg)
                 .clickable(enabled = page < totalPages) { onPageChange(page + 1) }
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             Text(
                 "下一页",

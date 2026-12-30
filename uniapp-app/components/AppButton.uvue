@@ -91,12 +91,15 @@ function handleClick(): void {
 }
 .btn-soft {
   background-color: #FCE7D8;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #F5C4A8;
 }
 .btn-outline {
   background-color: #FFFDF8;
   border-width: 1px;
   border-style: solid;
-  border-color: #D6C9B6;
+  border-color: #EADFCF;
 }
 .btn-ghost {
   background-color: rgba(255, 253, 248, 0);

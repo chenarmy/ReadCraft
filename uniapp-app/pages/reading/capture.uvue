@@ -785,6 +785,9 @@ function saveArticle(): void {
 .card {
   background-color: #FFFDF8;
   border-radius: 18px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EDE3D4;
   padding-left: 16px;
   padding-right: 16px;
   padding-top: 16px;
@@ -817,6 +820,9 @@ function saveArticle(): void {
 .tile {
   flex: 1;
   background-color: #F8F2E8;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EADFCF;
   border-radius: 12px;
   padding-top: 12px;
   padding-bottom: 12px;
@@ -847,7 +853,10 @@ function saveArticle(): void {
   align-items: center;
   justify-content: center;
   background-color: #FCE7D8;
-  border-radius: 10px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #F5C4A8;
+  border-radius: 12px;
   padding-top: 12px;
   padding-bottom: 12px;
   padding-left: 16px;

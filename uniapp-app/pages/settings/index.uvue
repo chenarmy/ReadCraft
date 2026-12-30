@@ -512,6 +512,9 @@ function copyReleaseUrl(): void {
 .card {
   background-color: #FFFDF8;
   border-radius: 18px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EDE3D4;
   padding-left: 16px;
   padding-right: 16px;
   padding-top: 16px;
@@ -612,8 +615,8 @@ function copyReleaseUrl(): void {
   background-color: #FFFDF8;
   border-width: 1px;
   border-style: solid;
-  border-color: #D6C9B6;
-  border-radius: 10px;
+  border-color: #EADFCF;
+  border-radius: 12px;
   padding-left: 12px;
   padding-right: 12px;
   font-size: 14px;

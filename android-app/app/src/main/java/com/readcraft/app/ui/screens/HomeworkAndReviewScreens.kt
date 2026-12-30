@@ -177,7 +177,7 @@ fun HomeworkHomeScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White)
+                .background(ArcoColors.CardBg)
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
@@ -188,8 +188,8 @@ fun HomeworkHomeScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 ArcoCard {
@@ -209,37 +209,37 @@ fun HomeworkHomeScreen(
                             val sel = selectedSubject == sub
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (sel) ArcoColors.PrimaryLight else ArcoColors.FillSubtle)
-                                    .border(1.dp, if (sel) ArcoColors.PrimaryBorder else ArcoColors.Border, RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (sel) ArcoColors.Primary else ArcoColors.CardBg)
+                                    .border(0.75.dp, if (sel) ArcoColors.Primary else ArcoColors.Border, RoundedCornerShape(99.dp))
                                     .clickable { selectedSubject = sub }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    .padding(horizontal = 13.dp, vertical = 7.dp)
                             ) {
-                                Text(sub, fontSize = 14.sp, color = if (sel) ArcoColors.Primary else ArcoColors.TextSecondary, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                                Text(sub, fontSize = 13.sp, color = if (sel) Color.White else ArcoColors.TextSecondary, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
                             }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = { if (!isGrading) launchCamera() },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).height(46.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("拍照批改", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            Text("拍照批改", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                         }
                         Button(
                             onClick = { if (!isGrading) galleryLauncher.launch("image/*") },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).height(46.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.PrimaryLight, contentColor = ArcoColors.Primary),
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("相册选图", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            Text("相册选图", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                         }
                     }
 
@@ -393,7 +393,7 @@ fun HomeworkDetailScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White)
+                .background(ArcoColors.CardBg)
                 .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -413,8 +413,8 @@ fun HomeworkDetailScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 ArcoCard {
@@ -425,7 +425,7 @@ fun HomeworkDetailScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(190.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(ArcoColors.FillSubtle),
                             contentScale = ContentScale.Fit
                         )
@@ -459,9 +459,9 @@ fun HomeworkDetailScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(ArcoColors.FillSubtle)
-                            .padding(8.dp)
+                            .padding(10.dp)
                     ) {
                         Text("解析：${HomeworkJsonParser.sanitizeExplanationForDisplay(item.explanation)}", fontSize = 14.sp, color = ArcoColors.TextPrimary, lineHeight = 18.sp)
                     }
@@ -473,7 +473,7 @@ fun HomeworkDetailScreen(
                         if (item.status != "CORRECT") {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(if (item.inMistakeBook) ArcoColors.Primary else ArcoColors.PrimaryLight)
                                     .clickable {
                                         val updatedItems = displayRecord.items.mapIndexed { i, q ->
@@ -482,7 +482,7 @@ fun HomeworkDetailScreen(
                                         repo.upsertHomework(displayRecord.copy(items = updatedItems))
                                         Toast.makeText(context, if (!item.inMistakeBook) "已加入复习本" else "已移出复习本", Toast.LENGTH_SHORT).show()
                                     }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -574,14 +574,14 @@ fun ReviewBookScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White)
+                .background(ArcoColors.CardBg)
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Text("复习本", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
             Text("还要练的句子，和做错的题", fontSize = 13.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box(modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 14.dp, vertical = 6.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().background(ArcoColors.CardBg).padding(horizontal = 16.dp, vertical = 6.dp)) {
             ArcoSegmentedBar(
                 options = listOf("还要练的句子 (${readingGroups.size})", "错题 (${allMistakes.size})"),
                 selectedIndex = activeTab,
@@ -592,8 +592,8 @@ fun ReviewBookScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (activeTab == 0) {
                 if (pagedGroups.list.isEmpty()) {
@@ -655,13 +655,13 @@ fun ReviewBookScreen(
                             val sel = subjectFilter == sub
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (sel) ArcoColors.PrimaryLight else Color.White)
-                                    .border(1.dp, if (sel) ArcoColors.PrimaryBorder else ArcoColors.Border, RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (sel) ArcoColors.Primary else ArcoColors.CardBg)
+                                    .border(0.75.dp, if (sel) ArcoColors.Primary else ArcoColors.Border, RoundedCornerShape(99.dp))
                                     .clickable { subjectFilter = sub; mistakePage = 1 }
-                                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                                    .padding(horizontal = 13.dp, vertical = 7.dp)
                             ) {
-                                Text(sub, fontSize = 14.sp, color = if (sel) ArcoColors.Primary else ArcoColors.TextSecondary)
+                                Text(sub, fontSize = 13.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, color = if (sel) Color.White else ArcoColors.TextSecondary)
                             }
                         }
                     }
@@ -681,9 +681,9 @@ fun ReviewBookScreen(
                             }
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(if (entry.item.mastered) ArcoColors.SuccessLight else ArcoColors.FillSubtle)
-                                    .border(1.dp, if (entry.item.mastered) ArcoColors.Success else ArcoColors.BorderStrong, RoundedCornerShape(5.dp))
+                                    .border(1.dp, if (entry.item.mastered) ArcoColors.Success else ArcoColors.BorderStrong, RoundedCornerShape(8.dp))
                                     .clickable {
                                         val hw = snapshot.homeworks.firstOrNull { it.id == entry.homeworkId } ?: return@clickable
                                         val updated = hw.items.mapIndexed { i, q ->
@@ -691,7 +691,7 @@ fun ReviewBookScreen(
                                         }
                                         repo.upsertHomework(hw.copy(items = updated))
                                     }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Text(
                                     if (entry.item.mastered) "已掌握" else "标记已掌握",

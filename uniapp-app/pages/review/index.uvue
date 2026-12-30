@@ -288,6 +288,9 @@ function sanitizeExp(exp: string): string {
 .seg-bar {
   flex-direction: row;
   background-color: #F8F2E8;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EADFCF;
   border-radius: 14px;
   padding-top: 3px;
   padding-bottom: 3px;
@@ -327,6 +330,9 @@ function sanitizeExp(exp: string): string {
 .empty-card {
   background-color: #FFFDF8;
   border-radius: 18px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EDE3D4;
   padding-left: 16px;
   padding-right: 16px;
   padding-top: 28px;
@@ -351,6 +357,9 @@ function sanitizeExp(exp: string): string {
 .card {
   background-color: #FFFDF8;
   border-radius: 18px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EDE3D4;
   padding-left: 16px;
   padding-right: 16px;
   padding-top: 14px;

@@ -82,13 +82,13 @@ struct ArcoCard<Content: View>: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(bgColor)
-                .shadow(color: Arco.shadow, radius: 8, x: 0, y: 2)
+                .shadow(color: Arco.shadow, radius: 6, x: 0, y: 2)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(borderColor ?? Color.clear, lineWidth: 1.5)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(borderColor ?? Arco.border.opacity(0.75), lineWidth: borderColor != nil ? 1.5 : 0.75)
         )
     }
 }
@@ -101,12 +101,12 @@ struct ArcoTag: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 12, weight: .semibold))
             .foregroundColor(fg)
             .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(bg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
@@ -114,17 +114,20 @@ struct ArcoTag: View {
 struct RcPrimaryButtonStyle: ButtonStyle {
     var color: Color = Arco.primary
     var textColor: Color = .white
+    var minHeight: CGFloat = 52
+    var cornerRadius: CGFloat = 16
+    var fontSize: CGFloat = 17
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 17, weight: .bold))
+            .font(.system(size: fontSize, weight: .bold))
             .foregroundColor(textColor)
             .lineLimit(1)
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 52)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: minHeight)
             .background(color.opacity(configuration.isPressed ? 0.82 : 1))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }
 
@@ -142,11 +145,15 @@ struct RcSecondaryButtonStyle: ButtonStyle {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 48)
             .background(bg.opacity(configuration.isPressed ? 0.7 : 1))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Arco.primaryBorder, lineWidth: 0.75)
+            )
     }
 }
 
-/// 筛选用的胶囊标签：放在横向滚动容器里，高度不小于 44pt，不会挤压两边的元素
+/// 筛选用的胶囊标签：放在横向滚动容器里，外层触控高度不小于 44pt，视觉胶囊精致轻盈
 struct RcChip: View {
     let text: String
     let selected: Bool
@@ -155,12 +162,18 @@ struct RcChip: View {
     var body: some View {
         Button(action: action) {
             Text(text)
-                .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
                 .foregroundColor(selected ? .white : Arco.textSecondary)
                 .lineLimit(1)
-                .padding(.horizontal, 16)
-                .frame(minHeight: Arco.minTapSize)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 7)
                 .background(selected ? Arco.primary : Arco.cardBg, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(selected ? Arco.primary : Arco.border, lineWidth: 0.75)
+                )
+                .frame(minHeight: Arco.minTapSize)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -203,6 +216,7 @@ struct LoadMoreFooter: View {
                         .padding(.horizontal, 16)
                         .frame(minHeight: Arco.minTapSize)
                         .background(Arco.cardBg, in: Capsule())
+                        .overlay(Capsule().stroke(Arco.border, lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
             } else if total > 0 {

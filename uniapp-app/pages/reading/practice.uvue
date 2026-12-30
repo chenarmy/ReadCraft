@@ -1699,6 +1699,9 @@ function triggerAiFeedback(pageIndex: number): void {
   flex-direction: row;
   align-items: center;
   background-color: #FFF1DB;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #F5D09B;
   border-radius: 14px;
   padding-left: 16px;
   padding-right: 12px;
@@ -1729,6 +1732,9 @@ function triggerAiFeedback(pageIndex: number): void {
 .paper {
   background-color: #FFFDF8;
   border-radius: 20px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EDE3D4;
   padding-left: 24px;
   padding-right: 24px;
   padding-top: 28px;

@@ -163,7 +163,7 @@ fun SettingsScreen(
             }
             // 标题占满剩余宽度，长说明只在自己的一行里省略
             Column(modifier = Modifier.weight(1f).padding(start = if (onBack != null) 4.dp else 12.dp)) {
-                Text("家长中心", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
+                Text("家长中心", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary)
                 Text("识别服务、朗读语音、阅读设置和备份", fontSize = 13.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -174,7 +174,7 @@ fun SettingsScreen(
                 .weight(1f)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 24.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // DeepSeek Profile

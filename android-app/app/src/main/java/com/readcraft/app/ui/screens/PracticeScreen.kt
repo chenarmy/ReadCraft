@@ -540,6 +540,7 @@ fun ArticlePracticeScreen(
                 Icon(Icons.Rounded.MoreVert, contentDescription = "更多", tint = ArcoColors.TextSecondary, modifier = Modifier.size(24.dp))
             }
         }
+        Box(Modifier.fillMaxWidth().height(0.75.dp).background(ArcoColors.Border.copy(alpha = 0.75f)))
 
         if (mode == PracticeMode.Read) {
             ReadBody(

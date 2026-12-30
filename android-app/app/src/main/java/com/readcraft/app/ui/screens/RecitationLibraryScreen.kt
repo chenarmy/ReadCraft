@@ -208,7 +208,7 @@ private fun LibraryHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color.White)
+            .background(ArcoColors.CardBg)
             .statusBarsPadding()
             .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -217,7 +217,7 @@ private fun LibraryHeader(
             Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = ArcoColors.TextPrimary)
         }
         Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, fontSize = 13.sp, color = ArcoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onTrailing != null) {
@@ -267,9 +267,9 @@ private fun LibraryListPane(
         OutlinedTextField(
             value = query,
             onValueChange = onQuery,
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp),
             singleLine = true,
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(12.dp),
             placeholder = { Text("搜索标题 / 作者 / 开头", fontSize = 13.sp) },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = ArcoColors.TextMuted, modifier = Modifier.size(18.dp)) },
             trailingIcon = {
@@ -491,24 +491,26 @@ private fun LibraryPreviewPane(
             )
         }
 
-        Surface(color = Color.White, shadowElevation = 6.dp) {
+        Surface(color = ArcoColors.CardBg, shadowElevation = 6.dp) {
             Column(
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
             ) {
                 if (item.keyLines.isNotEmpty()) {
                     Button(
                         onClick = { onImport(true) },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp)
                     ) {
                         Text("$verb${item.keyLines.size} 句名句${if (appendMode) "到当前文章" else "并开始朗读"}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     OutlinedButton(
                         onClick = { onImport(false) },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp)
                     ) {
                         Text("${verb}全文（${RecitationLibrary.countChars(item.text)} 字）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
@@ -517,7 +519,7 @@ private fun LibraryPreviewPane(
                         onClick = { onImport(false) },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = ArcoColors.Primary),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(vertical = 12.dp)
                     ) {
                         Text(

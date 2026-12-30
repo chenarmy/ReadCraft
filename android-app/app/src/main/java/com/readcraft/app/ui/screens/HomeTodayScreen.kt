@@ -1,6 +1,7 @@
 package com.readcraft.app.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,8 +20,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -46,6 +49,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.IconButton
@@ -68,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -181,18 +186,33 @@ fun ReadingHomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(start = 20.dp, end = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Rounded.Settings, contentDescription = "家长中心", tint = ArcoColors.TextSecondary, modifier = Modifier.size(26.dp))
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenSettings),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ArcoColors.CardBg)
+                        .border(0.75.dp, ArcoColors.Border.copy(alpha = 0.75f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Settings, contentDescription = "家长中心", tint = ArcoColors.TextSecondary, modifier = Modifier.size(20.dp))
+                }
             }
         }
 
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "today") {
@@ -206,48 +226,50 @@ fun ReadingHomeScreen(
                 )
             }
 
-            item(key = "section") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 0.dp, top = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("我的篇目", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary, modifier = Modifier.weight(1f))
-                    if (selecting) {
-                        Text(
-                            "完成",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ArcoColors.Primary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { exitSelection() }
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                        )
-                    } else {
-                        // 三个图标：筛选、批量、添加（有筛选条件生效时筛选图标是主色并带小圆标）
-                        HeaderIcon(icon = Icons.Rounded.FilterList, label = "筛选", badge = activeCount, onClick = { showFilterSheet = true })
-                        HeaderIcon(icon = Icons.Rounded.Checklist, label = "批量", tint = ArcoColors.Primary, onClick = { selectedIds = emptySet(); selecting = true })
-                        HeaderIcon(icon = Icons.Rounded.AddCircleOutline, label = "添加", tint = ArcoColors.Primary, onClick = { onAddArticle(false) })
-                    }
-                }
-            }
-
-            item(key = "filters") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    STATUS_FILTERS.forEach { (key, label) ->
-                        HomeChip(
-                            text = "$label ${counts[key] ?: 0}",
-                            selected = activeFilter == key,
-                            onClick = {
-                                // 换筛选先退出选择模式，已选的不会留到别的筛选里
-                                if (selecting) exitSelection()
-                                activeFilter = key
-                                currentPage = 1
+            item(key = "section_and_filters") {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("我的篇目", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ArcoColors.TextPrimary, modifier = Modifier.weight(1f))
+                        if (selecting) {
+                            Text(
+                                "完成",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ArcoColors.Primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { exitSelection() }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            )
+                        } else {
+                            // 三个图标：筛选、批量、添加（有筛选条件生效时筛选图标是主色并带小圆标）
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                HeaderIcon(icon = Icons.Rounded.FilterList, label = "筛选", badge = activeCount, onClick = { showFilterSheet = true })
+                                HeaderIcon(icon = Icons.Rounded.Checklist, label = "批量", tint = ArcoColors.Primary, onClick = { selectedIds = emptySet(); selecting = true })
+                                HeaderIcon(icon = Icons.Rounded.AddCircleOutline, label = "添加", tint = ArcoColors.Primary, onClick = { onAddArticle(false) })
                             }
-                        )
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        STATUS_FILTERS.forEach { (key, label) ->
+                            HomeChip(
+                                text = "$label ${counts[key] ?: 0}",
+                                selected = activeFilter == key,
+                                onClick = {
+                                    // 换筛选先退出选择模式，已选的不会留到别的筛选里
+                                    if (selecting) exitSelection()
+                                    activeFilter = key
+                                    currentPage = 1
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -260,6 +282,7 @@ fun ReadingHomeScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(ArcoColors.PrimaryLight)
+                            .border(0.75.dp, ArcoColors.PrimaryBorder, RoundedCornerShape(12.dp))
                             .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -452,17 +475,30 @@ fun ReadingHomeScreen(
 private fun HeaderIcon(icon: ImageVector, label: String, onClick: () -> Unit, tint: Color = ArcoColors.TextSecondary, badge: Int = 0) {
     Box(
         modifier = Modifier
-            .size(width = 38.dp, height = 44.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .size(44.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            icon,
-            contentDescription = label,
-            tint = if (badge > 0) ArcoColors.Primary else tint,
-            modifier = Modifier.size(22.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(if (badge > 0) ArcoColors.PrimaryLight else ArcoColors.CardBg)
+                .border(
+                    0.75.dp,
+                    if (badge > 0) ArcoColors.PrimaryBorder else ArcoColors.Border.copy(alpha = 0.75f),
+                    RoundedCornerShape(11.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (badge > 0) ArcoColors.Primary else tint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
         if (badge > 0) {
             Text(
                 "$badge",
@@ -473,10 +509,11 @@ private fun HeaderIcon(icon: ImageVector, label: String, onClick: () -> Unit, ti
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 4.dp, end = 4.dp)
+                    .padding(top = 2.dp, end = 2.dp)
                     .background(ArcoColors.Primary, CircleShape)
+                    .border(1.5.dp, ArcoColors.PageBg, CircleShape)
                     .defaultMinSize(minWidth = 16.dp)
-                    .padding(horizontal = 3.dp)
+                    .padding(horizontal = 3.dp, vertical = 1.dp)
             )
         }
     }
@@ -546,7 +583,7 @@ private fun FilterSheet(
                 )
 
                 FilterSection("状态") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         STATUS_FILTERS.forEach { (key, label) ->
                             HomeChip(text = label, selected = draftFilter == key, onClick = { draftFilter = key })
                         }
@@ -554,7 +591,7 @@ private fun FilterSheet(
                 }
 
                 FilterSection("教材") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         tagCounts.forEach { tc ->
                             val on = tc.tag in draft.tags
                             HomeChip(
@@ -569,7 +606,7 @@ private fun FilterSheet(
                 // 文库里只有一种语言 / 来源时，这一行没有筛选的意义
                 if (langCounts.size >= 2) {
                     FilterSection("语言") {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             HomeChip(text = "全部", selected = draft.lang.isEmpty(), onClick = { draft = draft.copy(lang = "") })
                             langCounts.forEach { lc ->
                                 HomeChip(text = lc.label, selected = draft.lang == lc.value, onClick = { draft = draft.copy(lang = lc.value) })
@@ -580,7 +617,7 @@ private fun FilterSheet(
 
                 if (sourceCounts.size >= 2) {
                     FilterSection("来源") {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             sourceCounts.forEach { sc ->
                                 val on = sc.value in draft.sources
                                 HomeChip(
@@ -609,7 +646,7 @@ private fun FilterSheet(
                 }
 
                 FilterSection("排序") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         ArticleSort.entries.forEach { sort ->
                             HomeChip(text = sort.label, selected = draft.sort == sort, onClick = { draft = draft.copy(sort = sort) })
                         }
@@ -705,75 +742,117 @@ private fun TodayCard(
     onStart: () -> Unit,
     onPick: () -> Unit
 ) {
-    Column(
+    val cardShape = RoundedCornerShape(22.dp)
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .shadow(
+                elevation = 10.dp,
+                shape = cardShape,
+                ambientColor = ArcoColors.Primary.copy(alpha = 0.25f),
+                spotColor = ArcoColors.Primary.copy(alpha = 0.30f)
+            )
+            .clip(cardShape)
             .background(Brush.linearGradient(listOf(Color(0xFFF07A3A), ArcoColors.Primary, Color(0xFFD0440E))))
-            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 18.dp)
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("今日任务", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.95f))
-            // 没有任务时不显示「0 / 0」
-            if (tasks.isNotEmpty()) {
-                Text("$doneCount / ${tasks.size}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        val title = when {
-            tasks.isEmpty() -> "今天没有要背的"
-            focus == null -> "今天的任务都完成啦"
-            else -> HomeAgenda.displayTitle(focus.article)
-        }
-        Text(
-            title,
-            fontFamily = ReadingFontFamily,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            lineHeight = 34.sp,
-            color = Color.White,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+        // 右上角柔光圆环装饰：位于底层并被卡片圆角裁切，不干扰文字阅读
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 42.dp, y = (-48).dp)
+                .size(148.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.13f))
         )
-        val subtitle = when {
-            tasks.isEmpty() -> "从背诵库挑一篇，或者让爸爸妈妈加一篇"
-            focus == null -> "明天再来复习一遍，会记得更牢"
-            else -> HomeAgenda.taskSubtitle(focus.article, settings, focus.minutes, focus.reviewDue)
-        }
-        Text(subtitle, fontSize = 14.sp, lineHeight = 20.sp, color = Color.White.copy(alpha = 0.92f), modifier = Modifier.padding(top = 6.dp))
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = (-18).dp, y = (-26).dp)
+                .size(84.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.10f))
+        )
 
-        if (tasks.isNotEmpty()) {
-            Spacer(Modifier.height(14.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                // 已完成的排在前面画，进度一眼可见（没完成的仍然排在任务列表前面）
-                tasks.sortedByDescending { it.doneToday }.take(HomeAgenda.MAX_TASKS_SHOWN).forEach { task ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("今日任务", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.90f))
+                // 没有任务时不显示「0 / 0」
+                if (tasks.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(8.dp)
                             .clip(RoundedCornerShape(99.dp))
-                            .background(if (task.doneToday) Color.White else Color.White.copy(alpha = 0.35f))
-                    )
+                            .background(Color.White.copy(alpha = 0.22f))
+                            .padding(horizontal = 9.dp, vertical = 2.dp)
+                    ) {
+                        Text("$doneCount / ${tasks.size}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
                 }
             }
-        }
-        Spacer(Modifier.height(18.dp))
-        Button(
-            onClick = if (tasks.isEmpty()) onPick else onStart,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFFC9480F))
-        ) {
-            // 任务都完成时按钮变成「再读一遍」，打开排在最前的一篇；不能出现按下去没反应的按钮
+            Spacer(Modifier.height(8.dp))
+            val title = when {
+                tasks.isEmpty() -> "今天没有要背的"
+                focus == null -> "今天的任务都完成啦"
+                else -> HomeAgenda.displayTitle(focus.article)
+            }
             Text(
-                when {
-                    tasks.isEmpty() -> "去挑一篇"
-                    focus == null -> "再读一遍 →"
-                    else -> "开始背诵 →"
-                },
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold
+                title,
+                fontFamily = ReadingFontFamily,
+                fontSize = 23.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 31.sp,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
+            val subtitle = when {
+                tasks.isEmpty() -> "从背诵库挑一篇，或者让爸爸妈妈加一篇"
+                focus == null -> "明天再来复习一遍，会记得更牢"
+                else -> HomeAgenda.taskSubtitle(focus.article, settings, focus.minutes, focus.reviewDue)
+            }
+            Text(subtitle, fontSize = 14.sp, lineHeight = 20.sp, color = Color.White.copy(alpha = 0.88f), modifier = Modifier.padding(top = 4.dp))
+
+            if (tasks.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // 已完成的排在前面画，进度一眼可见（没完成的仍然排在任务列表前面）
+                    tasks.sortedByDescending { it.doneToday }.take(HomeAgenda.MAX_TASKS_SHOWN).forEach { task ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (task.doneToday) Color.White else Color.White.copy(alpha = 0.32f))
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Button(
+                onClick = if (tasks.isEmpty()) onPick else onStart,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFFC9480F)),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+            ) {
+                // 任务都完成时按钮变成「再读一遍」，打开排在最前的一篇；不能出现按下去没反应的按钮
+                Text(
+                    when {
+                        tasks.isEmpty() -> "去挑一篇"
+                        focus == null -> "再读一遍 →"
+                        else -> "开始背诵 →"
+                    },
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }
@@ -801,34 +880,71 @@ private fun ArticleRow(
         "passed" -> ArcoColors.Success
         else -> ArcoColors.TextMuted
     }
-    Box(modifier = Modifier.fillMaxWidth()) {
-        if (selectable) {
-            // 选择模式：左边是复选框，点卡片任意位置切换选中；不显示归档 / 删除 / 继续，避免误触
-            ArcoCard(
-                modifier = Modifier.padding(start = 5.dp),
-                borderColor = if (selected) ArcoColors.Primary else ArcoColors.Border,
-                containerColor = if (selected) ArcoColors.PrimaryLight else ArcoColors.CardBg,
-                onClick = onToggleSelect
-            ) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = selected,
-                        onCheckedChange = { onToggleSelect() },
-                        colors = CheckboxDefaults.colors(checkedColor = ArcoColors.Primary, uncheckedColor = ArcoColors.TextMuted)
-                    )
-                    Spacer(Modifier.width(6.dp))
+    val badgeBg = when (summary.state) {
+        "practice" -> ArcoColors.PrimaryLight
+        "review" -> ArcoColors.ReviewLight
+        "passed" -> ArcoColors.SuccessLight
+        else -> ArcoColors.FillSubtle
+    }
+    val cardShape = RoundedCornerShape(18.dp)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = if (selectable) onToggleSelect else onClick),
+        shape = cardShape,
+        color = if (selectable && selected) ArcoColors.PrimaryLight else ArcoColors.CardBg,
+        border = BorderStroke(
+            if (selectable && selected) 1.5.dp else 0.75.dp,
+            if (selectable && selected) ArcoColors.Primary else ArcoColors.Border.copy(alpha = 0.75f)
+        ),
+        shadowElevation = 2.dp,
+        tonalElevation = 0.dp
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // 左侧状态色条：内嵌于卡片左内缘
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 16.dp)
+                    .width(4.dp)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                    .background(stripe)
+            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 14.dp,
+                            bottom = if (selectable) 14.dp else 11.dp
+                        ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (selectable) {
+                        // 选择模式：左边是复选框，点卡片任意位置切换选中；不显示归档 / 删除 / 继续，避免误触
+                        Checkbox(
+                            checked = selected,
+                            onCheckedChange = { onToggleSelect() },
+                            colors = CheckboxDefaults.colors(checkedColor = ArcoColors.Primary, uncheckedColor = ArcoColors.TextMuted)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    // 标题和右侧状态各占一列，中间留 14dp，长标题省略也不会贴到状态徽章上
                     Column(modifier = Modifier.weight(1f).padding(end = 14.dp)) {
                         Text(
                             article.title,
                             fontFamily = ReadingFontFamily,
-                            fontSize = 20.sp,
-                            lineHeight = 27.sp,
+                            fontSize = 18.sp,
+                            lineHeight = 25.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = ArcoColors.TextPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(3.dp))
                         Text(
                             "${HomeAgenda.langLabel(article.lang)} · ${ArticleFilter.tagOf(article)}",
                             fontSize = 13.sp,
@@ -838,97 +954,103 @@ private fun ArticleRow(
                         )
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(summary.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = rightColor, maxLines = 1)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(badgeBg)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(summary.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = rightColor, maxLines = 1)
+                        }
                         if (summary.caption.isNotEmpty()) {
+                            Spacer(Modifier.height(3.dp))
                             Text(summary.caption, fontSize = 12.sp, color = ArcoColors.TextMuted, maxLines = 1)
                         }
                     }
                 }
-            }
-        } else {
-            ArcoCard(modifier = Modifier.padding(start = 5.dp), onClick = onClick) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    // 标题和右侧状态各占一列，中间留 14dp，长标题省略也不会贴到状态文字上
-                    Column(modifier = Modifier.weight(1f).padding(end = 14.dp)) {
-                        Text(
-                            article.title,
-                            fontFamily = ReadingFontFamily,
-                            fontSize = 20.sp,
-                            lineHeight = 27.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ArcoColors.TextPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "${HomeAgenda.langLabel(article.lang)} · ${ArticleFilter.tagOf(article)}",
-                            fontSize = 13.sp,
-                            color = ArcoColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(summary.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = rightColor, maxLines = 1)
-                        if (summary.caption.isNotEmpty()) {
-                            Text(summary.caption, fontSize = 12.sp, color = ArcoColors.TextMuted, maxLines = 1)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
-                        SmallAction(if (article.archived) "恢复" else "归档", ArcoColors.TextSecondary, onArchive)
-                        SmallAction("删除", ArcoColors.Danger, onDelete)
-                    }
-                    Text(
-                        if (summary.state == "passed" || summary.state == "archived") "打开 →" else "继续 →",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ArcoColors.Primary,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp)
+                if (!selectable) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        thickness = 0.75.dp,
+                        color = ArcoColors.Border.copy(alpha = 0.6f)
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .clickable(onClick = onArchive)
+                                .padding(start = 16.dp, end = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (article.archived) "恢复" else "归档",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = ArcoColors.TextSecondary
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .clickable(onClick = onDelete)
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "删除",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = ArcoColors.Danger
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .clickable(onClick = onClick)
+                                .padding(start = 12.dp, end = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (summary.state == "passed" || summary.state == "archived") "打开 →" else "继续 →",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ArcoColors.Primary
+                            )
+                        }
+                    }
                 }
             }
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .width(5.dp)
-                .height(56.dp)
-                .clip(RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp))
-                .background(stripe)
-        )
     }
-}
-
-/** 触控区域高度不小于 44dp 的小文字按钮 */
-@Composable
-private fun SmallAction(label: String, color: Color, onClick: () -> Unit) {
-    Text(
-        label,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
-        color = color,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 14.dp)
-    )
 }
 
 @Composable
 private fun HomeChip(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(99.dp))
-            .background(if (selected) ArcoColors.Primary else ArcoColors.CardBg)
-            .border(1.dp, if (selected) ArcoColors.Primary else ArcoColors.Border, RoundedCornerShape(99.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Text(text, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = if (selected) Color.White else ArcoColors.TextSecondary)
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(99.dp))
+                .background(if (selected) ArcoColors.Primary else ArcoColors.CardBg)
+                .border(0.75.dp, if (selected) ArcoColors.Primary else ArcoColors.Border, RoundedCornerShape(99.dp))
+                .padding(horizontal = 13.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) Color.White else ArcoColors.TextSecondary
+            )
+        }
     }
 }
 

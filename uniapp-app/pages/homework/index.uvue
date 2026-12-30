@@ -257,6 +257,9 @@ function confirmDeleteHomework(hw: HomeworkRecord): void {
 .card {
   background-color: #FFFDF8;
   border-radius: 18px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EDE3D4;
   padding-left: 16px;
   padding-right: 16px;
   padding-top: 16px;
@@ -272,6 +275,9 @@ function confirmDeleteHomework(hw: HomeworkRecord): void {
 .seg-bar {
   flex-direction: row;
   background-color: #F8F2E8;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EADFCF;
   border-radius: 12px;
   padding-top: 3px;
   padding-bottom: 3px;
@@ -310,8 +316,11 @@ function confirmDeleteHomework(hw: HomeworkRecord): void {
   align-items: center;
 }
 .chip {
-  background-color: #F8F2E8;
-  border-radius: 10px;
+  background-color: #FFFDF8;
+  border-radius: 99px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EADFCF;
   padding-left: 12px;
   padding-right: 12px;
   padding-top: 8px;
@@ -321,15 +330,16 @@ function confirmDeleteHomework(hw: HomeworkRecord): void {
   justify-content: center;
 }
 .chip-active {
-  background-color: #FCE7D8;
+  background-color: #E2551B;
+  border-color: #E2551B;
 }
 .chip-text {
-  font-size: 14px;
+  font-size: 13px;
   color: #6E645B;
   line-height: 1.3;
 }
 .chip-text-active {
-  color: #C9480F;
+  color: #FFFFFF;
   font-weight: 600;
 }
 .action-row {
@@ -341,12 +351,12 @@ function confirmDeleteHomework(hw: HomeworkRecord): void {
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  border-radius: 12px;
+  border-radius: 14px;
   padding-top: 12px;
   padding-bottom: 12px;
   padding-left: 10px;
   padding-right: 10px;
-  min-height: 48px;
+  min-height: 46px;
   margin-right: 10px;
 }
 .btn-half-last {
@@ -357,6 +367,9 @@ function confirmDeleteHomework(hw: HomeworkRecord): void {
 }
 .btn-soft {
   background-color: #FCE7D8;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #F5C4A8;
 }
 .btn-primary-text {
   font-size: 14px;
@@ -395,6 +408,9 @@ function confirmDeleteHomework(hw: HomeworkRecord): void {
 .empty-card {
   background-color: #FFFDF8;
   border-radius: 18px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EDE3D4;
   padding-left: 16px;
   padding-right: 16px;
   padding-top: 24px;
@@ -417,6 +433,9 @@ function confirmDeleteHomework(hw: HomeworkRecord): void {
 .hw-card {
   background-color: #FFFDF8;
   border-radius: 18px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EDE3D4;
   padding-left: 16px;
   padding-right: 16px;
   padding-top: 14px;

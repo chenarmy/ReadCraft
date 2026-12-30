@@ -2,7 +2,9 @@
   <view class="seg">
     <view class="seg-row">
       <view class="seg-arrow" @click="prev">
-        <ArcoIcon name="back" :tone="current > 1 ? 'ink' : 'muted'" :size="20" />
+        <view class="seg-arrow-box">
+          <ArcoIcon name="back" :tone="current > 1 ? 'ink' : 'muted'" :size="18" />
+        </view>
       </view>
       <scroll-view v-if="showDots" class="seg-dots" direction="horizontal" :show-scrollbar="false">
         <view class="seg-dots-row">
@@ -20,7 +22,9 @@
         <text class="seg-label">第 {{ current }} / {{ total }} 段</text>
       </view>
       <view class="seg-arrow" @click="next">
-        <ArcoIcon name="chevron-right" :tone="current < total ? 'ink' : 'muted'" :size="20" />
+        <view class="seg-arrow-box">
+          <ArcoIcon name="chevron-right" :tone="current < total ? 'ink' : 'muted'" :size="18" />
+        </view>
       </view>
     </view>
     <text v-if="showDots" class="seg-caption">第 {{ current }} / {{ total }} 段</text>
@@ -88,6 +92,17 @@ function next(): void {
 .seg-arrow {
   width: 44px;
   height: 44px;
+  align-items: center;
+  justify-content: center;
+}
+.seg-arrow-box {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background-color: #FFFDF8;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #EADFCF;
   align-items: center;
   justify-content: center;
 }

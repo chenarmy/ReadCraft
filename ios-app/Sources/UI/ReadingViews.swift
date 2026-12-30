@@ -116,9 +116,12 @@ struct ReadingHomeView: View {
                         onPick: { addRequest = AddArticleRequest(openLibrary: true) }
                     )
 
-                    sectionHeader(activeCount: activeCount)
-                    filterChips(counts)
-                    filterSummary(summary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        sectionHeader(activeCount: activeCount)
+                        filterChips(counts)
+                        filterSummary(summary)
+                    }
+                    .padding(.top, 4)
 
                     if paged.list.isEmpty {
                         emptyState(hasAnyArticle: !articles.isEmpty, hasActiveFilter: activeCount > 0)
@@ -143,7 +146,7 @@ struct ReadingHomeView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.top, 4)
                 .padding(.bottom, 24)
             }
             .background(Arco.pageBg.ignoresSafeArea())
@@ -165,8 +168,17 @@ struct ReadingHomeView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button(action: { showSettings = true }) {
                         Image(systemName: "gearshape")
-                            .font(.system(size: 18, weight: .medium))
+                            .font(.system(size: 16, weight: .medium))
                             .foregroundColor(Arco.textSecondary)
+                            .frame(width: 34, height: 34)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Arco.cardBg)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(Arco.border.opacity(0.75), lineWidth: 0.75)
+                            )
                             .frame(width: Arco.minTapSize, height: Arco.minTapSize)
                             .contentShape(Rectangle())
                     }
@@ -248,7 +260,7 @@ struct ReadingHomeView: View {
     private func sectionHeader(activeCount: Int) -> some View {
         HStack(spacing: 12) {
             Text("我的篇目")
-                .font(.system(size: 18, weight: .bold))
+                .font(.system(size: 17, weight: .bold))
                 .foregroundColor(Arco.textPrimary)
                 .lineLimit(1)
             Spacer()
@@ -263,25 +275,33 @@ struct ReadingHomeView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                // 三个图标排成一排：筛选 → 批量 → 添加。每个可点区域 44pt×44pt，之间留 4pt
-                HStack(spacing: 4) {
+                // 三个图标排成一排：筛选 → 批量 → 添加。每个可点区域 44pt×44pt，之间留 2pt
+                HStack(spacing: 2) {
                     filterButton(activeCount: activeCount)
                     headerIconButton(systemName: "checkmark.square", label: "批量") { enterSelectionMode() }
                     headerIconButton(systemName: "plus.circle", label: "添加") { addRequest = AddArticleRequest(openLibrary: false) }
                 }
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.top, 8)
+        .padding(.horizontal, 2)
     }
 
-    /// 标题行的「批量」「添加」图标按钮：主色图标，字号和筛选图标（filterButton）一致；
-    /// 可点区域 44pt×44pt。必须写 accessibilityLabel——不写的话系统会按符号名读成「已选择」「添加」之类的默认值
+    /// 标题行的「批量」「添加」图标按钮：主色图标放进 36×36 轻卡片底板，外层可点区域保持 44pt×44pt。
+    /// 必须写 accessibilityLabel——不写的话系统会按符号名读成「已选择」「添加」之类的默认值
     private func headerIconButton(systemName: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 22, weight: .medium))
+                .font(.system(size: 19, weight: .medium))
                 .foregroundColor(Arco.primary)
+                .frame(width: 36, height: 36)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Arco.cardBg)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(Arco.border.opacity(0.75), lineWidth: 0.75)
+                )
                 .frame(width: Arco.minTapSize, height: Arco.minTapSize)
                 .contentShape(Rectangle())
         }
@@ -289,43 +309,69 @@ struct ReadingHomeView: View {
         .accessibilityLabel(label)
     }
 
-    /// 筛选入口（4.1）：没有条件生效时是次要文字色；有条件生效时是主色，
+    /// 筛选入口（4.1）：没有条件生效时是次要文字色；有条件生效时是主色并换浅橙底板，
     /// 右上角一个小圆标写着生效条件的个数（不含状态）
     private func filterButton(activeCount: Int) -> some View {
         let hasFilters = activeCount > 0
         return Button(action: { showFilterSheet = true }) {
-            Image(systemName: "line.3.horizontal.decrease.circle")
-                .font(.system(size: 22, weight: .medium))
-                .foregroundColor(hasFilters ? Arco.primary : Arco.textSecondary)
-                .overlay(alignment: .topTrailing) {
-                    if hasFilters {
-                        Text("\(activeCount)")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 4)
-                            .frame(minWidth: 16, minHeight: 16)
-                            .background(Capsule().fill(Arco.primary))
-                            // 小圆标和图标同色，描一圈页面底色把它们分开
-                            .overlay(Capsule().stroke(Arco.pageBg, lineWidth: 1.5))
-                            .offset(x: 7, y: -7)
-                    }
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundColor(hasFilters ? Arco.primary : Arco.textSecondary)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(hasFilters ? Arco.primaryLight : Arco.cardBg)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(hasFilters ? Arco.primaryBorder : Arco.border.opacity(0.75), lineWidth: 0.75)
+                    )
+                    .frame(width: Arco.minTapSize, height: Arco.minTapSize)
+                if hasFilters {
+                    Text("\(activeCount)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 16, minHeight: 16)
+                        .background(Capsule().fill(Arco.primary))
+                        // 小圆标和图标同色，描一圈页面底色把它们分开
+                        .overlay(Capsule().stroke(Arco.pageBg, lineWidth: 1.5))
+                        .padding(.top, 2)
+                        .padding(.trailing, 2)
                 }
-                .frame(width: Arco.minTapSize, height: Arco.minTapSize)
-                .contentShape(Rectangle())
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(hasFilters ? "筛选，\(activeCount) 个条件生效" : "筛选")
     }
 
-    /// 状态筛选：标签放在横向滚动容器里，数量再长也不会挤压两边的元素
+    /// 状态筛选：外层保留 44pt 触控高度，视觉胶囊紧凑轻盈，放在横向滚动容器里
     private func filterChips(_ counts: [String: Int]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(Self.filters, id: \.key) { f in
-                    RcChip(text: "\(f.label) \(counts[f.key] ?? 0)", selected: activeFilter == f.key) {
+                    let selected = activeFilter == f.key
+                    Button(action: {
                         activeFilter = f.key
                         applyFilterChange()
+                    }) {
+                        Text("\(f.label) \(counts[f.key] ?? 0)")
+                            .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                            .foregroundColor(selected ? .white : Arco.textSecondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                            .background(selected ? Arco.primary : Arco.cardBg, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(selected ? Arco.primary : Arco.border, lineWidth: 0.75)
+                            )
+                            .frame(minHeight: Arco.minTapSize)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -368,6 +414,7 @@ struct ReadingHomeView: View {
             .padding(.vertical, 2)
             .frame(maxWidth: .infinity)
             .background(Arco.primaryLight, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Arco.primaryBorder, lineWidth: 0.75))
         }
     }
 
@@ -876,22 +923,25 @@ private struct TodayTaskCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center) {
                 Text("今日任务")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color.white.opacity(0.95))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Color.white.opacity(0.90))
                 Spacer()
                 // 没有任务时不显示「0 / 0」
                 if !tasks.isEmpty {
                     Text("\(doneCount) / \(tasks.count)")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundColor(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.white.opacity(0.22)))
                 }
             }
             .padding(.bottom, 8)
 
             Text(title)
-                .font(Arco.paperFont(26).weight(.bold))
+                .font(Arco.paperFont(23).weight(.bold))
                 .foregroundColor(.white)
                 .lineLimit(2)
                 .truncationMode(.tail)
@@ -901,13 +951,13 @@ private struct TodayTaskCard: View {
 
             if !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(.system(size: 15))
-                    .lineSpacing(5)
-                    .foregroundColor(Color.white.opacity(0.92))
+                    .font(.system(size: 14))
+                    .lineSpacing(4)
+                    .foregroundColor(Color.white.opacity(0.88))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6)
+                    .padding(.top, 4)
             }
 
             if !tasks.isEmpty {
@@ -916,12 +966,12 @@ private struct TodayTaskCard: View {
                     let ordered = tasks.filter { $0.doneToday } + tasks.filter { !$0.doneToday }
                     ForEach(Array(ordered.prefix(HomeAgenda.maxTasksShown).enumerated()), id: \.offset) { _, task in
                         Capsule()
-                            .fill(Color.white.opacity(task.doneToday ? 1 : 0.35))
-                            .frame(height: 8)
+                            .fill(Color.white.opacity(task.doneToday ? 1 : 0.32))
+                            .frame(height: 5)
                             .frame(maxWidth: .infinity)
                     }
                 }
-                .padding(.top, 14)
+                .padding(.top, 12)
                 .accessibilityHidden(true)
             }
 
@@ -929,18 +979,34 @@ private struct TodayTaskCard: View {
             Button(action: tasks.isEmpty ? onPick : onStart) {
                 Text(tasks.isEmpty ? "去挑一篇" : (focus == nil ? "再读一遍" : "开始背诵"))
             }
-            .buttonStyle(RcPrimaryButtonStyle(color: .white, textColor: Arco.primary))
-            .padding(.top, 18)
+            .buttonStyle(RcPrimaryButtonStyle(color: .white, textColor: Arco.primary, minHeight: 46, cornerRadius: 14, fontSize: 16))
+            .padding(.top, 14)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 18)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Arco.todayGradient, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .shadow(color: Arco.primary.opacity(0.25), radius: 12, x: 0, y: 6)
+        .background {
+            ZStack(alignment: .topTrailing) {
+                Arco.todayGradient
+                // 右上角柔光圆环装饰：位于底层并被卡片圆角裁切，不干扰文字阅读
+                Circle()
+                    .fill(Color.white.opacity(0.13))
+                    .frame(width: 148, height: 148)
+                    .offset(x: 42, y: -48)
+                    .accessibilityHidden(true)
+                Circle()
+                    .fill(Color.white.opacity(0.10))
+                    .frame(width: 84, height: 84)
+                    .offset(x: -18, y: -26)
+                    .accessibilityHidden(true)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: Arco.primary.opacity(0.22), radius: 14, x: 0, y: 6)
     }
 }
 
-/// 「我的篇目」的一条：标题与副标题占满剩余宽度，状态靠右，底部是归档 / 删除 / 继续。
+/// 「我的篇目」的一条：左侧色条内嵌卡片左内缘，状态升级为浅色徽章，底栏带极淡分隔线并与上方左右对齐。
 /// 批量选择模式下左侧显示复选框，点卡片任意位置切换选中，不再显示卡片上的操作。
 private struct ArticleRow: View {
     let article: ArticleItem
@@ -960,10 +1026,28 @@ private struct ArticleRow: View {
         }
     }
 
+    private var stateBg: Color {
+        switch summary.state {
+        case "practice": return Arco.primaryLight
+        case "review": return Arco.reviewLight
+        case "passed": return Arco.successLight
+        default: return Arco.fillSubtle
+        }
+    }
+
+    private var stripeColor: Color {
+        switch summary.state {
+        case "practice": return Arco.primary
+        case "review": return Arco.review
+        case "passed": return Arco.success
+        default: return Arco.borderStrong
+        }
+    }
+
     private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(article.title)
-                .font(Arco.paperFont(20).weight(.semibold))
+                .font(Arco.paperFont(18).weight(.semibold))
                 .foregroundColor(Arco.textPrimary)
                 .lineLimit(2)
                 .truncationMode(.tail)
@@ -978,14 +1062,17 @@ private struct ArticleRow: View {
     }
 
     private var summaryBlock: some View {
-        VStack(alignment: .trailing, spacing: 2) {
+        VStack(alignment: .trailing, spacing: 3) {
             Text(summary.primary)
-                .font(.system(size: 16, weight: .bold))
+                .font(.system(size: 12, weight: .bold))
                 .foregroundColor(stateColor)
                 .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(stateBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             if !summary.caption.isEmpty {
                 Text(summary.caption)
-                    .font(.system(size: 13))
+                    .font(.system(size: 12))
                     .foregroundColor(Arco.textMuted)
                     .lineLimit(1)
             }
@@ -993,11 +1080,35 @@ private struct ArticleRow: View {
         .layoutPriority(1)
     }
 
+    private func cardSurface<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topLeading) {
+                // 左侧状态色条：右圆角内嵌于卡片左内缘（offset -2 后被卡片圆角裁切，兼容低版本 iOS）
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(stripeColor)
+                    .frame(width: 6, height: 38)
+                    .offset(x: -2)
+                    .padding(.top, 16)
+                    .accessibilityHidden(true)
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(selectionMode && selected ? Arco.primaryLight : Arco.cardBg)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(selectionMode && selected ? Arco.primary : Arco.border.opacity(0.75), lineWidth: selectionMode && selected ? 1.5 : 0.75)
+            )
+            .shadow(color: Arco.shadow, radius: 6, x: 0, y: 2)
+    }
+
     var body: some View {
         if selectionMode {
             Button(action: onToggleSelect) {
-                ArcoCard(borderColor: selected ? Arco.primary : nil) {
-                    HStack(alignment: .center, spacing: 12) {
+                cardSurface {
+                    HStack(alignment: .center, spacing: 10) {
                         Image(systemName: selected ? "checkmark.square.fill" : "square")
                             .font(.system(size: 24, weight: .medium))
                             .foregroundColor(selected ? Arco.primary : Arco.borderStrong)
@@ -1006,35 +1117,69 @@ private struct ArticleRow: View {
                         titleBlock
                         summaryBlock
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
                 }
-                .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(article.title)，\(selected ? "已选中" : "未选中")")
         } else {
-            ArcoCard {
-                VStack(alignment: .leading, spacing: 6) {
+            cardSurface {
+                VStack(alignment: .leading, spacing: 0) {
                     NavigationLink(value: PracticeRoute(articleId: article.id)) {
-                        HStack(alignment: .center, spacing: 16) {
+                        HStack(alignment: .center, spacing: 14) {
                             titleBlock
                             summaryBlock
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 14)
+                        .padding(.bottom, 11)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
+                    Rectangle()
+                        .fill(Arco.border.opacity(0.6))
+                        .frame(height: 0.75)
+                        .padding(.horizontal, 16)
+
                     HStack(spacing: 0) {
-                        RcTextButton(title: article.archived ? "恢复" : "归档", color: Arco.textSecondary, action: onArchive)
-                        RcTextButton(title: "删除", color: Arco.danger, action: onDelete)
+                        Button(action: onArchive) {
+                            Text(article.archived ? "恢复" : "归档")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(Arco.textSecondary)
+                                .lineLimit(1)
+                                .padding(.leading, 16)
+                                .padding(.trailing, 10)
+                                .frame(minHeight: Arco.minTapSize)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button(action: onDelete) {
+                            Text("删除")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(Arco.danger)
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: Arco.minTapSize)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
                         Spacer(minLength: 0)
+
                         NavigationLink(value: PracticeRoute(articleId: article.id)) {
                             HStack(spacing: 4) {
                                 Text(summary.state == "passed" || summary.state == "archived" ? "打开" : "继续")
                                 Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
                             }
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Arco.primary)
-                            .padding(.horizontal, 12)
+                            .padding(.leading, 12)
+                            .padding(.trailing, 16)
                             .frame(minHeight: Arco.minTapSize)
                             .contentShape(Rectangle())
                         }

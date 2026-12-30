@@ -473,7 +473,7 @@ fun ArticleCaptureScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White)
+                .background(ArcoColors.CardBg)
                 .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -483,7 +483,7 @@ fun ArticleCaptureScreen(
             }
             Text(
                 if (appendToArticle != null) "追加一段" else "添加篇目",
-                fontSize = 16.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 color = ArcoColors.TextPrimary,
                 maxLines = 1,
@@ -497,7 +497,7 @@ fun ArticleCaptureScreen(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 24.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (appendToArticle != null) {
