@@ -2,7 +2,7 @@ import XCTest
 @testable import ReadCraft
 
 /**
- * 「我的篇目」筛选弹窗的规则：docs/design/v1.8-interactions.md 第 4 节（4.4）。
+ * 「我的篇目」筛选弹窗的规则：docs/design/v1.8-interactions.md 第 4 节（4.4 倒序前的规则、4.5 倒序、4.6 记住筛选条件和位置）。
  * 夹具和断言与 Android 端的 ArticleFilterTest 一一相同（uni-app x 端也是），最后是 iOS 端补充的边界用例。
  * 夹具里的正文是为测试现写的占位文字，不包含任何教材课文。
  */
@@ -131,6 +131,18 @@ final class ArticleFilterTests: XCTestCase {
         XCTAssertEqual(ids(ArticleFilter.apply(fixture(), ArticleFilterOptions(sort: .recentPracticed))), ["a3", "a2", "a4", "a1"])
     }
 
+    // MARK: 5b. apply：倒序（4.5，与 Android 断言一致）
+
+    func testApplyReverseFlipsTheWholeOrder() {
+        let all = fixture()
+        XCTAssertEqual(ids(ArticleFilter.apply(all, ArticleFilterOptions(reverse: true))), ["a1", "a2", "a3", "a4"])
+        XCTAssertEqual(ids(ArticleFilter.apply(all, ArticleFilterOptions(sort: .title, reverse: true))), ["a4", "a1", "a2", "a3"])
+        XCTAssertEqual(
+            ids(ArticleFilter.apply(all, ArticleFilterOptions(sort: .recentPracticed, reverse: true))),
+            ["a1", "a4", "a2", "a3"]
+        )
+    }
+
     // MARK: 6. apply：各条件是「并且」（与 Android 断言一致）
 
     func testApplyConditionsAreCombinedWithAnd() {
@@ -156,12 +168,13 @@ final class ArticleFilterTests: XCTestCase {
         XCTAssertEqual(ArticleFilter.activeCount(ArticleFilterOptions(onlyWithErrors: true)), 1)
         XCTAssertEqual(ArticleFilter.activeCount(ArticleFilterOptions(onlyPracticed: true)), 1)
         XCTAssertEqual(ArticleFilter.activeCount(ArticleFilterOptions(sort: .title)), 1)
+        XCTAssertEqual(ArticleFilter.activeCount(ArticleFilterOptions(reverse: true)), 1)
         XCTAssertEqual(
             ArticleFilter.activeCount(ArticleFilterOptions(
                 query: "x", tags: ["A"], lang: "EN", sources: ["背诵库"],
-                onlyWithErrors: true, onlyPracticed: true, sort: .title
+                onlyWithErrors: true, onlyPracticed: true, sort: .title, reverse: true
             )),
-            7
+            8
         )
     }
 
@@ -192,6 +205,12 @@ final class ArticleFilterTests: XCTestCase {
             "按最近练过"
         )
         XCTAssertEqual(ArticleFilter.describe(ArticleFilterOptions(sort: .title), tagOrder: tagOrder, sourceOrder: sourceOrder), "按标题")
+        // 倒序跟在排序后面；默认排序时只写「倒序」
+        XCTAssertEqual(ArticleFilter.describe(ArticleFilterOptions(reverse: true), tagOrder: tagOrder, sourceOrder: sourceOrder), "倒序")
+        XCTAssertEqual(
+            ArticleFilter.describe(ArticleFilterOptions(sort: .title, reverse: true), tagOrder: tagOrder, sourceOrder: sourceOrder),
+            "按标题 · 倒序"
+        )
         XCTAssertEqual(
             ArticleFilter.describe(
                 ArticleFilterOptions(query: "风", tags: ["语文·一年级上册"], onlyWithErrors: true, sort: .title),
@@ -223,7 +242,7 @@ final class ArticleFilterTests: XCTestCase {
         let sources = ArticleFilter.sourceCounts(fixture())
         let langs = ArticleFilter.langCounts(fixture())
         let cleaned = ArticleFilter.sanitized(
-            ArticleFilterOptions(tags: ["语文·一年级上册", "不见了"], sources: ["背诵库", "没了"], lang: "MIXED"),
+            ArticleFilterOptions(tags: ["语文·一年级上册", "不见了"], lang: "MIXED", sources: ["背诵库", "没了"]),
             tagCounts: tags, sourceCounts: sources, langCounts: langs
         )
         XCTAssertEqual(cleaned.tags, ["语文·一年级上册"])
@@ -299,9 +318,9 @@ final class ArticleFilterTests: XCTestCase {
         XCTAssertEqual(ids(ArticleFilter.apply(all, ArticleFilterOptions(tags: ["未分类", "英语·基础"]))), ["a4", "a3"])
         // 来源多选是「或」；已解决的错句不算「还有没读准的句子」
         XCTAssertEqual(ids(ArticleFilter.apply(all, ArticleFilterOptions(sources: ["PDF 识别", "DeepSeek OCR"]))), ["a3", "a2"])
-        XCTAssertEqual(ids(ArticleFilter.apply(all, ArticleFilterOptions(onlyWithErrors: true, lang: "EN"))), [])
+        XCTAssertEqual(ids(ArticleFilter.apply(all, ArticleFilterOptions(lang: "EN", onlyWithErrors: true))), [])
         // 「练过的」看的是有没有朗读记录
-        XCTAssertEqual(ids(ArticleFilter.apply(all, ArticleFilterOptions(onlyPracticed: true, sources: [""]))), [])
+        XCTAssertEqual(ids(ArticleFilter.apply(all, ArticleFilterOptions(sources: [""], onlyPracticed: true))), [])
     }
 
     func testApplyIsStableAndUsesCreatedAtAsTieBreaker() {
@@ -404,5 +423,123 @@ final class ArticleFilterTests: XCTestCase {
         )
         // 语言「英文」：只剩已过关的那一篇
         XCTAssertEqual(counts(ArticleFilterOptions(lang: "EN")), ["all": 1, "practice": 0, "review": 0, "passed": 1, "archived": 0])
+    }
+
+    // MARK: 记住筛选条件和位置（4.6，与 Android 断言一致）
+
+    func testHomeListMemoryRestoreIndexAndPageNeeded() {
+        let keys = ["all", "practice", "review", "passed", "archived"]
+        XCTAssertEqual(HomeListMemory.validFilter("review", validKeys: keys), "review")
+        XCTAssertEqual(HomeListMemory.validFilter("bogus", validKeys: keys), "all")
+        XCTAssertEqual(HomeListMemory.validFilter("", validKeys: keys), "all")
+
+        let ids = ["a4", "a3", "a2", "a1"]
+        // 没有记位置：回到最上面
+        XCTAssertNil(HomeListMemory.restoreIndex(HomeListState(), ids: ids))
+        XCTAssertFalse(HomeListMemory.hasPosition(HomeListState()))
+        // 那一篇还在：回到它
+        XCTAssertTrue(HomeListMemory.hasPosition(HomeListState(anchorId: "a2", anchorIndex: 2, anchorOffset: 30)))
+        XCTAssertEqual(HomeListMemory.restoreIndex(HomeListState(anchorId: "a2", anchorIndex: 9), ids: ids), 2)
+        // 不在了：按原来的序号回去，不超过列表长度
+        XCTAssertEqual(HomeListMemory.restoreIndex(HomeListState(anchorId: "gone", anchorIndex: 2), ids: ids), 2)
+        XCTAssertEqual(HomeListMemory.restoreIndex(HomeListState(anchorId: "gone", anchorIndex: 99), ids: ids), 3)
+        // 现在一篇都没有：回到最上面
+        XCTAssertNil(HomeListMemory.restoreIndex(HomeListState(anchorId: "a2", anchorIndex: 2), ids: []))
+
+        XCTAssertEqual(HomeListMemory.pageNeeded(nil, pageSize: 10), 1)
+        XCTAssertEqual(HomeListMemory.pageNeeded(0, pageSize: 10), 1)
+        XCTAssertEqual(HomeListMemory.pageNeeded(9, pageSize: 10), 1)
+        XCTAssertEqual(HomeListMemory.pageNeeded(10, pageSize: 10), 2)
+        XCTAssertEqual(HomeListMemory.pageNeeded(23, pageSize: 10), 3)
+        XCTAssertEqual(HomeListMemory.pageNeeded(23, pageSize: 0), 24)
+    }
+
+    func testHomeListStateJSONRoundTrip() throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let full = HomeListState(
+            options: ArticleFilterOptions(
+                query: "风", tags: ["语文·一年级上册", "未分类"], lang: "ZH", sources: ["背诵库"],
+                onlyWithErrors: true, onlyPracticed: false, sort: .title, reverse: true
+            ),
+            filter: "practice", anchorId: "a2", anchorIndex: 2, anchorOffset: 30
+        )
+        XCTAssertEqual(try decoder.decode(HomeListState.self, from: encoder.encode(full)), full)
+        // 默认值的那一份也能来回
+        XCTAssertEqual(try decoder.decode(HomeListState.self, from: encoder.encode(HomeListState())), HomeListState())
+        // 少了字段（旧版本存的）也能读出来
+        XCTAssertEqual(try decoder.decode(HomeListState.self, from: Data("{\"filter\":\"review\"}".utf8)), HomeListState(filter: "review"))
+    }
+
+    // MARK: iOS 端补充的边界用例（倒序、存档）
+
+    func testSortRawValuesMatchAndroid() {
+        // 原值写进 UserDefaults 的 JSON，和 Android 端的名字相同
+        XCTAssertEqual(ArticleSort.default.rawValue, "DEFAULT")
+        XCTAssertEqual(ArticleSort.recentPracticed.rawValue, "RECENT_PRACTICED")
+        XCTAssertEqual(ArticleSort.title.rawValue, "TITLE")
+        XCTAssertEqual(ArticleSort(rawValue: "TITLE"), .title)
+        XCTAssertNil(ArticleSort(rawValue: "title"))
+    }
+
+    func testOptionsDecodeOldJSONAndTolerateUnknownSort() throws {
+        // v1.11 存的没有 reverse：按默认值补上，其余条件照留
+        let old = ArticleFilterOptions(
+            query: "风", tags: ["英语·基础"], lang: "EN", sources: ["DeepSeek OCR"], onlyWithErrors: true, sort: .recentPracticed
+        )
+        let oldJSON = "{\"query\":\"风\",\"tags\":[\"英语·基础\"],\"lang\":\"EN\",\"sources\":[\"DeepSeek OCR\"],\"onlyWithErrors\":true,\"onlyPracticed\":false,\"sort\":\"RECENT_PRACTICED\"}"
+        XCTAssertEqual(try JSONDecoder().decode(ArticleFilterOptions.self, from: Data(oldJSON.utf8)), old)
+        // 认不出的排序方式、缺的字段：都按默认值；多出来的字段不影响
+        let odd = try JSONDecoder().decode(
+            ArticleFilterOptions.self,
+            from: Data("{\"query\":\" 风 \",\"sort\":\"BOGUS\",\"reverse\":true,\"extra\":1}".utf8)
+        )
+        XCTAssertEqual(odd, ArticleFilterOptions(query: " 风 ", reverse: true))
+        XCTAssertEqual(try JSONDecoder().decode(ArticleFilterOptions.self, from: Data("{}".utf8)), ArticleFilterOptions())
+        // 存档里格式不对：解码会抛错，由 HomeListMemoryStore 当成默认值（见 HomeListMemoryStoreTests）
+        XCTAssertThrowsError(try JSONDecoder().decode(HomeListState.self, from: Data("{\"filter\":5}".utf8)))
+    }
+
+    func testReverseIsAppliedAfterSortingAndKeptBySanitized() {
+        let tags = ArticleFilter.tagCounts(fixture())
+        let sources = ArticleFilter.sourceCounts(fixture())
+        let langs = ArticleFilter.langCounts(fixture())
+        let options = ArticleFilterOptions(tags: ["语文·一年级上册"], sort: .title, reverse: true)
+        // sanitized 只丢掉文库里没有的选项：倒序、排序照留
+        XCTAssertEqual(ArticleFilter.sanitized(options, tagCounts: tags, sourceCounts: sources, langCounts: langs), options)
+        // 筛完、排完再整个倒过来
+        XCTAssertEqual(ids(ArticleFilter.apply(fixture(), ArticleFilterOptions(tags: ["语文·一年级上册"], sort: .title))), ["a2", "a1"])
+        XCTAssertEqual(ids(ArticleFilter.apply(fixture(), options)), ["a1", "a2"])
+        XCTAssertEqual(ids(ArticleFilter.apply(fixture(), ArticleFilterOptions(query: "静夜", reverse: true))), ["a1"])
+        XCTAssertEqual(ids(ArticleFilter.apply(fixture(), ArticleFilterOptions(query: "没有的", reverse: true))), [])
+        XCTAssertEqual(ArticleFilter.apply([], ArticleFilterOptions(reverse: true)), [])
+        // 倒序就是原来结果的反面
+        let plain = ArticleFilter.apply(fixture(), ArticleFilterOptions())
+        XCTAssertEqual(ArticleFilter.apply(fixture(), ArticleFilterOptions(reverse: true)), Array(plain.reversed()))
+    }
+
+    func testRestoreIndexEdgeCases() {
+        // 只记了序号（anchorId 是空的）：也算有位置，按序号回去
+        XCTAssertTrue(HomeListMemory.hasPosition(HomeListState(anchorId: "", anchorIndex: 3)))
+        XCTAssertFalse(HomeListMemory.hasPosition(HomeListState(anchorId: "  ", anchorIndex: 0)))
+        XCTAssertEqual(HomeListMemory.restoreIndex(HomeListState(anchorIndex: 3), ids: ["a4", "a3", "a2", "a1"]), 3)
+        // 负的序号夹到 0
+        XCTAssertEqual(HomeListMemory.restoreIndex(HomeListState(anchorId: "gone", anchorIndex: -5), ids: ["a4", "a3"]), 0)
+        // 负的序号只要 1 页
+        XCTAssertEqual(HomeListMemory.pageNeeded(-1, pageSize: 10), 1)
+        // 序号落在哪一页就回到哪一页：每页 3 篇时，序号 3（第 4 篇）在第 2 页
+        XCTAssertEqual(
+            HomeListMemory.pageNeeded(
+                HomeListMemory.restoreIndex(HomeListState(anchorId: "a1", anchorIndex: 3), ids: ["a4", "a3", "a2", "a1"]),
+                pageSize: 3
+            ),
+            2
+        )
+        // 状态标签：在表里的原样返回，不在表里的都当成「全部」
+        let keys = ["all", "practice", "review", "passed", "archived"]
+        for key in keys {
+            XCTAssertEqual(HomeListMemory.validFilter(key, validKeys: keys), key)
+        }
+        XCTAssertEqual(HomeListMemory.validFilter("all", validKeys: []), "all")
     }
 }

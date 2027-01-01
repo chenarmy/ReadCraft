@@ -29,21 +29,28 @@ private struct HomeFilter {
 
 /// 「今日」：孩子每天进来的一页。上面是今日任务卡（只给一个主操作），下面是「我的篇目」。
 /// 顶部导航栏不写标题（底部 Tab 已经标明是哪一页），只在右上角放家长中心的齿轮，不再占用底部 Tab。
-/// 篇目多的时候：列表上方只放状态标签；标题行右侧是三个图标——筛选（打开弹窗，按搜索、教材、语言、来源、只看、排序筛）、批量、添加
+/// 篇目多的时候：列表上方只放状态标签；标题行右侧是三个图标——筛选（打开弹窗，按搜索、教材、语言、来源、只看、排序、倒序筛）、批量、添加
 /// （docs/design/v1.8-interactions.md 第 4 节）。
+/// 筛选条件和滚动位置会一直记着（4.6）：切 Tab、进出朗读页、退出 App 再打开都不变，直到自己清除 / 重置。
 struct ReadingHomeView: View {
     @EnvironmentObject var store: LocalStore
+    /// 退到后台时再记一次位置：系统可能随时结束后台中的 App
+    @Environment(\.scenePhase) private var scenePhase
     let aiClient: AiClient
     let appUpdater: AppUpdater
     /// 打开添加篇目页的请求：首次引导结束时也能由外层发起
     @Binding var addRequest: AddArticleRequest?
-    /// 外层每次切回「今日」时加一：把筛选复位到「全部」、条件恢复默认
+    /// 外层每次切回「今日」时加一：让首页退出批量选择模式（筛选条件和位置都保留，不复位）
     let resetToken: Int
+    /// 「我的篇目」记住的筛选条件和位置存在这里（默认是 UserDefaults）
+    private let memoryStore: HomeListMemoryStore
 
-    /// 状态标签：all | practice | review | passed | archived（和弹窗里的「状态」是同一个值）
-    @State private var activeFilter: String = "all"
-    /// 生效中的筛选条件（搜索 / 教材 / 语言 / 来源 / 只看 / 排序）。只在弹窗里点「查看 N 篇」才写回；默认值 = 不限
-    @State private var options: ArticleFilterOptions = ArticleFilterOptions()
+    /// 状态标签：all | practice | review | passed | archived（和弹窗里的「状态」是同一个值）。第一次进来接着用上次留下的
+    @State private var activeFilter: String
+    /// 生效中的筛选条件（搜索 / 教材 / 语言 / 来源 / 只看 / 排序 / 倒序）。只在弹窗里点「查看 N 篇」才写回；默认值 = 不限
+    @State private var options: ArticleFilterOptions
+    /// 回到这一页时要不要先回到上次的位置（冷启动时从存档读出来）；滚过一次或者条件变了就是 nil
+    @State private var pendingRestore: HomeListState?
     @State private var showFilterSheet: Bool = false
     @State private var currentPage: Int = 1
     @State private var deleteTarget: ArticleItem? = nil
@@ -55,6 +62,37 @@ struct ReadingHomeView: View {
     /// 添加篇目页收起后要打开的文章：等 sheet 完全收起再进入朗读页，避免推送被忽略
     @State private var pendingOpenArticleId: String? = nil
     @State private var path: [PracticeRoute] = []
+    /// 条件变了要让列表回到最上面：加一，由列表上的 onChange 执行滚动
+    @State private var scrollToTopToken: Int = 0
+    /// 记住位置要用的东西：每篇在列表里的位置、列表滚出去的距离、0.3 秒的延时。
+    /// 放在引用类型里：滚动时只改它，不触发界面重算
+    @State private var tracker: HomeListScrollTracker = HomeListScrollTracker()
+
+    /// 记住位置用的坐标空间名：listScroll 是列表自己（内容在它里面滚动），listContent 是列表的内容（每篇的位置相对它算）
+    private static let listScrollSpace = "homeListScroll"
+    private static let listContentSpace = "homeListContent"
+    /// 列表内容顶部的标记：条件变了以后「回到最上面」就滚到它
+    private static let listTopId = "homeListTop"
+
+    /// 第一次进来时从 memoryStore 读上次的筛选条件和位置接着用：状态标签不在表里的当成「全部」
+    init(
+        aiClient: AiClient,
+        appUpdater: AppUpdater,
+        addRequest: Binding<AddArticleRequest?>,
+        resetToken: Int,
+        memoryStore: HomeListMemoryStore = HomeListMemoryStore()
+    ) {
+        self.aiClient = aiClient
+        self.appUpdater = appUpdater
+        self._addRequest = addRequest
+        self.resetToken = resetToken
+        self.memoryStore = memoryStore
+        let memory = memoryStore.load()
+        _activeFilter = State(initialValue: HomeListMemory.validFilter(memory.filter, validKeys: Self.filters.map { $0.key }))
+        _options = State(initialValue: memory.options)
+        // 记了位置才需要回到位置；没记（或者一直就在最上面）就留在最上面
+        _pendingRestore = State(initialValue: HomeListMemory.hasPosition(memory) ? memory : nil)
+    }
 
     fileprivate static let filters: [HomeFilter] = [
         HomeFilter(key: "all", label: "全部"),
@@ -100,158 +138,187 @@ struct ReadingHomeView: View {
         // 「全选」按当前筛选下的全部篇目算，不只是已经加载出来的那几篇
         let filteredIds = Set(filtered.map { $0.id })
         let allSelected = !filteredIds.isEmpty && filteredIds.allSatisfy { selectedIds.contains($0) }
+        // 记住位置（4.6）：找回位置要按筛选结果的全部篇目算序号，不只是已经加载出来的那几页
+        let filteredIdList = filtered.map { $0.id }
 
         return NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    TodayTaskCard(
-                        tasks: tasks,
-                        settings: settings,
-                        onStart: {
-                            // 打开标题那一篇；今天的都完成了就打开排在最前的一篇再复习
-                            if let target = tasks.first(where: { !$0.doneToday }) ?? tasks.first {
-                                path.append(PracticeRoute(articleId: target.article.id))
+            ScrollViewReader { proxy in
+                listMemory(
+                    proxy: proxy,
+                    filteredIds: filteredIdList,
+                    pageSize: settings.listPageSize
+                ) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            TodayTaskCard(
+                                tasks: tasks,
+                                settings: settings,
+                                onStart: {
+                                    // 打开标题那一篇；今天的都完成了就打开排在最前的一篇再复习
+                                    if let target = tasks.first(where: { !$0.doneToday }) ?? tasks.first {
+                                        path.append(PracticeRoute(articleId: target.article.id))
+                                    }
+                                },
+                                onPick: { addRequest = AddArticleRequest(openLibrary: true) }
+                            )
+        
+                            VStack(alignment: .leading, spacing: 2) {
+                                sectionHeader(activeCount: activeCount)
+                                filterChips(counts)
+                                filterSummary(summary, effective: effective)
                             }
-                        },
-                        onPick: { addRequest = AddArticleRequest(openLibrary: true) }
-                    )
+                            .padding(.top, 4)
+        
+                            if paged.list.isEmpty {
+                                emptyState(hasAnyArticle: !articles.isEmpty, effective: effective)
+                            } else {
+                                // 带上序号（它在筛选结果里排第几）：记「第一个看得见的篇目」要用
+                                ForEach(Array(paged.list.enumerated()), id: \.element.id) { index, art in
+                                    ArticleRow(
+                                        article: art,
+                                        summary: summaries[art.id] ?? HomeAgenda.summarize(article: art, settings: settings, nowMs: nowMs),
+                                        onArchive: { store.setArticleArchived(art.id, archived: !art.archived) },
+                                        onDelete: { deleteTarget = art },
+                                        selectionMode: isSelecting,
+                                        selected: selectedIds.contains(art.id),
+                                        onToggleSelect: { toggleSelection(art.id) }
+                                    )
+                                    // 报出这一行在列表内容里的位置（记住位置用）
+                                    .background(rowFrameReader(id: art.id, index: index))
+                                }
+                            }
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        sectionHeader(activeCount: activeCount)
-                        filterChips(counts)
-                        filterSummary(summary)
+                            if paged.total > 0 {
+                                LoadMoreFooter(shownCount: paged.list.count, total: paged.total, hasMore: paged.hasMore) {
+                                    currentPage += 1
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                        .padding(.bottom, 24)
+                        // 记住位置（4.6）：每篇的位置都相对这块内容算；这块内容的顶部也是「回到最上面」的滚动目标
+                        .coordinateSpace(name: Self.listContentSpace)
+                        .id(Self.listTopId)
+                        // 报出内容顶部滚到了哪里：变了就是在滚动
+                        .background(scrollOffsetReader)
+                        // 回到上次位置的那几帧先不画，免得先闪一下顶部再跳过去
+                        .opacity(pendingRestore == nil ? 1 : 0)
                     }
-                    .padding(.top, 4)
-
-                    if paged.list.isEmpty {
-                        emptyState(hasAnyArticle: !articles.isEmpty, hasActiveFilter: activeCount > 0)
-                    } else {
-                        ForEach(paged.list) { art in
-                            ArticleRow(
-                                article: art,
-                                summary: summaries[art.id] ?? HomeAgenda.summarize(article: art, settings: settings, nowMs: nowMs),
-                                onArchive: { store.setArticleArchived(art.id, archived: !art.archived) },
-                                onDelete: { deleteTarget = art },
-                                selectionMode: isSelecting,
-                                selected: selectedIds.contains(art.id),
-                                onToggleSelect: { toggleSelection(art.id) }
-                            )
+                    .background(Arco.pageBg.ignoresSafeArea())
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if isSelecting {
+                            batchActionBar(filteredIds: filteredIds, allSelected: allSelected)
                         }
                     }
-
-                    if paged.total > 0 {
-                        LoadMoreFooter(shownCount: paged.list.count, total: paged.total, hasMore: paged.hasMore) {
-                            currentPage += 1
+                    .alert("批量删除", isPresented: $showBatchDeleteConfirm) {
+                        Button("取消", role: .cancel) {}
+                        Button("删除", role: .destructive) { deleteSelectedArticles() }
+                    } message: {
+                        Text("确定删除选中的 \(selectedIds.count) 篇吗？它们的朗读记录和录音会一起删掉，找不回来。")
+                    }
+                    // 顶部不写「今日」：底部 Tab 已经标明是哪一页。inline + 空标题，导航栏只占一行，右上角只留齿轮
+                    .navigationTitle("")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button(action: { showSettings = true }) {
+                                Image(systemName: "gearshape")
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundColor(Arco.textSecondary)
+                                    .frame(width: 34, height: 34)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(Arco.cardBg)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .stroke(Arco.border.opacity(0.75), lineWidth: 0.75)
+                                    )
+                                    .frame(width: Arco.minTapSize, height: Arco.minTapSize)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("家长中心")
                         }
                     }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 24)
-            }
-            .background(Arco.pageBg.ignoresSafeArea())
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if isSelecting {
-                    batchActionBar(filteredIds: filteredIds, allSelected: allSelected)
-                }
-            }
-            .alert("批量删除", isPresented: $showBatchDeleteConfirm) {
-                Button("取消", role: .cancel) {}
-                Button("删除", role: .destructive) { deleteSelectedArticles() }
-            } message: {
-                Text("确定删除选中的 \(selectedIds.count) 篇吗？它们的朗读记录和录音会一起删掉，找不回来。")
-            }
-            // 顶部不写「今日」：底部 Tab 已经标明是哪一页。inline + 空标题，导航栏只占一行，右上角只留齿轮
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(action: { showSettings = true }) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundColor(Arco.textSecondary)
-                            .frame(width: 34, height: 34)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Arco.cardBg)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(Arco.border.opacity(0.75), lineWidth: 0.75)
-                            )
-                            .frame(width: Arco.minTapSize, height: Arco.minTapSize)
-                            .contentShape(Rectangle())
+                    .sheet(item: $addRequest) { req in
+                        ArticleCaptureView(aiClient: aiClient, appendToArticle: nil, openLibrary: req.openLibrary) { id in
+                            pendingOpenArticleId = id
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("家长中心")
-                }
-            }
-            .sheet(item: $addRequest) { req in
-                ArticleCaptureView(aiClient: aiClient, appendToArticle: nil, openLibrary: req.openLibrary) { id in
-                    pendingOpenArticleId = id
-                }
-            }
-            .onChange(of: addRequest) { req in
-                // 添加篇目页收起后，再进入刚保存的文章
-                guard req == nil, let id = pendingOpenArticleId else { return }
-                pendingOpenArticleId = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    path.append(PracticeRoute(articleId: id))
-                }
-            }
-            .onAppear {
-                // 进入首页（冷启动 / 切回今日 Tab）时，「我的篇目」默认停在「全部」，条件全部恢复默认
-                resetFilters()
-            }
-            .onDisappear {
-                // 离开首页（切换底部 Tab 等）时退出选择模式并清空已选
-                exitSelectionMode()
-            }
-            .onChange(of: resetToken) { _ in
-                resetFilters()
-            }
-            .onChange(of: path.count) { count in
-                // 进入其它页面或从朗读页返回首页时退出选择模式并清空已选；返回首页时筛选也全部复位
-                exitSelectionMode()
-                if count == 0 {
-                    resetFilters()
-                }
-            }
-            .navigationDestination(for: PracticeRoute.self) { route in
-                ArticlePracticeView(articleId: route.articleId, aiClient: aiClient, initialPage: route.initialPage, openErrors: route.openErrors)
-            }
-            .sheet(isPresented: $showFilterSheet) {
-                // 筛选弹窗：里面的修改先留在草稿上，点「查看 N 篇」才写回；「取消」或下滑丢弃草稿
-                ArticleFilterSheet(
-                    options: effective,
-                    filter: activeFilter,
-                    articles: articles,
-                    tagCounts: tagCounts,
-                    sourceCounts: sourceCounts,
-                    langCounts: langCounts,
-                    states: summaries.mapValues { $0.state }
-                ) { newOptions, newFilter in
-                    options = newOptions
-                    activeFilter = newFilter
-                    applyFilterChange()
-                }
-            }
-            .sheet(isPresented: $showSettings) {
-                ParentCenterView(aiClient: aiClient, appUpdater: appUpdater)
-            }
-            .alert("删除这篇", isPresented: Binding(
-                get: { deleteTarget != nil },
-                set: { if !$0 { deleteTarget = nil } }
-            )) {
-                Button("取消", role: .cancel) { deleteTarget = nil }
-                Button("删除", role: .destructive) {
-                    if let target = deleteTarget {
-                        store.deleteArticle(target.id)
+                    .onChange(of: addRequest) { req in
+                        // 添加篇目页收起后，再进入刚保存的文章
+                        guard req == nil, let id = pendingOpenArticleId else { return }
+                        pendingOpenArticleId = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            path.append(PracticeRoute(articleId: id))
+                        }
                     }
-                    deleteTarget = nil
+                    .onAppear {
+                        // 进入首页（冷启动 / 切回今日 Tab / 从朗读页返回）时退出批量选择模式；
+                        // 筛选条件和滚动位置一直保留，不复位
+                        exitSelectionMode()
+                    }
+                    .onDisappear {
+                        // 离开首页（切换底部 Tab、进朗读页等）：先记下位置（批量选择模式下不记），再退出选择模式并清空已选
+                        persistCurrentPosition()
+                        exitSelectionMode()
+                    }
+                    .onChange(of: resetToken) { _ in
+                        // 切回「今日」：只退出批量选择模式
+                        exitSelectionMode()
+                    }
+                    .onChange(of: path.count) { _ in
+                        // 进入其它页面或从朗读页返回首页时退出选择模式并清空已选
+                        exitSelectionMode()
+                    }
+                    .onChange(of: scenePhase) { phase in
+                        // 退到后台时再记一次位置：系统可能随时结束后台中的 App
+                        if phase == .background {
+                            persistCurrentPosition()
+                        }
+                    }
+                    .navigationDestination(for: PracticeRoute.self) { route in
+                        ArticlePracticeView(articleId: route.articleId, aiClient: aiClient, initialPage: route.initialPage, openErrors: route.openErrors)
+                    }
+                    .sheet(isPresented: $showFilterSheet) {
+                        // 筛选弹窗：里面的修改先留在草稿上，点「查看 N 篇」才写回；「取消」或下滑丢弃草稿
+                        ArticleFilterSheet(
+                            options: effective,
+                            filter: activeFilter,
+                            articles: articles,
+                            tagCounts: tagCounts,
+                            sourceCounts: sourceCounts,
+                            langCounts: langCounts,
+                            states: summaries.mapValues { $0.state }
+                        ) { newOptions, newFilter in
+                            // 条件没变（只是打开看了看又点「查看」，状态也没换）：留在原来的位置，只把条件写回
+                            let unchanged = newOptions == effective && newFilter == activeFilter
+                            options = newOptions
+                            activeFilter = newFilter
+                            if unchanged { return }
+                            onConditionsChanged()
+                        }
+                    }
+                    .sheet(isPresented: $showSettings) {
+                        ParentCenterView(aiClient: aiClient, appUpdater: appUpdater)
+                    }
+                    .alert("删除这篇", isPresented: Binding(
+                        get: { deleteTarget != nil },
+                        set: { if !$0 { deleteTarget = nil } }
+                    )) {
+                        Button("取消", role: .cancel) { deleteTarget = nil }
+                        Button("删除", role: .destructive) {
+                            if let target = deleteTarget {
+                                store.deleteArticle(target.id)
+                            }
+                            deleteTarget = nil
+                        }
+                    } message: {
+                        Text("确定删除\(RcText.bookTitle(deleteTarget?.title ?? ""))吗？它的朗读记录和录音会一起删掉，找不回来。")
+                    }
                 }
-            } message: {
-                Text("确定删除\(RcText.bookTitle(deleteTarget?.title ?? ""))吗？它的朗读记录和录音会一起删掉，找不回来。")
             }
         }
     }
@@ -354,8 +421,10 @@ struct ReadingHomeView: View {
                 ForEach(Self.filters, id: \.key) { f in
                     let selected = activeFilter == f.key
                     Button(action: {
+                        // 点的就是当前这一类：条件没变，什么都不做，留在原来的位置
+                        guard activeFilter != f.key else { return }
                         activeFilter = f.key
-                        applyFilterChange()
+                        onConditionsChanged()
                     }) {
                         Text("\(f.label) \(counts[f.key] ?? 0)")
                             .font(.system(size: 13, weight: selected ? .semibold : .regular))
@@ -379,7 +448,7 @@ struct ReadingHomeView: View {
 
     /// 筛选摘要（4.3）：有条件生效时显示在状态标签下面——图标 + 条件文字（最多两行）+ 右侧「清除筛选」
     @ViewBuilder
-    private func filterSummary(_ text: String) -> some View {
+    private func filterSummary(_ text: String, effective: ArticleFilterOptions) -> some View {
         if !text.isEmpty {
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: "line.3.horizontal.decrease.circle")
@@ -397,7 +466,7 @@ struct ReadingHomeView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 8)
-                Button(action: { clearFilters() }) {
+                Button(action: { clearFilters(effective: effective) }) {
                     Text("清除筛选")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(Arco.primary)
@@ -474,24 +543,135 @@ struct ReadingHomeView: View {
         selectedIds.removeAll()
     }
 
-    /// 任何一个筛选条件变了（弹窗里点「查看」、清除筛选）：回到第 1 页，退出批量选择模式并清空已选
-    private func applyFilterChange() {
+    /// 条件真的变了（弹窗里点「查看」且条件和之前不一样、点了别的状态标签、清除筛选，4.3 / 4.6）：
+    /// 回到第 1 页和最上面，退出批量选择模式并清空已选，位置从最上面重新记
+    private func onConditionsChanged() {
         if currentPage != 1 { currentPage = 1 }
+        pendingRestore = nil
         if isSelecting || !selectedIds.isEmpty { exitSelectionMode() }
+        scrollToTopToken += 1
+        persistPosition()
     }
 
-    /// 「清除筛选」：所有条件恢复默认（状态标签不变）
-    private func clearFilters() {
+    /// 「清除筛选」：所有条件恢复默认（状态标签不变）。没有生效的条件时什么都不做，位置也不动
+    private func clearFilters(effective: ArticleFilterOptions) {
+        guard ArticleFilter.activeCount(effective) > 0 else { return }
         options = ArticleFilterOptions()
-        applyFilterChange()
+        onConditionsChanged()
     }
 
-    /// 回到首页 / 从朗读页返回时的筛选复位：状态回「全部」，条件恢复默认，回到第 1 页
-    private func resetFilters() {
-        activeFilter = "all"
-        options = ArticleFilterOptions()
-        currentPage = 1
-        exitSelectionMode()
+    // MARK: 记住位置（4.6）
+
+    /// 把现在的筛选条件存下来。给了位置就是「第一个看得见的篇目」；不给就是回到最上面
+    private func persistPosition(anchorId: String = "", anchorIndex: Int = 0, anchorOffset: Int = 0) {
+        memoryStore.save(
+            HomeListState(options: options, filter: activeFilter, anchorId: anchorId, anchorIndex: anchorIndex, anchorOffset: anchorOffset)
+        )
+    }
+
+    /// 记下现在第一个看得见的篇目：它的 id、它在筛选结果里的序号、它上方被滚过去的像素。
+    /// 篇目上方的内容（今日任务卡、状态标签）还露着，就当作在列表顶上，不记位置
+    private func persistCurrentPosition() {
+        // 还没回到上次的位置之前不记，免得把位置冲成最上面；批量选择模式是在挑篇目，不记
+        guard pendingRestore == nil, !isSelecting else { return }
+        let scrolled = tracker.scrolled
+        // 第一个看得见的篇目 = 底边还在可视区顶部以下的第一个。它的顶边也在可视区顶部下方，说明上面的内容还露着
+        guard scrolled > 0,
+              let first = tracker.rows.first(where: { $0.minY + $0.height > scrolled }),
+              first.minY <= scrolled else {
+            persistPosition()
+            return
+        }
+        let offset = max(0, Int((scrolled - first.minY).rounded()))
+        persistPosition(anchorId: first.id, anchorIndex: first.index, anchorOffset: offset)
+    }
+
+    /// 列表滚动停下 0.3 秒后记一次位置：每滚动一下都重新计时
+    private func schedulePositionSave() {
+        tracker.saveWork?.cancel()
+        let work = DispatchWorkItem { persistCurrentPosition() }
+        tracker.saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    /// 回到这一页时回到上次的位置（冷启动）：先把「加载更多」补够，等那一篇加载出来再滚到它的顶部；滚过一次就不再滚。
+    /// 没有记位置、或者现在一篇都没有 → 留在最上面。
+    /// 偏移量带不上：ScrollViewReader 的 scrollTo 只能按篇目定位（iOS 17 的 scrollPosition 也是），所以回到那一篇的顶部
+    private func restorePositionIfNeeded(_ proxy: ScrollViewProxy, filteredIds: [String], pageSize: Int) {
+        guard let saved = pendingRestore else { return }
+        guard let index = HomeListMemory.restoreIndex(saved, ids: filteredIds) else {
+            pendingRestore = nil
+            return
+        }
+        let page = HomeListMemory.pageNeeded(index, pageSize: pageSize)
+        if currentPage < page {
+            // 先把「加载更多」补够；新加载出来的篇目排好位以后会再进来一次
+            currentPage = page
+            return
+        }
+        // 那一篇要已经排进列表（行位置报上来了）才滚得到；还没有就等下一次布局，不在这里滚
+        guard tracker.rows.contains(where: { $0.id == filteredIds[index] }) else { return }
+        // 等这一轮布局完全提交以后再滚；再隔一拍、滚动已经生效了才把列表画出来，所以不会先闪一下顶部
+        DispatchQueue.main.async {
+            proxy.scrollTo(filteredIds[index], anchor: .top)
+            DispatchQueue.main.async { pendingRestore = nil }
+        }
+    }
+
+    /// 记住位置（4.6）要挂在列表上的几个修饰符。单独成一个函数：列表那一串修饰符已经很长，
+    /// 再往上加编译器要花很长时间推类型
+    private func listMemory<Content: View>(
+        proxy: ScrollViewProxy,
+        filteredIds: [String],
+        pageSize: Int,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        content()
+            // 列表自己的坐标空间：内容在它里面的位置变了就是在滚动
+            .coordinateSpace(name: Self.listScrollSpace)
+            .onPreferenceChange(HomeRowFramesKey.self) { rows in
+                tracker.rows = rows.sorted { $0.index < $1.index }
+                // 行的位置变了（「加载更多」补出来的篇目排好位了）：接着回到位置。
+                // 新篇目是往下追加的，内容顶部的位置不变，光靠下面那个回调推进不了
+                restorePositionIfNeeded(proxy, filteredIds: filteredIds, pageSize: pageSize)
+            }
+            .onPreferenceChange(HomeScrollOffsetKey.self) { minY in
+                // 这个值是可选的（还没有上报过就是 nil）
+                if let minY = minY {
+                    tracker.contentMoved(to: minY)
+                }
+                // 一篇都没有时上面那个回调不会触发，这里兜住「留在最上面」
+                restorePositionIfNeeded(proxy, filteredIds: filteredIds, pageSize: pageSize)
+                schedulePositionSave()
+            }
+            .onChange(of: scrollToTopToken) { _ in
+                // 条件变了：回到最上面（第 1 页的条件已经变了，这里只管滚）
+                proxy.scrollTo(Self.listTopId, anchor: .top)
+            }
+            .onAppear {
+                // 兜底：回到位置的那几帧列表是隐藏的，万一流程没走完（一直没收到布局信息），1 秒后也把它画出来
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    if pendingRestore != nil { pendingRestore = nil }
+                }
+            }
+    }
+
+    /// 报出这一行在列表内容里的位置：GeometryReader 铺满这一行，不占地方也不影响布局
+    private func rowFrameReader(id: String, index: Int) -> some View {
+        GeometryReader { geo in
+            let frame = geo.frame(in: .named(Self.listContentSpace))
+            Color.clear.preference(
+                key: HomeRowFramesKey.self,
+                value: [HomeRowFrame(id: id, index: index, minY: frame.minY, height: frame.height)]
+            )
+        }
+    }
+
+    /// 报出列表内容的顶部滚到了哪里（相对列表自己）：每滚动一下都会变
+    private var scrollOffsetReader: some View {
+        GeometryReader { geo in
+            Color.clear.preference(key: HomeScrollOffsetKey.self, value: geo.frame(in: .named(Self.listScrollSpace)).minY)
+        }
     }
 
     private func toggleSelection(_ id: String) {
@@ -522,7 +702,8 @@ struct ReadingHomeView: View {
     /// 空态（4.3）：一篇都没有 →「还没有篇目」；有条件生效却筛不出 →「没有符合筛选条件的篇目」+「清除筛选」；
     /// 否则「这一类暂时没有篇目」
     @ViewBuilder
-    private func emptyState(hasAnyArticle: Bool, hasActiveFilter: Bool) -> some View {
+    private func emptyState(hasAnyArticle: Bool, effective: ArticleFilterOptions) -> some View {
+        let hasActiveFilter = ArticleFilter.activeCount(effective) > 0
         if hasAnyArticle && hasActiveFilter {
             ArcoCard {
                 // 卡片自带 16pt 内边距
@@ -536,7 +717,7 @@ struct ReadingHomeView: View {
                         .foregroundColor(Arco.textMuted)
                         .multilineTextAlignment(.center)
                         .padding(.top, 4)
-                    Button(action: { clearFilters() }) {
+                    Button(action: { clearFilters(effective: effective) }) {
                         Text("清除筛选")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Arco.primary)
@@ -599,7 +780,57 @@ struct ReadingHomeView: View {
     }
 }
 
-/// 「筛选篇目」弹窗（4.2）：从底部弹出，可以下滑或点「取消」关闭。从上到下：搜索、状态、教材、语言、来源、只看、排序，
+/// 列表里的一行（一篇）在列表内容坐标里的位置：找「第一个看得见的篇目」用
+private struct HomeRowFrame: Equatable {
+    let id: String
+    /// 它在筛选结果里的序号（分页是累积的，和列表里的下标一样）
+    let index: Int
+    let minY: CGFloat
+    let height: CGFloat
+}
+
+/// 列表里每一行各报一条自己的位置，合起来就是整张表
+private struct HomeRowFramesKey: PreferenceKey {
+    static let defaultValue: [HomeRowFrame] = []
+    static func reduce(value: inout [HomeRowFrame], nextValue: () -> [HomeRowFrame]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+/// 列表内容的顶部在列表坐标里的位置：变了就是在滚动
+private struct HomeScrollOffsetKey: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+/// 「我的篇目」的滚动记录（记住位置，4.6）：每篇的位置、列表滚出去的距离、「滚动停下 0.3 秒后记一次」的延时。
+/// 做成引用类型是为了滚动时只改它、不触发界面重算（它存在 @State 里，改属性不算状态变化）。
+private final class HomeListScrollTracker {
+    /// 每一行的位置，按序号排好
+    var rows: [HomeRowFrame] = []
+    /// 「滚动停下 0.3 秒后记一次」的那次延时
+    var saveWork: DispatchWorkItem? = nil
+    /// 列表内容的顶部现在在列表坐标里的位置
+    private var contentMinY: CGFloat? = nil
+    /// 第一次布局（这时列表在最上面）时的 contentMinY：两者之差就是列表滚出去的距离
+    private var baseMinY: CGFloat? = nil
+
+    /// 列表从最上面滚出去的距离（还没布局过、或者在列表顶上回弹时 ≤ 0）
+    var scrolled: CGFloat {
+        guard let base = baseMinY, let current = contentMinY else { return 0 }
+        return base - current
+    }
+
+    /// 列表内容的顶部挪到了 minY：滚动、重新布局都会调到这里
+    func contentMoved(to minY: CGFloat) {
+        contentMinY = minY
+        if baseMinY == nil { baseMinY = minY }
+    }
+}
+
+/// 「筛选篇目」弹窗（4.2）：从底部弹出，可以下滑或点「取消」关闭。从上到下：搜索、状态、教材、语言、来源、只看、排序（带倒序开关），
 /// 底部「取消」和「查看 N 篇」。除了搜索都用点选；改动先放在草稿上，点「查看 N 篇」才写回并关闭，
 /// 「重置」把草稿恢复默认（状态回「全部」、搜索清空）但不关闭。
 private struct ArticleFilterSheet: View {
@@ -667,7 +898,7 @@ private struct ArticleFilterSheet: View {
                             section("来源") { sourceChips }
                         }
                         section("只看") { toggles }
-                        section("排序") { sortChips }
+                        section("排序") { sortSection }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 14)
@@ -798,12 +1029,21 @@ private struct ArticleFilterSheet: View {
         }
     }
 
-    /// 排序：单选（默认 / 最近练过 / 标题）
-    private var sortChips: some View {
-        RcFlowLayout(spacing: 8) {
-            ForEach(ArticleSort.allCases, id: \.self) { sort in
-                RcChip(text: sort.label, selected: draftOptions.sort == sort) { draftOptions.sort = sort }
+    /// 排序：单选（默认 / 最近练过 / 标题），下面一个「倒序」开关（4.5）——打开后把当前排序的结果整个倒过来。
+    /// 样式和「只看」里的开关一致；「查看 N 篇」的 N 按带倒序的 apply 实时算
+    private var sortSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            RcFlowLayout(spacing: 8) {
+                ForEach(ArticleSort.allCases, id: \.self) { sort in
+                    RcChip(text: sort.label, selected: draftOptions.sort == sort) { draftOptions.sort = sort }
+                }
             }
+            Toggle(isOn: $draftOptions.reverse) {
+                Text("倒序")
+                    .font(.system(size: 14))
+                    .foregroundColor(Arco.textPrimary)
+            }
+            .tint(Arco.primary)
         }
     }
 

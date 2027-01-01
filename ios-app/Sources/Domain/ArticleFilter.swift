@@ -1,13 +1,14 @@
 import Foundation
 
-/// 「我的篇目」列表的排序方式（筛选弹窗里「排序」一行的三个选项）
-enum ArticleSort: CaseIterable {
+/// 「我的篇目」列表的排序方式（筛选弹窗里「排序」一行的三个选项）。
+/// 原值和 Android 端的 ArticleSort 相同：会写进 UserDefaults 里的 JSON（HomeListState）
+enum ArticleSort: String, CaseIterable, Codable {
     /// 添加时间新的在前
-    case `default`
+    case `default` = "DEFAULT"
     /// 最近练过的在前，没练过的在最后
-    case recentPracticed
+    case recentPracticed = "RECENT_PRACTICED"
     /// 标题升序
-    case title
+    case title = "TITLE"
 
     /// 界面上显示的名字
     var label: String {
@@ -22,7 +23,8 @@ enum ArticleSort: CaseIterable {
 /// 「我的篇目」的筛选条件（不含状态：状态是列表上方那排标签，和弹窗里的「状态」同步）。
 /// 每一项都是默认值 = 不限；apply 时各项之间是「并且」。
 /// 这里只放数据，规则都在 ArticleFilter 里。
-struct ArticleFilterOptions: Equatable {
+/// 可以编解码：条件会连同滚动位置一起存在 UserDefaults 里（HomeListState，v1.12）
+struct ArticleFilterOptions: Equatable, Codable {
     /// 搜索：标题包含就算命中；空 = 不限
     var query: String = ""
     /// 教材（tagOf 的结果）；空 = 全部教材
@@ -36,6 +38,46 @@ struct ArticleFilterOptions: Equatable {
     /// 只看练过的（有朗读记录）
     var onlyPracticed: Bool = false
     var sort: ArticleSort = .default
+    /// 倒序（v1.12）：把当前排序的结果整个倒过来
+    var reverse: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case query, tags, lang, sources, onlyWithErrors, onlyPracticed, sort, reverse
+    }
+
+    init(
+        query: String = "",
+        tags: Set<String> = [],
+        lang: String = "",
+        sources: Set<String> = [],
+        onlyWithErrors: Bool = false,
+        onlyPracticed: Bool = false,
+        sort: ArticleSort = .default,
+        reverse: Bool = false
+    ) {
+        self.query = query
+        self.tags = tags
+        self.lang = lang
+        self.sources = sources
+        self.onlyWithErrors = onlyWithErrors
+        self.onlyPracticed = onlyPracticed
+        self.sort = sort
+        self.reverse = reverse
+    }
+
+    /// 从存下来的 JSON 读：缺的字段（v1.11 存的没有 reverse）、认不出的排序方式都按默认值补上，其余条件照留
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        query = try c.decodeIfPresent(String.self, forKey: .query) ?? ""
+        tags = try c.decodeIfPresent(Set<String>.self, forKey: .tags) ?? []
+        lang = try c.decodeIfPresent(String.self, forKey: .lang) ?? ""
+        sources = try c.decodeIfPresent(Set<String>.self, forKey: .sources) ?? []
+        onlyWithErrors = try c.decodeIfPresent(Bool.self, forKey: .onlyWithErrors) ?? false
+        onlyPracticed = try c.decodeIfPresent(Bool.self, forKey: .onlyPracticed) ?? false
+        let sortRaw = try c.decodeIfPresent(String.self, forKey: .sort)
+        sort = sortRaw.flatMap { ArticleSort(rawValue: $0) } ?? .default
+        reverse = try c.decodeIfPresent(Bool.self, forKey: .reverse) ?? false
+    }
 }
 
 /// 「我的篇目」的筛选（v1.11）：筛选弹窗里的搜索、教材、语言、来源、只看、排序，以及状态筛选的归类。
@@ -162,16 +204,18 @@ enum ArticleFilter {
         return out
     }
 
-    /// 同时满足所有条件（搜索 ∧ 教材 ∧ 语言 ∧ 来源 ∧ 两个开关）的篇目，再按 options.sort 排序。
+    /// 同时满足所有条件（搜索 ∧ 教材 ∧ 语言 ∧ 来源 ∧ 两个开关）的篇目，再按 options.sort 排序；
+    /// 开了倒序（options.reverse）就把排好的结果整个倒过来。
     /// 不受状态筛选影响（状态在界面上另行过滤）。排序是稳定的：都比不出先后时保持原来的顺序。
     ///   DEFAULT          添加时间新的在前（createdAt 降序）
     ///   RECENT_PRACTICED  lastPracticedAt 降序（没练过的在最后），相同再按 createdAt 降序
     ///   TITLE             标题升序，相同再按 createdAt 降序
     static func apply(_ articles: [ArticleItem], _ options: ArticleFilterOptions) -> [ArticleItem] {
-        articles.enumerated()
+        let sorted = articles.enumerated()
             .filter { matches($0.element, options) }
             .sorted { lhs, rhs in isOrderedBefore(lhs, rhs, sort: options.sort) }
             .map { $0.element }
+        return options.reverse ? Array(sorted.reversed()) : sorted
     }
 
     /// 某一篇是否满足所有条件（并且）
@@ -205,7 +249,7 @@ enum ArticleFilter {
         return lhs.offset < rhs.offset
     }
 
-    /// 生效条件的个数（筛选图标上的小圆标，不含状态）：搜索非空、教材、语言、来源、两个开关、排序不是默认，各算 1
+    /// 生效条件的个数（筛选图标上的小圆标，不含状态）：搜索非空、教材、语言、来源、两个开关、排序不是默认、倒序，各算 1
     static func activeCount(_ options: ArticleFilterOptions) -> Int {
         var n = 0
         if !options.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { n += 1 }
@@ -215,6 +259,7 @@ enum ArticleFilter {
         if options.onlyWithErrors { n += 1 }
         if options.onlyPracticed { n += 1 }
         if options.sort != .default { n += 1 }
+        if options.reverse { n += 1 }
         return n
     }
 
@@ -222,7 +267,7 @@ enum ArticleFilter {
 
     /// 筛选摘要的文字：各项用「 · 」连起来；没有条件时是空串。
     /// - 搜索 →「关键词」；教材 → 标签名；语言 → 语言名；来源 → 来源名；开关 →「还有错句」「练过的」；
-    ///   排序 →「按最近练过」「按标题」（默认排序不写）。
+    ///   排序 →「按最近练过」「按标题」（默认排序不写）；倒序 →「倒序」，跟在排序后面（「按标题 · 倒序」）。
     /// - 教材 / 来源最多列 3 个，再多写成「A、B、C 等 5 个」。名字按 tagOrder / sourceOrder（原值）的顺序列，
     ///   不在这两个顺序里的（文库里已经没有的）不写进摘要。
     static func describe(_ options: ArticleFilterOptions, tagOrder: [String], sourceOrder: [String]) -> String {
@@ -241,6 +286,7 @@ enum ArticleFilter {
         if options.onlyWithErrors { parts.append("还有错句") }
         if options.onlyPracticed { parts.append("练过的") }
         if options.sort != .default { parts.append("按\(options.sort.label)") }
+        if options.reverse { parts.append("倒序") }
         return parts.joined(separator: " · ")
     }
 

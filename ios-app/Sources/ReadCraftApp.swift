@@ -90,7 +90,7 @@ struct MainTabView: View {
     @State private var addRequest: AddArticleRequest? = nil
     /// 底部 Tab：每次启动都从「今日」开始，不记住上次停在哪个 Tab
     @State private var selectedTab: Int = 0
-    /// 每次切回「今日」时加一，让首页把「我的篇目」筛选复位到「全部」
+    /// 每次切回「今日」时加一：让首页退出批量选择模式（筛选条件和滚动位置一直保留，v1.12 起不再复位）
     @State private var homeResetToken: Int = 0
 
     private var reviewBadgeCount: Int {
