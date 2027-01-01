@@ -167,6 +167,8 @@ seed_db() {
       -e "s/__NOW_MINUS_50M_MS__/$((now_ms - 3000000))/g" \
       "$1" | adb exec-in run-as "$PKG" sh -c 'cat > files/readcraft_db.json'
   adb shell run-as "$PKG" sh -c "rm -f files/readcraft_db.json.tmp"
+  # 「我的篇目」记住的筛选条件和位置（v1.12）也一起清掉：每一节都从「全部」、最上面开始
+  adb shell run-as "$PKG" sh -c "rm -f shared_prefs/readcraft_ui_state.xml" || true
   log "seeded db from $(basename "$1")"
 }
 
@@ -385,6 +387,8 @@ tap_text "更多" && { tap_text "逐字对照" 1 1; shot 28-result-passed 2; }
 adb shell input keyevent 4
 sleep 2
 tab_today
+# 筛选条件现在会一直保留（v1.12）：上一步为了看《悯农》点的「今日复习」还在，这一节要从「全部」的 6 篇开始
+tap_prefix "全部 "
 shot 20q-today-before-batch 2
 tap_text "批量" 1 2
 shot 20r-today-select-mode 1
