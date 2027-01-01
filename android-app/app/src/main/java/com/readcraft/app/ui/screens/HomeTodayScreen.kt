@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -64,11 +65,16 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +82,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -83,11 +90,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.readcraft.app.data.HomeListMemoryStore
 import com.readcraft.app.data.LocalStoreRepository
 import com.readcraft.app.domain.ArticleFilter
 import com.readcraft.app.domain.ArticleFilterOptions
 import com.readcraft.app.domain.ArticleSort
 import com.readcraft.app.domain.HomeAgenda
+import com.readcraft.app.domain.HomeListMemory
+import com.readcraft.app.domain.HomeListState
 import com.readcraft.app.domain.PaginationEngine
 import com.readcraft.app.model.AppSettings
 import com.readcraft.app.model.ArticleItem
@@ -96,6 +106,9 @@ import com.readcraft.app.ui.components.ArcoCard
 import com.readcraft.app.ui.components.LoadMoreFooter
 import com.readcraft.app.ui.theme.ArcoColors
 import com.readcraft.app.ui.theme.ReadingFontFamily
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
 
 /** 状态筛选的几个标签（列表上方和筛选弹窗里共用同一组） */
 private val STATUS_FILTERS = listOf(
@@ -111,6 +124,7 @@ private val STATUS_FILTERS = listOf(
  * 家长中心（设置）的入口在右上角的齿轮，不再占用底部 Tab。
  * 篇目多的时候：列表上方是状态标签；点「筛选」图标打开弹窗，按搜索、教材、语言、来源、只看、排序筛。
  */
+@OptIn(FlowPreview::class)
 @Composable
 fun ReadingHomeScreen(
     snapshot: LocalDatabaseSnapshot,
@@ -119,12 +133,15 @@ fun ReadingHomeScreen(
     onAddArticle: (openLibrary: Boolean) -> Unit,
     onOpenArticle: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val settings = snapshot.settings
-    var activeFilter by remember { mutableStateOf("all") }
+    // 上次留下的筛选条件和位置：切 Tab、进出朗读页、重启 App 都接着用，直到自己清除或重置
+    val memory = remember { HomeListMemoryStore.load(context) }
+    var activeFilter by remember { mutableStateOf(HomeListMemory.validFilter(memory.filter, STATUS_FILTERS.map { it.first })) }
     // 筛选弹窗里的条件（状态不算在内，它就是上面的 activeFilter）
-    var options by remember { mutableStateOf(ArticleFilterOptions()) }
+    var options by remember { mutableStateOf(memory.options) }
     var showFilterSheet by remember { mutableStateOf(false) }
-    var currentPage by remember { mutableIntStateOf(1) }
     var deleteTarget by remember { mutableStateOf<ArticleItem?>(null) }
     // 批量删除：选择模式、已选的篇目 id、确认框
     var selecting by remember { mutableStateOf(false) }
@@ -157,11 +174,21 @@ fun ReadingHomeScreen(
     val filtered = remember(summaries, activeFilter, scoped) {
         scoped.filter { ArticleFilter.matchesStatus(summaries[it.id]?.state ?: "practice", activeFilter) }
     }
-    val paged = PaginationEngine.paginateList(filtered, currentPage, settings.listPageSize, cumulative = true)
     val activeCount = ArticleFilter.activeCount(effectiveOptions)
     val summaryText = remember(effectiveOptions, tagCounts, sourceCounts) {
         ArticleFilter.describe(effectiveOptions, tagCounts.map { it.tag }, sourceCounts.map { it.value })
     }
+    // 列表上面固定有几项（今日任务卡、标题和状态标签，有条件生效时再加一行筛选摘要）；篇目从它们后面开始
+    val headerCount = 2 + (if (activeCount > 0) 1 else 0)
+
+    // 进到这一页时直接从上次的位置开始（「加载更多」先补够页数），不要先闪一下顶部再跳过去
+    val initialIndex = remember { HomeListMemory.restoreIndex(memory, filtered.map { it.id }) }
+    var currentPage by remember { mutableIntStateOf(HomeListMemory.pageNeeded(initialIndex, settings.listPageSize)) }
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialIndex?.let { headerCount + it } ?: 0,
+        initialFirstVisibleItemScrollOffset = if (initialIndex != null) memory.anchorOffset else 0
+    )
+    val paged = PaginationEngine.paginateList(filtered, currentPage, settings.listPageSize, cumulative = true)
 
     // 选择模式下「全选」按当前筛选下的全部篇目算，不只是已经滚动加载出来的那些
     val allSelected = filtered.isNotEmpty() && filtered.all { it.id in selectedIds }
@@ -175,6 +202,48 @@ fun ReadingHomeScreen(
     fun deleteArticle(article: ArticleItem) {
         repo.deleteArticle(article.id)
         deleteTarget = null
+    }
+
+    /** 把现在的筛选条件和位置存起来；不给位置就是回到最上面 */
+    fun persist(anchorId: String = "", anchorIndex: Int = 0, anchorOffset: Int = 0) {
+        HomeListMemoryStore.save(
+            context,
+            HomeListState(options = options, filter = activeFilter, anchorId = anchorId, anchorIndex = anchorIndex, anchorOffset = anchorOffset)
+        )
+    }
+
+    /** 记下现在第一个看得见的篇目；还在列表顶上就不记位置。批量选择时不记（那不是在找位置） */
+    fun persistCurrentPosition() {
+        if (selecting) return
+        val listIndex = listState.firstVisibleItemIndex - headerCount
+        if (listIndex < 0 || filtered.isEmpty()) {
+            persist()
+            return
+        }
+        persist(filtered.getOrNull(listIndex)?.id.orEmpty(), listIndex, listState.firstVisibleItemScrollOffset)
+    }
+
+    /** 条件变了（弹窗点「查看」、点状态标签、清除筛选）：回到第 1 页和最上面，退出批量选择，按新条件重新记位置 */
+    fun onConditionsChanged() {
+        currentPage = 1
+        if (selecting) exitSelection()
+        scope.launch { listState.scrollToItem(0) }
+        persist()
+    }
+
+    // 滚动监听和「离开页面」这两个效果活得比一次重组长，要让它们调用的是最新一次重组里的那一份
+    // （filtered、headerCount 都会随条件变）
+    val persistPosition by rememberUpdatedState(newValue = { persistCurrentPosition() })
+
+    // 滚动停下 0.3 秒后记一次位置（退到后台之后进程被杀，至少留着这一次）
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .debounce(300)
+            .collect { persistPosition() }
+    }
+    // 离开这一页（切 Tab、进朗读页）时再记一次
+    DisposableEffect(Unit) {
+        onDispose { persistPosition() }
     }
 
     // 选择模式下按返回键：先退出选择模式，不直接离开「今日」
@@ -211,6 +280,7 @@ fun ReadingHomeScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -263,10 +333,10 @@ fun ReadingHomeScreen(
                                 text = "$label ${counts[key] ?: 0}",
                                 selected = activeFilter == key,
                                 onClick = {
-                                    // 换筛选先退出选择模式，已选的不会留到别的筛选里
-                                    if (selecting) exitSelection()
+                                    // 换筛选先退出选择模式，已选的不会留到别的筛选里；点的是当前这一类就不动位置
+                                    if (activeFilter == key) return@HomeChip
                                     activeFilter = key
-                                    currentPage = 1
+                                    onConditionsChanged()
                                 }
                             )
                         }
@@ -306,7 +376,7 @@ fun ReadingHomeScreen(
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
                                     options = ArticleFilterOptions()
-                                    currentPage = 1
+                                    onConditionsChanged()
                                 }
                                 .padding(horizontal = 10.dp, vertical = 12.dp)
                         )
@@ -329,7 +399,7 @@ fun ReadingHomeScreen(
                                     OutlinedButton(
                                         onClick = {
                                             options = ArticleFilterOptions()
-                                            currentPage = 1
+                                            onConditionsChanged()
                                         },
                                         shape = RoundedCornerShape(10.dp)
                                     ) { Text("清除筛选", color = ArcoColors.Primary) }
@@ -457,11 +527,12 @@ fun ReadingHomeScreen(
             initialFilter = activeFilter,
             onCancel = { showFilterSheet = false },
             onApply = { newOptions, newFilter ->
+                val unchanged = newOptions == effectiveOptions && newFilter == activeFilter
                 options = newOptions
                 activeFilter = newFilter
-                currentPage = 1
-                if (selecting) exitSelection()
                 showFilterSheet = false
+                // 条件没变（只是打开看了看又点「查看」）就留在原来的位置
+                if (!unchanged) onConditionsChanged()
             }
         )
     }
@@ -646,10 +717,19 @@ private fun FilterSheet(
                 }
 
                 FilterSection("排序") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        ArticleSort.entries.forEach { sort ->
-                            HomeChip(text = sort.label, selected = draft.sort == sort, onClick = { draft = draft.copy(sort = sort) })
+                    Column {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            ArticleSort.entries.forEach { sort ->
+                                HomeChip(text = sort.label, selected = draft.sort == sort, onClick = { draft = draft.copy(sort = sort) })
+                            }
                         }
+                        Spacer(Modifier.height(4.dp))
+                        // 倒序：把当前排序的结果整个倒过来
+                        FilterSwitchRow(
+                            label = "倒序",
+                            checked = draft.reverse,
+                            onCheckedChange = { draft = draft.copy(reverse = it) }
+                        )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -687,7 +767,15 @@ private fun FilterSection(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun FilterSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+    // 整行都能点（开关本身也可以），行高 44dp 保证好点
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onCheckedChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Text(label, fontSize = 14.sp, color = ArcoColors.TextPrimary, modifier = Modifier.weight(1f))
         Switch(
             checked = checked,

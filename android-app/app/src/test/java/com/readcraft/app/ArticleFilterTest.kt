@@ -3,11 +3,16 @@ package com.readcraft.app
 import com.readcraft.app.domain.ArticleFilter
 import com.readcraft.app.domain.ArticleFilterOptions
 import com.readcraft.app.domain.ArticleSort
+import com.readcraft.app.domain.HomeListMemory
+import com.readcraft.app.domain.HomeListState
 import com.readcraft.app.model.ArticleItem
 import com.readcraft.app.model.PendingReadingError
 import com.readcraft.app.model.ReadingSession
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -111,6 +116,17 @@ class ArticleFilterTest {
     }
 
     @Test
+    fun apply_reverseFlipsTheWholeOrder() {
+        val all = fixture()
+        assertEquals(listOf("a1", "a2", "a3", "a4"), ids(ArticleFilter.apply(all, ArticleFilterOptions(reverse = true))))
+        assertEquals(listOf("a4", "a1", "a2", "a3"), ids(ArticleFilter.apply(all, ArticleFilterOptions(sort = ArticleSort.TITLE, reverse = true))))
+        assertEquals(
+            listOf("a1", "a4", "a2", "a3"),
+            ids(ArticleFilter.apply(all, ArticleFilterOptions(sort = ArticleSort.RECENT_PRACTICED, reverse = true)))
+        )
+    }
+
+    @Test
     fun apply_conditionsAreCombinedWithAnd() {
         val all = fixture()
         assertEquals(listOf("a2", "a1"), ids(ArticleFilter.apply(all, ArticleFilterOptions(tags = setOf("语文·一年级上册")))))
@@ -136,12 +152,13 @@ class ArticleFilterTest {
         assertEquals(1, ArticleFilter.activeCount(ArticleFilterOptions(onlyWithErrors = true)))
         assertEquals(1, ArticleFilter.activeCount(ArticleFilterOptions(onlyPracticed = true)))
         assertEquals(1, ArticleFilter.activeCount(ArticleFilterOptions(sort = ArticleSort.TITLE)))
+        assertEquals(1, ArticleFilter.activeCount(ArticleFilterOptions(reverse = true)))
         assertEquals(
-            7,
+            8,
             ArticleFilter.activeCount(
                 ArticleFilterOptions(
                     query = "x", tags = setOf("A"), lang = "EN", sources = setOf("背诵库"),
-                    onlyWithErrors = true, onlyPracticed = true, sort = ArticleSort.TITLE
+                    onlyWithErrors = true, onlyPracticed = true, sort = ArticleSort.TITLE, reverse = true
                 )
             )
         )
@@ -173,6 +190,11 @@ class ArticleFilterTest {
             ArticleFilter.describe(ArticleFilterOptions(sort = ArticleSort.RECENT_PRACTICED), tagOrder, sourceOrder)
         )
         assertEquals("按标题", ArticleFilter.describe(ArticleFilterOptions(sort = ArticleSort.TITLE), tagOrder, sourceOrder))
+        assertEquals("倒序", ArticleFilter.describe(ArticleFilterOptions(reverse = true), tagOrder, sourceOrder))
+        assertEquals(
+            "按标题 · 倒序",
+            ArticleFilter.describe(ArticleFilterOptions(sort = ArticleSort.TITLE, reverse = true), tagOrder, sourceOrder)
+        )
         assertEquals(
             "「风」 · 语文·一年级上册 · 还有错句 · 按标题",
             ArticleFilter.describe(
@@ -205,5 +227,50 @@ class ArticleFilterTest {
         assertFalse(ArticleFilter.matchesStatus("archived", "all"))
         assertTrue(ArticleFilter.matchesStatus("archived", "archived"))
         assertFalse(ArticleFilter.matchesStatus("review", "passed"))
+    }
+
+    // ---------- 记住筛选条件和位置（4.6） ----------
+
+    @Test
+    fun homeListMemory_restoreIndexAndPageNeeded() {
+        val keys = listOf("all", "practice", "review", "passed", "archived")
+        assertEquals("review", HomeListMemory.validFilter("review", keys))
+        assertEquals("all", HomeListMemory.validFilter("bogus", keys))
+        assertEquals("all", HomeListMemory.validFilter("", keys))
+
+        val ids = listOf("a4", "a3", "a2", "a1")
+        // 没有记位置：回到最上面
+        assertNull(HomeListMemory.restoreIndex(HomeListState(), ids))
+        assertFalse(HomeListMemory.hasPosition(HomeListState()))
+        // 那一篇还在：回到它
+        assertTrue(HomeListMemory.hasPosition(HomeListState(anchorId = "a2", anchorIndex = 2, anchorOffset = 30)))
+        assertEquals(2, HomeListMemory.restoreIndex(HomeListState(anchorId = "a2", anchorIndex = 9), ids))
+        // 不在了：按原来的序号回去，不超过列表长度
+        assertEquals(2, HomeListMemory.restoreIndex(HomeListState(anchorId = "gone", anchorIndex = 2), ids))
+        assertEquals(3, HomeListMemory.restoreIndex(HomeListState(anchorId = "gone", anchorIndex = 99), ids))
+        // 现在一篇都没有：回到最上面
+        assertNull(HomeListMemory.restoreIndex(HomeListState(anchorId = "a2", anchorIndex = 2), emptyList()))
+
+        assertEquals(1, HomeListMemory.pageNeeded(null, 10))
+        assertEquals(1, HomeListMemory.pageNeeded(0, 10))
+        assertEquals(1, HomeListMemory.pageNeeded(9, 10))
+        assertEquals(2, HomeListMemory.pageNeeded(10, 10))
+        assertEquals(3, HomeListMemory.pageNeeded(23, 10))
+        assertEquals(24, HomeListMemory.pageNeeded(23, 0))
+    }
+
+    @Test
+    fun homeListState_jsonRoundTrip() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val state = HomeListState(
+            options = ArticleFilterOptions(query = "风", tags = setOf("语文·一年级上册", "未分类"), lang = "ZH", sources = setOf("背诵库"),
+                onlyWithErrors = true, onlyPracticed = false, sort = ArticleSort.TITLE, reverse = true),
+            filter = "practice", anchorId = "a2", anchorIndex = 2, anchorOffset = 30
+        )
+        assertEquals(state, json.decodeFromString(HomeListState.serializer(), json.encodeToString(state)))
+        // 默认值的那一份也能来回
+        assertEquals(HomeListState(), json.decodeFromString(HomeListState.serializer(), json.encodeToString(HomeListState())))
+        // 少了字段（旧版本存的）也能读出来
+        assertEquals(HomeListState(filter = "review"), json.decodeFromString(HomeListState.serializer(), """{"filter":"review"}"""))
     }
 }

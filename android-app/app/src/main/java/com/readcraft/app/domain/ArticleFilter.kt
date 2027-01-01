@@ -1,8 +1,10 @@
 package com.readcraft.app.domain
 
 import com.readcraft.app.model.ArticleItem
+import kotlinx.serialization.Serializable
 
 /** 列表的排序方式（筛选弹窗里单选） */
+@Serializable
 enum class ArticleSort(val label: String) {
     DEFAULT("默认"),
     RECENT_PRACTICED("最近练过"),
@@ -10,6 +12,7 @@ enum class ArticleSort(val label: String) {
 }
 
 /** 「我的篇目」的筛选条件（状态筛选不在这里，它和列表上方的状态标签是同一个值） */
+@Serializable
 data class ArticleFilterOptions(
     val query: String = "",
     // 教材（篇目的标签）；空 = 全部教材
@@ -20,7 +23,9 @@ data class ArticleFilterOptions(
     val sources: Set<String> = emptySet(),
     val onlyWithErrors: Boolean = false,
     val onlyPracticed: Boolean = false,
-    val sort: ArticleSort = ArticleSort.DEFAULT
+    val sort: ArticleSort = ArticleSort.DEFAULT,
+    // 倒序：把当前排序的结果整个倒过来
+    val reverse: Boolean = false
 )
 
 /**
@@ -94,10 +99,10 @@ object ArticleFilter {
         lang = if (langCounts.any { it.value == options.lang }) options.lang else ""
     )
 
-    /** 同时满足所有条件的篇目（并且），再按排序方式排 */
+    /** 同时满足所有条件的篇目（并且），再按排序方式排；开了倒序就把结果整个倒过来 */
     fun apply(articles: List<ArticleItem>, options: ArticleFilterOptions): List<ArticleItem> {
         val kept = articles.filter { matches(it, options) }
-        return when (options.sort) {
+        val sorted = when (options.sort) {
             ArticleSort.DEFAULT -> kept.sortedByDescending { it.createdAt }
             ArticleSort.RECENT_PRACTICED -> kept.sortedWith(
                 compareByDescending<ArticleItem> { lastPracticedAt(it) }.thenByDescending { it.createdAt }
@@ -106,6 +111,7 @@ object ArticleFilter {
                 compareBy<ArticleItem> { it.title }.thenByDescending { it.createdAt }
             )
         }
+        return if (options.reverse) sorted.reversed() else sorted
     }
 
     private fun matches(article: ArticleItem, options: ArticleFilterOptions): Boolean =
@@ -116,7 +122,7 @@ object ArticleFilter {
             (!options.onlyWithErrors || article.pendingErrors.any { !it.resolved }) &&
             (!options.onlyPracticed || article.sessions.isNotEmpty())
 
-    /** 生效条件的个数（筛选图标上的小圆标）：搜索、教材、语言、来源、两个开关、排序各算 1 */
+    /** 生效条件的个数（筛选图标上的小圆标）：搜索、教材、语言、来源、两个开关、排序、倒序各算 1 */
     fun activeCount(options: ArticleFilterOptions): Int = listOf(
         options.query.isNotBlank(),
         options.tags.isNotEmpty(),
@@ -124,7 +130,8 @@ object ArticleFilter {
         options.sources.isNotEmpty(),
         options.onlyWithErrors,
         options.onlyPracticed,
-        options.sort != ArticleSort.DEFAULT
+        options.sort != ArticleSort.DEFAULT,
+        options.reverse
     ).count { it }
 
     /** 筛选摘要的文字：各条件用「 · 」连起来；没有条件时是空串 */
@@ -140,6 +147,7 @@ object ArticleFilter {
         if (options.onlyWithErrors) parts.add("还有错句")
         if (options.onlyPracticed) parts.add("练过的")
         if (options.sort != ArticleSort.DEFAULT) parts.add("按${options.sort.label}")
+        if (options.reverse) parts.add("倒序")
         return parts.joinToString(" · ")
     }
 

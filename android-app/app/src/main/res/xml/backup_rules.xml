@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ 的云备份 / 换机迁移规则。「我的篇目」记住的筛选条件和滚动位置
+     （readcraft_ui_state.xml）只是本机的界面状态，不进备份、换设备不带走；其余照默认全部备份。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="readcraft_ui_state.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="readcraft_ui_state.xml" />
+    </device-transfer>
+</data-extraction-rules>
