@@ -332,9 +332,33 @@ sleep 2
 shot 20z-today-filter-applied 1
 check "按教材筛选后只剩这一册" "全部 1"
 check "状态数字跟着教材变" "今日复习 1"
+# 筛选条件一直保留（v1.12）：切到「复习本」再切回「今日」，筛选还在
+tab_review
+sleep 1
+tab_today
+sleep 1
+shot 20z2-today-filter-kept 1
+check "切走再切回来筛选条件还在" "全部 1"
 tap_text "清除筛选" 1 2
 shot 210-today-filter-cleared 1
 check "清除筛选后恢复" "全部 6"
+
+# 弹窗「排序」一节下面有「倒序」开关（v1.12）：往下滚到底看得到，打开后点「查看」摘要行写「倒序」；再清掉
+tap_text "筛选" 1 2
+sleep 1
+adb shell input swipe 540 1900 540 800 500
+sleep 1
+shot 20x2-today-filter-sheet-sort 1
+check "筛选弹窗「排序」下面有「倒序」开关" "倒序"
+tap_text "倒序" 1 1
+shot 20x3-today-filter-sheet-reverse 1
+tap_prefix "查看 "
+sleep 2
+shot 20z3-today-filter-reverse 1
+check "倒序生效后摘要行写「倒序」" "倒序"
+tap_text "清除筛选" 1 2
+sleep 1
+check "清除倒序后恢复" "全部 6"
 
 tap_text "《静夜思》·李白" 1 3
 shot 21-practice-pending 2
