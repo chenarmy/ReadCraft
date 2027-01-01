@@ -1006,7 +1006,17 @@ assert.deepEqual(idsOf(AF.applyArticleFilter([dupA, dupB, dupB], opts({ sort: 'T
 assert.deepEqual(idsOf(AF.applyArticleFilter([dupA, dupB], opts())), ['d1', 'd2'], 'Equal createdAt keeps the original order');
 assert.equal(fixture.length, 4, 'applyArticleFilter must not mutate its input');
 
-// 10. activeFilterCount：默认 → 0；query = 'x' → 1；tags 两个 → 1；lang = 'EN' → 1；sources 一个 → 1；onlyWithErrors → 1；onlyPracticed → 1；sort = 'TITLE' → 1；全部设上 → 7
+// 9b. 倒序（规格 4.5；Android apply_reverseFlipsTheWholeOrder）：排好序以后把结果整个倒过来
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ reverse: true }))), ['a1', 'a2', 'a3', 'a4'], 'DEFAULT + reverse: the oldest first');
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ sort: 'TITLE', reverse: true }))), ['a4', 'a1', 'a2', 'a3'], 'TITLE + reverse: titles from the end');
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ sort: 'RECENT_PRACTICED', reverse: true }))), ['a1', 'a4', 'a2', 'a3'], 'RECENT_PRACTICED + reverse: the whole order is flipped');
+// 倒序只是把排好的结果反过来：和条件「并且」照常组合，篇数不变
+assert.deepEqual(idsOf(AF.applyArticleFilter(fixture, opts({ onlyPracticed: true, reverse: true }))), ['a2', 'a3']);
+assert.deepEqual(idsOf(AF.applyArticleFilter([dupA, dupB], opts({ reverse: true }))), ['d2', 'd1'], 'Two equal rows are flipped like any other');
+assert.deepEqual(AF.applyArticleFilter([], opts({ reverse: true })), []);
+assert.equal(fixture.length, 4, 'reverse must not mutate its input');
+
+// 10. activeFilterCount：默认 → 0；query = 'x' → 1；tags 两个 → 1；lang = 'EN' → 1；sources 一个 → 1；onlyWithErrors → 1；onlyPracticed → 1；sort = 'TITLE' → 1；全部设上 → 8
 assert.equal(AF.activeFilterCount(opts()), 0);
 assert.equal(AF.activeFilterCount(opts({ query: 'x' })), 1);
 assert.equal(AF.activeFilterCount(opts({ query: '   ' })), 0, 'A blank query is no condition');
@@ -1016,7 +1026,11 @@ assert.equal(AF.activeFilterCount(opts({ sources: ['背诵库'] })), 1);
 assert.equal(AF.activeFilterCount(opts({ onlyWithErrors: true })), 1);
 assert.equal(AF.activeFilterCount(opts({ onlyPracticed: true })), 1);
 assert.equal(AF.activeFilterCount(opts({ sort: 'TITLE' })), 1);
-assert.equal(AF.activeFilterCount(opts({ query: 'x', tags: ['A'], lang: 'EN', sources: ['背诵库'], onlyWithErrors: true, onlyPracticed: true, sort: 'TITLE' })), 7);
+// 倒序（规格 4.5）单独算一个条件；8 个条件全设上 → 8
+assert.equal(AF.activeFilterCount(opts({ reverse: true })), 1, 'reverse counts as one condition of its own');
+assert.equal(AF.activeFilterCount(opts({ sort: 'DEFAULT', reverse: true })), 1, 'reverse with the default sort is still just 1');
+assert.equal(AF.activeFilterCount(opts({ query: 'x', tags: ['A'], lang: 'EN', sources: ['背诵库'], onlyWithErrors: true, onlyPracticed: true, sort: 'TITLE' })), 7, 'The seven conditions before v1.12 still add up to 7');
+assert.equal(AF.activeFilterCount(opts({ query: 'x', tags: ['A'], lang: 'EN', sources: ['背诵库'], onlyWithErrors: true, onlyPracticed: true, sort: 'TITLE', reverse: true })), 8);
 assert.deepEqual(AF.ARTICLE_SORT_LABELS.map((s) => `${s.value}=${s.label}`), ['DEFAULT=默认', 'RECENT_PRACTICED=最近练过', 'TITLE=标题'], 'Sort labels in sheet order');
 
 // 11. describeFilterOptions（tagOrder / sourceOrder 分别是 tagCounts / sourceCounts 的顺序）
@@ -1044,6 +1058,15 @@ assert.equal(
 );
 // tags 里不在 tagOrder 里的名字不写进摘要
 assert.equal(AF.describeFilterOptions(opts({ tags: ['语文·一年级上册', '不见了'] }), tagOrder, sourceOrder), '语文·一年级上册');
+// 倒序（规格 4.5；Android describe_summaryTextOfActiveConditions）：跟在排序后面；默认排序时只写「倒序」
+assert.equal(AF.describeFilterOptions(opts({ reverse: true }), tagOrder, sourceOrder), '倒序', 'reverse alone');
+assert.equal(AF.describeFilterOptions(opts({ sort: 'TITLE', reverse: true }), tagOrder, sourceOrder), '按标题 · 倒序', 'reverse comes right after the sort');
+assert.equal(AF.describeFilterOptions(opts({ sort: 'RECENT_PRACTICED', reverse: true }), tagOrder, sourceOrder), '按最近练过 · 倒序');
+// 8 个条件都写上时，顺序是：搜索 · 教材 · 语言 · 来源 · 还有错句 · 练过的 · 排序 · 倒序
+assert.equal(
+  AF.describeFilterOptions(opts({ query: '风', tags: ['语文·一年级上册'], lang: 'ZH', sources: ['PDF 识别'], onlyWithErrors: true, onlyPracticed: true, sort: 'RECENT_PRACTICED', reverse: true }), tagOrder, sourceOrder),
+  '「风」 · 语文·一年级上册 · 中文 · PDF 识别 · 还有错句 · 练过的 · 按最近练过 · 倒序'
+);
 
 // 12. sanitizedFilterOptions：tags / sources / lang 里有文库里已不存在的值会被丢掉；lang 变成 '' 时要变回 ''（全部）
 const cleaned = AF.sanitizedFilterOptions(opts({ tags: ['语文·一年级上册', '不见了'], sources: ['背诵库', '没了'], lang: 'MIXED' }), AF.tagCounts(fixture), AF.sourceCounts(fixture), AF.langCounts(fixture));
@@ -1054,7 +1077,9 @@ assert.equal(cleaned.query, '');
 assert.equal(cleaned.onlyWithErrors, false);
 assert.equal(cleaned.sort, 'DEFAULT', 'Everything else is kept as it was');
 const kept = AF.sanitizedFilterOptions(opts({ query: '风', tags: ['未分类'], sources: ['DeepSeek OCR'], lang: 'EN', onlyPracticed: true, sort: 'TITLE' }), AF.tagCounts(fixture), AF.sourceCounts(fixture), AF.langCounts(fixture));
-assert.deepEqual(kept, { query: '风', tags: ['未分类'], lang: 'EN', sources: ['DeepSeek OCR'], onlyWithErrors: false, onlyPracticed: true, sort: 'TITLE' }, 'Values that still exist are kept');
+assert.deepEqual(kept, { query: '风', tags: ['未分类'], lang: 'EN', sources: ['DeepSeek OCR'], onlyWithErrors: false, onlyPracticed: true, sort: 'TITLE', reverse: false }, 'Values that still exist are kept');
+// 倒序开关跟着条件一起保留（v1.12 加的字段）
+assert.equal(AF.sanitizedFilterOptions(opts({ reverse: true }), AF.tagCounts(fixture), AF.sourceCounts(fixture), AF.langCounts(fixture)).reverse, true, 'reverse survives sanitizing');
 assert.equal(AF.sanitizedFilterOptions(opts({ lang: 'ZH' }), AF.tagCounts(fixture), AF.sourceCounts(fixture), AF.langCounts(fixture)).lang, 'ZH');
 // 空的来源也能被选中：'' 在 sourceCounts 里
 assert.deepEqual(AF.sanitizedFilterOptions(opts({ sources: [''] }), AF.tagCounts(fixture), AF.sourceCounts(fixture), AF.langCounts(fixture)).sources, ['']);
@@ -1066,9 +1091,13 @@ assert.equal(AF.sameFilterOptions(opts({ sources: ['A'] }), opts({ sources: ['A'
 assert.equal(AF.sameFilterOptions(opts({ query: 'a' }), opts({ query: 'a ' })), false, 'The query is compared as typed');
 assert.equal(AF.sameFilterOptions(opts({ sort: 'TITLE' }), opts()), false);
 assert.equal(AF.sameFilterOptions(opts({ onlyPracticed: true }), opts({ onlyWithErrors: true })), false);
+assert.equal(AF.sameFilterOptions(opts({ reverse: true }), opts()), false, 'reverse is part of the comparison');
+assert.equal(AF.sameFilterOptions(opts({ reverse: true }), opts({ reverse: true })), true);
+assert.equal(AF.sameFilterOptions(opts({ sort: 'TITLE', reverse: true }), opts({ sort: 'TITLE' })), false);
 assert.notEqual(AF.defaultFilterOptions(), AF.defaultFilterOptions(), 'defaultFilterOptions returns a fresh object every time');
 AF.defaultFilterOptions().tags.push('x');
 assert.deepEqual(AF.defaultFilterOptions().tags, [], 'The tags array of a fresh default is not shared');
+assert.deepEqual(AF.defaultFilterOptions(), { query: '', tags: [], lang: '', sources: [], onlyWithErrors: false, onlyPracticed: false, sort: 'DEFAULT', reverse: false }, 'The default is everything off, default sort, no reverse');
 
 // 13. matchesState：'practice' 属于 'all' 和 'practice'；'archived' 不属于 'all'，属于 'archived'；'review' 不属于 'passed'
 assert.equal(AF.matchesState('practice', 'all'), true);
@@ -1096,8 +1125,8 @@ assert.deepEqual(countStates(AF.applyArticleFilter(stateFix, opts({ onlyWithErro
 assert.deepEqual(countStates(AF.applyArticleFilter(stateFix, opts({ query: '不存在的篇目' }))), [0, 0, 0, 0, 0], 'No search hit: every count is 0');
 console.log('   PASSED articleFilter.uts');
 
-console.log('7) Testing storage.uts (v1.4 settings defaults, old-backup compatibility, library items)...');
-/** UTSJSONObject 的最小替身：让 storage.uts 里的解析逻辑能在 Node 里跑 */
+console.log('6.6) Testing homeListMemory.uts (remembered filter conditions and scroll position — same assertions as Android ArticleFilterTest.homeListMemory_* / homeListState_*)...');
+/** UTSJSONObject 的最小替身：让 storage.uts / homeListMemory.uts 里的 JSON 解析逻辑能在 Node 里跑 */
 class FakeJSONObject {
   constructor(obj) {
     for (const key of Object.keys(obj)) {
@@ -1116,11 +1145,102 @@ class FakeJSONObject {
   getArray(k, d) { const v = this[k]; return Array.isArray(v) ? v : (d === undefined ? null : d); }
   get(k) { return this[k] === undefined ? null : this[k]; }
 }
-const deepJsonParse = text => {
+const utsJsonParse = text => {
   const v = JSON.parse(text);
   if (Array.isArray(v)) return v.map(x => (x !== null && typeof x === 'object' && !Array.isArray(x)) ? new FakeJSONObject(x) : x);
   return v !== null && typeof v === 'object' ? new FakeJSONObject(v) : v;
 };
+const utsJson = { parse: utsJsonParse, stringify: (v, a, b) => JSON.stringify(v, a, b) };
+
+// 「我的篇目」记住的条件和位置（规格 4.6）：纯逻辑，与 Android / iOS 端的 HomeListMemory 同名同义
+const homeMem = loadUtsModule('utils/homeListMemory.uts', {
+  defaultFilterOptions: AF.defaultFilterOptions,
+  ARTICLE_SORT_LABELS: AF.ARTICLE_SORT_LABELS,
+  UTSJSONObject: FakeJSONObject,
+  JSON: utsJson
+});
+const HM = homeMem;
+
+// validFilter：状态标签不在表里的（含空串）当成「全部」
+assert.equal(HM.validFilter('review', STATE_KEYS), 'review');
+assert.equal(HM.validFilter('bogus', STATE_KEYS), 'all');
+assert.equal(HM.validFilter('', STATE_KEYS), 'all');
+assert.equal(HM.validFilter('all', STATE_KEYS), 'all');
+assert.equal(HM.validFilter(' Archived ', STATE_KEYS), 'all', 'Not trimmed or case-folded: an exact match only');
+
+const memIds = ['a4', 'a3', 'a2', 'a1'];
+// 默认值：什么都没记（和规格 4.6 里的 JSON 一模一样）
+const defaultState = HM.defaultHomeListState();
+assert.deepEqual(defaultState, {
+  options: { query: '', tags: [], lang: '', sources: [], onlyWithErrors: false, onlyPracticed: false, sort: 'DEFAULT', reverse: false },
+  filter: 'all', anchorId: '', anchorIndex: 0, anchorOffset: 0
+});
+assert.equal(JSON.stringify(defaultState), '{"options":{"query":"","tags":[],"lang":"","sources":[],"onlyWithErrors":false,"onlyPracticed":false,"sort":"DEFAULT","reverse":false},"filter":"all","anchorId":"","anchorIndex":0,"anchorOffset":0}', 'Same JSON as the spec / the other two platforms');
+assert.notEqual(HM.defaultHomeListState(), HM.defaultHomeListState(), 'defaultHomeListState returns a fresh object every time');
+HM.defaultHomeListState().options.tags.push('x');
+assert.deepEqual(HM.defaultHomeListState().options.tags, [], 'The options of a fresh default are not shared');
+
+// restoreIndex：没有记位置 → 回到最上面
+assert.equal(HM.restoreIndex(HM.defaultHomeListState(), memIds), null);
+assert.equal(HM.hasPosition(HM.defaultHomeListState()), false);
+// 那一篇还在：回到它（id 优先于序号）
+const atA2 = { ...HM.defaultHomeListState(), anchorId: 'a2', anchorIndex: 2, anchorOffset: 30 };
+assert.equal(HM.hasPosition(atA2), true);
+assert.equal(HM.restoreIndex({ ...HM.defaultHomeListState(), anchorId: 'a2', anchorIndex: 9 }, memIds), 2, 'The id wins over the index');
+// 不在了：按原来的序号回去，不超过列表长度（夹到 0...length - 1）
+assert.equal(HM.restoreIndex({ ...HM.defaultHomeListState(), anchorId: 'gone', anchorIndex: 2 }, memIds), 2);
+assert.equal(HM.restoreIndex({ ...HM.defaultHomeListState(), anchorId: 'gone', anchorIndex: 99 }, memIds), 3);
+assert.equal(HM.restoreIndex({ ...HM.defaultHomeListState(), anchorId: 'gone', anchorIndex: 0 }, memIds), 0);
+assert.equal(HM.hasPosition({ ...HM.defaultHomeListState(), anchorId: 'gone', anchorIndex: 0 }), true, 'Any non-blank id counts as a position, even one that is gone');
+assert.equal(HM.hasPosition({ ...HM.defaultHomeListState(), anchorId: '', anchorIndex: 0 }), false, 'Neither an id nor an index: no position');
+assert.equal(HM.hasPosition({ ...HM.defaultHomeListState(), anchorId: '', anchorIndex: 1 }), true, 'An index alone counts as a position');
+assert.equal(HM.restoreIndex({ ...HM.defaultHomeListState(), anchorId: ' ', anchorIndex: 0 }, memIds), null, 'A blank id counts as no id');
+assert.equal(HM.restoreIndex({ ...HM.defaultHomeListState(), anchorIndex: 5 }, ['a1', 'a2']), 1, 'An index past the end is clamped to the last row');
+// 现在一篇都没有：回到最上面
+assert.equal(HM.restoreIndex(atA2, []), null);
+
+// pageNeeded：要回到这个序号，列表得加载到第几页
+assert.equal(HM.pageNeeded(null, 10), 1);
+assert.equal(HM.pageNeeded(0, 10), 1);
+assert.equal(HM.pageNeeded(9, 10), 1);
+assert.equal(HM.pageNeeded(10, 10), 2);
+assert.equal(HM.pageNeeded(23, 10), 3);
+assert.equal(HM.pageNeeded(23, 0), 24);
+assert.equal(HM.pageNeeded(-1, 10), 1, 'A negative index counts as no position');
+
+// parseHomeListState：读不出来 → 默认值
+assert.deepEqual(HM.parseHomeListState('not json'), defaultState);
+assert.deepEqual(HM.parseHomeListState(''), defaultState);
+assert.deepEqual(HM.parseHomeListState('   '), defaultState);
+assert.deepEqual(HM.parseHomeListState(null), defaultState);
+assert.deepEqual(HM.parseHomeListState('[]'), defaultState, 'Not an object → defaults');
+assert.deepEqual(HM.parseHomeListState('42'), defaultState);
+// 缺字段 → 默认值（旧版本存的）
+assert.deepEqual(HM.parseHomeListState('{"filter":"review"}'), { ...defaultState, filter: 'review' }, 'Only the filter was stored: everything else is default');
+assert.deepEqual(HM.parseHomeListState('{"anchorId":"a2","anchorIndex":2}'), { ...defaultState, anchorId: 'a2', anchorIndex: 2 });
+assert.deepEqual(HM.parseHomeListState('{"options":{"query":"风","sort":"TITLE"},"filter":"practice"}'), {
+  ...defaultState,
+  options: { query: '风', tags: [], lang: '', sources: [], onlyWithErrors: false, onlyPracticed: false, sort: 'TITLE', reverse: false },
+  filter: 'practice'
+}, 'Options from before v1.12 (no reverse) decode with reverse = false');
+assert.deepEqual(HM.parseHomeListState('{"options":"junk"}').options, defaultState.options, 'Options that are not an object → default options');
+// 写坏了的值：排序认不出当默认；序号、像素取整且不小于 0；多选里只留字符串
+assert.equal(HM.parseHomeListState('{"options":{"sort":"BOGUS"}}').options.sort, 'DEFAULT');
+assert.equal(HM.parseHomeListState('{"options":{"sort":"RECENT_PRACTICED"}}').options.sort, 'RECENT_PRACTICED');
+assert.deepEqual(HM.parseHomeListState('{"options":{"reverse":true,"onlyPracticed":true,"tags":["A",3,"  "," B "],"sources":["背诵库"],"lang":"EN"},"anchorId":"a2","anchorIndex":2.7,"anchorOffset":-5}'), {
+  options: { query: '', tags: ['A', 'B'], lang: 'EN', sources: ['背诵库'], onlyWithErrors: false, onlyPracticed: true, sort: 'DEFAULT', reverse: true },
+  filter: 'all', anchorId: 'a2', anchorIndex: 2, anchorOffset: 0
+});
+// 全部条件的 JSON 来回一致；默认值的那一份也能来回
+const fullState = {
+  options: opts({ query: '风', tags: ['语文·一年级上册', '未分类'], lang: 'ZH', sources: ['背诵库'], onlyWithErrors: true, onlyPracticed: false, sort: 'TITLE', reverse: true }),
+  filter: 'practice', anchorId: 'a2', anchorIndex: 2, anchorOffset: 30
+};
+assert.deepEqual(HM.parseHomeListState(JSON.stringify(fullState)), fullState, 'Round trip with every condition set');
+assert.deepEqual(HM.parseHomeListState(JSON.stringify(defaultState)), defaultState, 'Round trip of the defaults');
+console.log('   PASSED homeListMemory.uts');
+
+console.log('7) Testing storage.uts (v1.4 settings defaults, old-backup compatibility, library items)...');
 const memStore = new Map();
 const uniStub = {
   getStorageSync: k => (memStore.has(k) ? memStore.get(k) : ''),
@@ -1130,7 +1250,7 @@ const uniStub = {
 const storageMod = loadUtsModule('services/storage.uts', {
   uni: uniStub,
   UTSJSONObject: FakeJSONObject,
-  JSON: { parse: deepJsonParse, stringify: (v, a, b) => JSON.stringify(v, a, b) }
+  JSON: utsJson
 });
 const fresh = storageMod.createDefaultSettings();
 assert.equal(fresh.onboardingDone, false, 'Fresh install has not finished onboarding');
@@ -1328,6 +1448,33 @@ assert.equal(storageMod.importAllLocalDataJson('not json'), false);
 assert.equal(storageMod.loadRemoteCatalogs().length, 0, 'A failed import leaves the catalogs untouched');
 console.log('   PASSED storage.uts');
 
+console.log('7.1) Testing services/homeListMemory.uts (the remembered conditions and position live in local storage under readcraft_home_list_state)...');
+const homeService = loadUtsModule('services/homeListMemory.uts', {
+  parseHomeListState: HM.parseHomeListState,
+  defaultHomeListState: HM.defaultHomeListState,
+  uni: uniStub,
+  JSON: utsJson
+});
+assert.deepEqual(homeService.loadHomeListState(), defaultState, 'Nothing stored yet → defaults');
+homeService.saveHomeListState(fullState);
+assert.equal(memStore.get('readcraft_home_list_state'), JSON.stringify(fullState), 'Stored under readcraft_home_list_state as plain JSON');
+assert.deepEqual(JSON.parse(memStore.get('readcraft_home_list_state')), {
+  options: { query: '风', tags: ['语文·一年级上册', '未分类'], lang: 'ZH', sources: ['背诵库'], onlyWithErrors: true, onlyPracticed: false, sort: 'TITLE', reverse: true },
+  filter: 'practice', anchorId: 'a2', anchorIndex: 2, anchorOffset: 30
+}, 'Same shape as the JSON in spec 4.6 (options carry reverse)');
+assert.deepEqual(homeService.loadHomeListState(), fullState, 'Round trip through uni.getStorageSync / setStorageSync');
+// 读不出来、格式不对就当没有
+memStore.set('readcraft_home_list_state', 'not json');
+assert.deepEqual(homeService.loadHomeListState(), defaultState, 'Corrupted storage → defaults');
+memStore.set('readcraft_home_list_state', '');
+assert.deepEqual(homeService.loadHomeListState(), defaultState, 'An empty string → defaults');
+memStore.delete('readcraft_home_list_state');
+assert.deepEqual(homeService.loadHomeListState(), defaultState, 'Missing key → defaults');
+// 这一份不进备份：导出的 JSON 里没有它
+memStore.set('readcraft_home_list_state', JSON.stringify(fullState));
+assert.equal(JSON.parse(storageMod.exportAllLocalDataJson()).hasOwnProperty('homeListState'), false, 'Backups do not carry the home list state');
+console.log('   PASSED services/homeListMemory.uts');
+
 console.log('7.5) Testing pdfImportEngine.uts (file tag, chunks, prompt, lesson parsing, merge, to article)...');
 // 提示词、分块、解析规则与 Android 端 PdfImportEngineTest 的断言一一对应；
 // 测试里的标题和正文都是现编的占位内容，不放任何教材课文。
@@ -1338,7 +1485,7 @@ const pdfEngine = loadUtsModule('utils/pdfImportEngine.uts', {
   splitTextIntoSegmentsByBlankLine: pageMod.splitTextIntoSegmentsByBlankLine,
   countChars: lib.countChars,
   UTSJSONObject: FakeJSONObject,
-  JSON: { parse: deepJsonParse, stringify: (v, a, b) => JSON.stringify(v, a, b) }
+  JSON: utsJson
 });
 
 // tagFromFileName_extractsSubjectAndGrade
@@ -1609,7 +1756,7 @@ const remoteEngine = loadUtsModule('utils/remoteCatalogEngine.uts', {
   tagFromFileName: pdfEngine.tagFromFileName,
   taskStatusLabel: pdfEngine.taskStatusLabel,
   UTSJSONObject: FakeJSONObject,
-  JSON: { parse: deepJsonParse, stringify: (v, a, b) => JSON.stringify(v, a, b) }
+  JSON: utsJson
 });
 
 // normalizeSourceUrl_keepsGithubWebAndUsesHeadForRepoRoot
@@ -2261,7 +2408,7 @@ assert.equal(requestLog[0].dataType, 'json');
 assert.equal(viaApi.sourceUrl, API_URL);
 assert.deepEqual(viaApi.items.map(it => [it.kind, it.name, it.size]), [['dir', '子目录', 0], ['pdf', '示例.pdf', 2048]]);
 // 运行时已经把 JSON 解析成对象时也认
-nextReply = { statusCode: 200, data: deepJsonParse(contentsJson) };
+nextReply = { statusCode: 200, data: utsJsonParse(contentsJson) };
 assert.equal((await appRemote.fetchRemoteCatalogUrl(API_URL)).items.length, 2);
 nextReply = { statusCode: 200, data: '{"name":"我的教材","items":[{"title":"示例篇目","url":"https://e.com/a.pdf"}]}' };
 const viaIndex = await appRemote.fetchRemoteCatalogUrl(' https://example.com/index.json ');
@@ -2912,12 +3059,12 @@ console.log('   PASSED downloads by task record');
 console.log('8) Validating uni-app x manifest.json, pages.json, TabBar PNGs & ArcoIcon SVGs...');
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
 assert.ok(manifest['uni-app-x'] !== undefined, 'manifest.json must declare uni-app-x');
-assert.equal(manifest.versionName, '1.11.2', 'manifest versionName must be 1.4.1');
-assert.equal(String(manifest.versionCode), '1112', 'manifest versionCode must be 141');
+assert.equal(manifest.versionName, '1.12.0', 'manifest versionName must be 1.4.1');
+assert.equal(String(manifest.versionCode), '1120', 'manifest versionCode must be 141');
 const perms = manifest['app-android'].distribute.permissions.join('\n');
 assert.ok(perms.includes('CAMERA') && perms.includes('RECORD_AUDIO'), 'Missing camera/record permissions');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-assert.equal(pkg.version, '1.11.2', 'package.json version must be 1.4.1');
+assert.equal(pkg.version, '1.12.0', 'package.json version must be 1.4.1');
 
 const pagesJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'pages.json'), 'utf8'));
 for (const p of pagesJson.pages) {

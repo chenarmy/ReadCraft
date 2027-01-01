@@ -9,8 +9,16 @@
       </view>
     </view>
 
-    <scroll-view class="scroll-area" direction="vertical" @scrolltolower="loadMoreArticles">
-      <view class="body">
+    <!-- 列表：滚到哪儿都记着（规格 4.6）。回到这一页时先回到上次的位置；回到位置之前列表先不画（restoring），免得先闪一下顶部 -->
+    <scroll-view
+      id="home-scroll"
+      class="scroll-area"
+      direction="vertical"
+      :scroll-top="listScrollTop"
+      @scroll="onListScroll"
+      @scrolltolower="loadMoreArticles"
+    >
+      <view class="body" :class="restoring ? 'body-hidden' : ''">
         <!-- 今日任务卡 -->
         <view class="today-card">
           <view class="today-glow-lg" />
@@ -49,7 +57,7 @@
               <view class="icon-pill" :class="activeCount > 0 ? 'icon-pill-active' : ''">
                 <ArcoIcon name="filter" :tone="activeCount > 0 ? 'accent' : 'ink2'" :size="20" />
               </view>
-              <!-- 有条件生效时右上角的小圆标：生效条件的个数（不含状态） -->
+              <!-- 有条件生效时右上角的小圆标：生效条件的个数（不含状态；最多 8 个） -->
               <view v-if="activeCount > 0" class="filter-badge">
                 <text class="filter-badge-text">{{ activeCount }}</text>
               </view>
@@ -303,7 +311,7 @@
                 </view>
               </view>
             </view>
-            <!-- 7. 排序：单选 -->
+            <!-- 7. 排序：单选；下面是「倒序」开关（规格 4.5）：打开后把当前排序的结果整个倒过来 -->
             <view class="frow">
               <text class="frow-label">排序</text>
               <view class="chip-wrap">
@@ -315,6 +323,12 @@
                   @click="setDraftSort(s.value)"
                 >
                   <text class="chip-text wchip-text" :class="draft.sort == s.value ? 'chip-text-active' : ''">{{ s.label }}</text>
+                </view>
+              </view>
+              <view class="opt-row" @click="toggleDraftReverse">
+                <text class="opt-text">倒序</text>
+                <view class="toggle" :class="draft.reverse ? 'toggle-on' : ''">
+                  <view class="knob" />
                 </view>
               </view>
             </view>
@@ -378,8 +392,11 @@ import {
   sanitizedFilterOptions,
   applyArticleFilter,
   activeFilterCount,
-  describeFilterOptions
+  describeFilterOptions,
+  sameFilterOptions
 } from '@/utils/articleFilter.uts'
+import { HomeListState, validFilter, hasPosition, restoreIndex, pageNeeded } from '@/utils/homeListMemory.uts'
+import { loadHomeListState, saveHomeListState } from '@/services/homeListMemory.uts'
 
 type ArticleRow = {
   article: ArticleItem
@@ -390,6 +407,17 @@ type FilterDef = {
   key: string
   label: string
 }
+
+/** 列表停下这么久才记一次位置（规格 4.6：滚动停下 0.3 秒） */
+const POSITION_SAVE_DELAY_MS = 300
+/** 回到这一页后每隔这么久看一眼列表画好没有；滚到位之后也等这么久再把列表显示出来 */
+const RESTORE_SETTLE_MS = 40
+/** 兜底：回到位置之前列表最多先藏这么久，免得哪一步出错一直空白 */
+const RESTORE_SHOW_GUARD_MS = 800
+/** 回到位置时列表还没画完，最多再看这么多次（设备慢、冷启动布局晚也能等到；仍在兜底时间之内） */
+const RESTORE_MAX_ATTEMPTS = 10
+/** 列表的 scroll-view 的 id：量它的位置、让它滚动都靠它 */
+const HOME_SCROLL_ID = 'home-scroll'
 
 const statusBarHeight = ref<number>(0)
 /** 筛选弹窗的高度：窗口高度的九成（弹窗从底部弹出，里面滚动） */
@@ -410,9 +438,9 @@ const filters: Array<FilterDef> = [
 
 const allArticles = ref<Array<ArticleItem>>([])
 const settings = ref<AppSettings>(createDefaultSettings())
-/** 状态筛选（列表上方的状态标签；弹窗里的状态单选是同一个值） */
+/** 状态筛选（列表上方的状态标签；弹窗里的状态单选是同一个值）。和下面的筛选条件、位置一起一直保留，直到自己清除或重置 */
 const activeFilter = ref<string>('all')
-/** 正式生效的筛选条件（搜索、教材、语言、来源、只看、排序）：弹窗里点「查看」才写回 */
+/** 正式生效的筛选条件（搜索、教材、语言、来源、只看、排序、倒序）：弹窗里点「查看」才写回 */
 const filterOptions = ref<ArticleFilterOptions>(defaultFilterOptions())
 /** 筛选弹窗开没开 */
 const showFilterSheet = ref<boolean>(false)
@@ -427,6 +455,30 @@ const selectedIds = ref<Array<string>>([])
 /** 下滑关闭弹窗：记下手指按下的位置，松开时往下拉过一段就算 */
 let sheetTouchX: number = 0
 let sheetTouchY: number = 0
+/** 绑定到 scroll-view 的 scroll-top：只在要列表滚到某一处（回到上次的位置 / 条件变了回最上面）时才改它 */
+const listScrollTop = ref<number>(0)
+/** 正在回到上次的位置：这期间列表先不画（透明），免得先闪一下顶部再跳过去 */
+const restoring = ref<boolean>(false)
+/** 记着的位置（和存在本机的那一份一致）：第一个看得见的篇目、它在筛选结果里的序号、它上方滚过的像素 */
+let anchorId: string = ''
+let anchorIndex: number = 0
+let anchorOffset: number = 0
+/** 这一页是不是第一次显示（冷启动）：是的话先读出上次留下的条件和位置，之后它们一直留在这一页里 */
+let firstShow: boolean = true
+/** 回到这一页后要回到第几篇（筛选结果里的序号）和它上方滚过的像素；pendingIndex < 0 = 现在不用回 */
+let pendingIndex: number = -1
+let pendingOffset: number = 0
+/** 列表已经回到过一次位置（或者本来就没有位置要回）：这之后 scroll-view 留着的才是真实位置 */
+let positionTrusted: boolean = false
+/** 回到位置时已经量了几次；上一次量回来了没有 */
+let restoreAttempts: number = 0
+let restoreMeasuring: boolean = false
+/** scroll-view 最后一次报告的位置；问不到容器时拿它算 */
+let lastScrollTop: number = 0
+/** 滚动停下后记位置的定时器；回到位置时反复去看的间隔定时器、收尾和兜底的定时器（-1 = 没有在等） */
+let scrollSaveTimer: number = -1
+let restoreTicker: number = -1
+let restoreTimer: number = -1
 
 /** 进入 / 退出批量选择模式；退出时清空已选 */
 function enterSelection(): void {
@@ -473,21 +525,6 @@ function refreshData(): void {
   // 选中的教材 / 来源 / 语言在文库里已经不存在了（删光了）：当作没选
   filterOptions.value = sanitizedFilterOptions(filterOptions.value, tagList.value, sourceList.value, langList.value)
 }
-
-onShow(() => {
-  // 只在全新安装（没有数据、也没做过引导）时进入引导；老用户升级后不受打扰
-  exitSelection()
-  if (isOnboardingNeeded()) {
-    uni.navigateTo({ url: '/pages/onboarding/index' })
-    return
-  }
-  refreshData()
-  // 每次回到首页（切回今日 Tab / 从其他页面返回 / 回到前台）时，「我的篇目」默认停在「全部」：
-  // 状态回「全部」、筛选条件全部恢复默认
-  activeFilter.value = 'all'
-  filterOptions.value = defaultFilterOptions()
-  currentPage.value = 1
-})
 
 /** 实际生效的条件：文库里已经不存在的教材 / 来源 / 语言当作没选 */
 const effectiveOptions = computed((): ArticleFilterOptions => {
@@ -661,21 +698,315 @@ function confirmBatchDelete(): void {
   })
 }
 
-/** 任一个筛选条件（状态 / 搜索 / 教材 / 语言 / 来源 / 只看 / 排序）变了：回到第 1 页、退出批量选择模式并清空已选 */
-function resetForConditionChange(): void {
+// ---------- 记住筛选条件和位置（规格 4.6）：条件一直保留；列表停在哪就记到哪，回到这一页时回到那里 ----------
+
+/** 现在的条件（状态 + 弹窗里的全部条件）和记着的位置凑成一份 */
+function currentState(): HomeListState {
+  const state: HomeListState = {
+    options: filterOptions.value,
+    filter: activeFilter.value,
+    anchorId: anchorId,
+    anchorIndex: anchorIndex,
+    anchorOffset: anchorOffset
+  }
+  return state
+}
+
+/** 存到本机：退出 App 再打开也接着用 */
+function persistState(): void {
+  saveHomeListState(currentState())
+}
+
+/** 位置清掉 = 回到最上面 */
+function clearPosition(): void {
+  anchorId = ''
+  anchorIndex = 0
+  anchorOffset = 0
+}
+
+/** 状态筛选的全部标签：校验存下来的状态用 */
+function filterKeys(): Array<string> {
+  const out: Array<string> = []
+  for (let i = 0; i < filters.length; i++) out.push(filters[i].key)
+  return out
+}
+
+/** 滚动停下后记位置的那个定时器不要了 */
+function clearScrollSaveTimer(): void {
+  if (scrollSaveTimer != -1) {
+    clearTimeout(scrollSaveTimer)
+    scrollSaveTimer = -1
+  }
+}
+
+/** 列表的滚动容器（scroll-view）；页面还没画出来时拿不到 */
+function scrollElement(): UniElement | null {
+  try {
+    return uni.getElementById(HOME_SCROLL_ID)
+  } catch (e) {}
+  return null
+}
+
+/** 列表现在滚到了哪里：直接问容器；问不到就用它最后一次报告的位置 */
+function actualScrollTop(): number {
+  const el = scrollElement()
+  return el == null ? lastScrollTop : el.scrollTop
+}
+
+/**
+ * 让列表马上滚到某个位置（不做动画）。绑定给 scroll-view 的 scroll-top 只在值变了的时候才滚：
+ * 上一次就是滚到这里（或者要回最上面、而它本来就是 0）时值没变，就直接让容器滚过去。
+ */
+function scrollToPosition(target: number): void {
+  lastScrollTop = target
+  const el = scrollElement()
+  if (el != null && Math.abs(el.scrollTop - target) < 1) return
+  if (Math.abs(listScrollTop.value - target) >= 1) {
+    listScrollTop.value = target
+    return
+  }
+  if (el != null) el.scrollTo(0, target)
+}
+
+/** 量列表：容器在屏幕上的位置和每一篇在屏幕上的位置（按列表里的先后）；量完交给 callback */
+function measureList(callback: (ret: Array<any>) => void): void {
+  try {
+    uni.createSelectorQuery()
+      .select('#' + HOME_SCROLL_ID)
+      .boundingClientRect()
+      .selectAll('.item-row')
+      .boundingClientRect()
+      .exec(callback)
+  } catch (e) {
+    const none: Array<any> = []
+    callback(none)
+  }
+}
+
+/** 第一个看得见的篇目（下边缘还在容器顶以下）的序号；还停在列表上面的部分、或者一篇都看不见时返回 -1 */
+function firstVisibleRow(rows: Array<NodeInfo>, boxTop: number): number {
+  for (let i = 0; i < rows.length; i++) {
+    const top = rows[i].top
+    const bottom = rows[i].bottom
+    if (top == null || bottom == null) continue
+    if (bottom <= boxTop) continue
+    // 第 1 篇整篇都在容器顶以下：上面还露着今日任务卡 / 状态标签，不算记位置
+    if (i == 0 && top >= boxTop) return -1
+    return i
+  }
+  return -1
+}
+
+/** 量到了：记下第一个看得见的篇目，存起来。还没回到上次的位置、或者在批量选择模式时不记 */
+function onPositionMeasured(ret: Array<any>): void {
+  if (pendingIndex >= 0 || selecting.value) return
+  const box = ret.length > 0 ? (ret[0] as NodeInfo) : null
+  const rows = ret.length > 1 ? (ret[1] as Array<NodeInfo>) : null
+  if (box == null || rows == null) return
+  const boxTop = box.top ?? 0
+  // 页面已经藏起来了（量出来全是 0）：保留原来记的位置
+  if ((box.height ?? 0) <= 0) return
+  const list = pagedRows.value.list
+  // 列表里明明有篇目却一篇都量不到、或者量出来的比列表里的还多：对不上号，不算数
+  if ((rows.length == 0 && list.length > 0) || rows.length > list.length) return
+  const index = firstVisibleRow(rows, boxTop)
+  if (index < 0 || index >= list.length) {
+    clearPosition()
+  } else {
+    anchorId = list[index].article.id
+    anchorIndex = index
+    anchorOffset = Math.max(0, Math.round(boxTop - (rows[index].top ?? boxTop)))
+  }
+  persistState()
+}
+
+/** 现在就记一次位置（滚动停下 0.3 秒后、离开这一页时） */
+function saveCurrentPosition(): void {
+  clearScrollSaveTimer()
+  // 还没回到上次的位置（免得把位置冲成最上面）、批量选择模式（那不是在找位置）：不记
+  if (pendingIndex >= 0 || selecting.value) return
+  measureList(onPositionMeasured)
+}
+
+/** 列表在滚：跟着记它滚到了哪里，停下 0.3 秒后记一次位置 */
+function onListScroll(e: UniScrollEvent): void {
+  // 批量选择模式下不记位置，连「滚到了哪里」也不跟：回到这一页时回到进选择模式之前的地方
+  if (selecting.value) return
+  lastScrollTop = e.detail.scrollTop
+  clearScrollSaveTimer()
+  if (pendingIndex >= 0) return
+  scrollSaveTimer = setTimeout(() => {
+    scrollSaveTimer = -1
+    saveCurrentPosition()
+  }, POSITION_SAVE_DELAY_MS)
+}
+
+/** 当前筛选结果的 id，按列表里的先后 */
+function filteredIds(): Array<string> {
+  const out: Array<string> = []
+  const list = filteredRows.value
+  for (let i = 0; i < list.length; i++) out.push(list[i].article.id)
+  return out
+}
+
+function stopRestoreTicker(): void {
+  if (restoreTicker != -1) {
+    clearInterval(restoreTicker)
+    restoreTicker = -1
+  }
+  restoreMeasuring = false
+}
+
+function clearRestoreTimers(): void {
+  stopRestoreTicker()
+  if (restoreTimer != -1) {
+    clearTimeout(restoreTimer)
+    restoreTimer = -1
+  }
+}
+
+/** 回到位置这一步做完了：把列表显示出来 */
+function finishRestore(): void {
+  clearRestoreTimers()
+  pendingIndex = -1
+  positionTrusted = true
+  restoring.value = false
+}
+
+/** 还没回到位置就要走（离开这一页 / 条件变了）：这一步作废，下次重新来 */
+function abortRestore(): void {
+  if (pendingIndex >= 0) positionTrusted = false
+  clearRestoreTimers()
+  pendingIndex = -1
+}
+
+/** 列表还没画好：已经看够了就把列表放出来（留在最上面）；没看够就等下一次再看 */
+function retryRestore(): void {
+  restoreAttempts++
+  if (restoreAttempts < RESTORE_MAX_ATTEMPTS) return
+  finishRestore()
+}
+
+/** 量回来了：算出要滚到哪儿，滚过去 */
+function onRestoreMeasured(index: number, ret: Array<any>): void {
+  restoreMeasuring = false
+  // 这一步已经作废（条件变了 / 离开了这一页）
+  if (pendingIndex != index) return
+  const box = ret.length > 0 ? (ret[0] as NodeInfo) : null
+  const rows = ret.length > 1 ? (ret[1] as Array<NodeInfo>) : null
+  if (box == null || rows == null || rows.length <= index) {
+    retryRestore()
+    return
+  }
+  const boxTop = box.top ?? 0
+  const boxHeight = box.height ?? 0
+  const rowTop = rows[index].top
+  if (boxHeight <= 0 || rowTop == null) {
+    retryRestore()
+    return
+  }
+  // 那一篇在内容里的位置 = 它现在离容器顶的距离 + 容器已经滚过去的距离；再把它上方滚过的像素加回去
+  const target = Math.max(0, Math.round(rowTop - boxTop + actualScrollTop() + pendingOffset))
+  // 它下面已经没有足够的内容把它顶到上面来（原来停在这儿是靠下面已经加载出来的篇目撑着）：
+  // 列表还有下一页就再补一页，下一眼重量
+  const el = scrollElement()
+  const maxScroll = (el == null ? 0 : el.scrollHeight) - boxHeight
+  if (target > maxScroll + 1 && pagedRows.value.hasMore) {
+    currentPage.value = currentPage.value + 1
+    retryRestore()
+    return
+  }
+  scrollToPosition(target)
+  // 滚过去之后再显示（滚之前的那一帧不露出来）
+  stopRestoreTicker()
+  if (restoreTimer != -1) clearTimeout(restoreTimer)
+  restoreTimer = setTimeout(() => {
+    finishRestore()
+  }, RESTORE_SETTLE_MS)
+}
+
+/** 回到位置期间每隔一小会儿看一眼：上一眼的量还没回来就等它，回来了就再量一次 */
+function restoreTick(): void {
+  const index = pendingIndex
+  if (index < 0) {
+    stopRestoreTicker()
+    return
+  }
+  if (restoreMeasuring) return
+  restoreMeasuring = true
+  measureList((ret: Array<any>) => {
+    onRestoreMeasured(index, ret)
+  })
+}
+
+/**
+ * 开始回到第 index 篇（它上方滚过 offset 像素）。容器里的位置不可靠时（第一次显示、或者被重置回了顶部），
+ * 回到位置之前先不画列表，免得先闪一下顶部再跳过去。
+ */
+function beginRestore(index: number, offset: number): void {
+  clearRestoreTimers()
+  pendingIndex = index
+  pendingOffset = offset
+  restoreAttempts = 0
+  restoreMeasuring = false
+  // 离开这一页之前已经先把列表藏起来了；容器里的位置还在（和最后一次报告的一样）就马上放出来，回到位置时不用藏
+  const el = scrollElement()
+  const kept = positionTrusted && el != null && Math.abs(el.scrollTop - lastScrollTop) <= 1
+  restoring.value = !kept
+  if (!kept) {
+    // 兜底：不管哪一步卡住了，列表最多先藏这么久
+    restoreTimer = setTimeout(() => {
+      finishRestore()
+    }, RESTORE_SHOW_GUARD_MS)
+  }
+  restoreTicker = setInterval(restoreTick, RESTORE_SETTLE_MS)
+}
+
+/** 回到这一页（冷启动 / 切回来 / 从朗读页返回）：回到记着的位置。没有记位置就留在最上面 */
+function scheduleRestore(): void {
+  let index: number | null = null
+  const state = currentState()
+  if (hasPosition(state)) index = restoreIndex(state, filteredIds())
+  if (index == null) {
+    clearRestoreTimers()
+    pendingIndex = -1
+    positionTrusted = true
+    restoring.value = false
+    return
+  }
+  // 要回到的那一篇还没加载出来：先把「加载更多」补够（列表和它一起画出来）
+  const page = pageNeeded(index, pageSize.value)
+  if (currentPage.value < page) currentPage.value = page
+  beginRestore(index, state.anchorOffset)
+}
+
+/**
+ * 条件真的变了（弹窗里点「查看」、点状态标签、清除筛选）：退出批量选择，回到第 1 页和最上面，
+ * 位置从最上面重新记。打开弹窗看了看没改、点的就是当前这一类的状态标签 → 不走这里，留在原来的位置。
+ */
+function onConditionsChanged(): void {
   exitSelection()
   currentPage.value = 1
+  abortRestore()
+  restoring.value = false
+  positionTrusted = true
+  clearScrollSaveTimer()
+  clearPosition()
+  persistState()
+  scrollToPosition(0)
 }
 
 function changeFilter(nextFilter: string): void {
+  // 点的就是当前这一类：条件没变，什么都不做
+  if (nextFilter == activeFilter.value) return
   activeFilter.value = nextFilter
-  resetForConditionChange()
+  onConditionsChanged()
 }
 
-/** 清除筛选（摘要行 / 空态卡片）：搜索、教材、语言、来源、只看、排序恢复默认，状态不动 */
+/** 清除筛选（摘要行 / 空态卡片）：搜索、教材、语言、来源、只看、排序、倒序恢复默认，状态不动 */
 function clearFilter(): void {
   filterOptions.value = defaultFilterOptions()
-  resetForConditionChange()
+  onConditionsChanged()
 }
 
 function noop(): void {}
@@ -701,13 +1032,18 @@ function cancelFilterSheet(): void {
   hideKeyboardQuietly()
 }
 
-/** 点「查看 N 篇」：草稿写回正式条件（状态一起），回到第 1 页、退出批量选择 */
+/**
+ * 点「查看 N 篇」：草稿写回正式条件（状态一起）。条件和现在生效的完全一样（只是打开看了看）
+ * 就只关掉弹窗、留在原来的位置；真的变了才回到第 1 页和最上面
+ */
 function applyDraft(): void {
   showFilterSheet.value = false
   hideKeyboardQuietly()
+  const unchanged = sameFilterOptions(effectiveOptions.value, draft.value) && draftState.value == activeFilter.value
+  if (unchanged) return
   filterOptions.value = draft.value
   activeFilter.value = draftState.value
-  resetForConditionChange()
+  onConditionsChanged()
 }
 
 /** 重置：草稿恢复默认（状态回「全部」、搜索清空），不关闭弹窗 */
@@ -788,6 +1124,12 @@ function setDraftSort(next: ArticleSort): void {
   hideKeyboardQuietly()
 }
 
+/** 倒序开关：把当前排序的结果整个倒过来（排序之后生效，所以和选哪种排序各算各的） */
+function toggleDraftReverse(): void {
+  draft.value.reverse = !draft.value.reverse
+  hideKeyboardQuietly()
+}
+
 function onSheetTouchStart(e: UniTouchEvent): void {
   if (e.touches.length == 0) return
   sheetTouchX = e.touches[0].clientX
@@ -860,14 +1202,55 @@ function confirmDelete(art: ArticleItem): void {
   })
 }
 
-onHide(() => {
+/**
+ * 离开这一页（切 Tab、进朗读页、退到后台）：再记一次位置（滚动停下不到 0.3 秒就走了的话这一步补上）；
+ * 记着位置的话先把列表藏起来，回到这一页时就算容器里的位置没了（网页端切页面会回到顶部），也不会先闪一下顶部
+ */
+function leavePage(): void {
+  // 批量选择模式不记位置：先把「是不是在选择」记下来，再退出选择模式
+  const wasSelecting = selecting.value
   exitSelection()
   showFilterSheet.value = false
+  // 回到位置的那一步还没做完就作废，回到这一页时重新来
+  abortRestore()
+  if (!wasSelecting) saveCurrentPosition()
+  restoring.value = hasPosition(currentState())
+}
+
+onShow(() => {
+  // 只在全新安装（没有数据、也没做过引导）时进入引导；老用户升级后不受打扰
+  exitSelection()
+  if (isOnboardingNeeded()) {
+    uni.navigateTo({ url: '/pages/onboarding/index' })
+    return
+  }
+  let restored = false
+  if (firstShow) {
+    // 第一次进来（冷启动）：读出上次留下的筛选条件和位置。之后它们一直留在这一页里，
+    // 切 Tab、进出朗读页、回到前台都不复位，直到自己清除 / 重置
+    const memory = loadHomeListState()
+    activeFilter.value = validFilter(memory.filter, filterKeys())
+    filterOptions.value = memory.options
+    anchorId = memory.anchorId
+    anchorIndex = memory.anchorIndex
+    anchorOffset = memory.anchorOffset
+    firstShow = false
+    restored = true
+  }
+  refreshData()
+  if (restored) {
+    // 校正过的（不在表里的状态标签、文库里已经不存在的教材）马上写回去，别等到下一次记位置
+    persistState()
+  }
+  scheduleRestore()
+})
+
+onHide(() => {
+  leavePage()
 })
 
 onUnload(() => {
-  exitSelection()
-  showFilterSheet.value = false
+  leavePage()
 })
 
 /** 安卓返回键 / 浏览器后退：筛选弹窗开着先关弹窗；选择模式下先退出选择模式，都不离开页面 */
@@ -923,6 +1306,10 @@ onBackPress(() => {
   padding-right: 16px;
   padding-top: 2px;
   padding-bottom: 24px;
+}
+/* 回到上次的位置之前先不画列表（布局照常，只是透明），滚到位了再显示 */
+.body-hidden {
+  opacity: 0;
 }
 
 /* 今日任务卡 */
@@ -1075,7 +1462,7 @@ onBackPress(() => {
   align-items: center;
   justify-content: center;
 }
-/* 小圆标 18（含 2 的页面底色描边，和图标隔开），数字最多一位（生效条件最多 7 个） */
+/* 小圆标 18（含 2 的页面底色描边，和图标隔开），数字最多一位（生效条件最多 8 个） */
 .filter-badge {
   position: absolute;
   top: 2px;

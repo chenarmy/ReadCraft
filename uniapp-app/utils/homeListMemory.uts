@@ -1,0 +1,145 @@
+import { ArticleFilterOptions, ArticleSort, ARTICLE_SORT_LABELS, defaultFilterOptions } from '@/utils/articleFilter.uts'
+
+/**
+ * 「我的篇目」记住的筛选条件和滚动位置（v1.12）：切 Tab、进出朗读页、重启 App 之后接着用。
+ * 纯逻辑，不碰界面，也不直接读写存储（存在本机的哪一步见 services/homeListMemory.uts）。
+ * 规则见 docs/design/v1.8-interactions.md 4.6；
+ * 与 Android / iOS 端的 HomeListMemory 同名同义，三端的测试断言相同。
+ */
+
+/** 记下来的一份：筛选条件（状态 + 弹窗里的全部条件）和列表停在哪里 */
+export type HomeListState = {
+  /** 弹窗里的条件（搜索、教材、语言、来源、只看、排序、倒序）；状态筛选不在这里，它就是下面的 filter */
+  options: ArticleFilterOptions
+  /** 状态筛选的标签（all / practice / review / passed / archived） */
+  filter: string
+  /** 第一个看得见的篇目的 id；空 = 回到最上面 */
+  anchorId: string
+  /** 它当时在筛选结果里的序号；那一篇找不到时按它退而求其次 */
+  anchorIndex: number
+  /** 它上方被滚过去的像素 */
+  anchorOffset: number
+}
+
+/** 什么都没记：条件全部默认，回到最上面 */
+export function defaultHomeListState(): HomeListState {
+  return {
+    options: defaultFilterOptions(),
+    filter: 'all',
+    anchorId: '',
+    anchorIndex: 0,
+    anchorOffset: 0
+  }
+}
+
+/** 状态筛选的标签是否有效：不在表里的（含空串、旧版本留下的）一律当成「全部」 */
+export function validFilter(filter: string, validKeys: Array<string>): string {
+  for (let i = 0; i < validKeys.length; i++) {
+    if (validKeys[i] == filter) return filter
+  }
+  return 'all'
+}
+
+/** 有没有记着位置：记了是哪一篇，或者记着序号（第 0 篇、又没有 id，等于没记） */
+export function hasPosition(state: HomeListState): boolean {
+  return state.anchorId.trim().length > 0 || state.anchorIndex > 0
+}
+
+/**
+ * 回到哪一篇（它在筛选结果里的序号）：
+ * - 那一篇还在 → 回到它；
+ * - 不在了（被删、被筛掉）→ 按原来的序号回去，不超过列表长度（夹到 0...length - 1）；
+ * - 没有记位置，或者现在一篇都没有 → null（回到最上面）。
+ */
+export function restoreIndex(state: HomeListState, ids: Array<string>): number | null {
+  if (!hasPosition(state) || ids.length == 0) return null
+  for (let i = 0; i < ids.length; i++) {
+    if (ids[i] == state.anchorId) return i
+  }
+  // 那一篇不在了：按原来的序号回去
+  let index = Math.floor(state.anchorIndex)
+  const last = ids.length - 1
+  if (index < 0) index = 0
+  if (index > last) index = last
+  return index
+}
+
+/** 要回到这个序号，列表得加载到第几页（每页 pageSize 篇，从 1 数起）；没有要回到的位置就是第 1 页 */
+export function pageNeeded(index: number | null, pageSize: number): number {
+  if (index == null || index < 0) return 1
+  const size = Math.max(pageSize, 1)
+  return Math.floor(index / size) + 1
+}
+
+/** 排序方式只认弹窗里列出的三种；别的一律当默认 */
+function sortOrDefault(raw: string): ArticleSort {
+  for (let i = 0; i < ARTICLE_SORT_LABELS.length; i++) {
+    if (ARTICLE_SORT_LABELS[i].value == raw) return ARTICLE_SORT_LABELS[i].value
+  }
+  return 'DEFAULT'
+}
+
+/** 存档里的数组只留下字符串（教材、来源） */
+function stringList(v: Array<any> | null): Array<string> {
+  const out: Array<string> = []
+  if (v == null) return out
+  for (let i = 0; i < v.length; i++) {
+    const item = v[i]
+    if (typeof item == 'string') {
+      const s = (item as string).trim()
+      if (s.length > 0) out.push(s)
+    }
+  }
+  return out
+}
+
+/** 存档里的序号、像素：不是数字就用默认值；小数向下取整，负数按 0 */
+function wholeNumber(v: number | null, def: number): number {
+  const n = v == null ? def : v
+  if (isNaN(n)) return def
+  return Math.max(0, Math.floor(n))
+}
+
+/** 弹窗里的条件；缺的（旧版本存的）补默认值 */
+function parseOptions(o: UTSJSONObject | null): ArticleFilterOptions {
+  const def = defaultFilterOptions()
+  if (o == null) return def
+  return {
+    query: o.getString('query') ?? def.query,
+    tags: stringList(o.getArray('tags')),
+    lang: o.getString('lang') ?? def.lang,
+    sources: stringList(o.getArray('sources')),
+    onlyWithErrors: o.getBoolean('onlyWithErrors') ?? def.onlyWithErrors,
+    onlyPracticed: o.getBoolean('onlyPracticed') ?? def.onlyPracticed,
+    sort: sortOrDefault(o.getString('sort') ?? ''),
+    reverse: o.getBoolean('reverse') ?? def.reverse
+  }
+}
+
+/**
+ * 从存在本机的 JSON 文字读回来：读不出来、不是对象、缺字段都当没有（取默认值）；options 里的字段缺了也补默认值。
+ * 状态标签这里原样读出，由页面用 validFilter 校正。
+ */
+export function parseHomeListState(raw: string | null): HomeListState {
+  const def = defaultHomeListState()
+  if (raw == null) return def
+  const text = raw.trim()
+  if (text.length == 0) return def
+  let root: UTSJSONObject | null = null
+  try {
+    const parsed = JSON.parse(text)
+    if (parsed instanceof UTSJSONObject) root = parsed as UTSJSONObject
+  } catch (e) {}
+  if (root == null) return def
+  try {
+    const state: HomeListState = {
+      options: parseOptions(root.getJSON('options')),
+      filter: root.getString('filter') ?? def.filter,
+      anchorId: root.getString('anchorId') ?? def.anchorId,
+      anchorIndex: wholeNumber(root.getNumber('anchorIndex'), def.anchorIndex),
+      anchorOffset: wholeNumber(root.getNumber('anchorOffset'), def.anchorOffset)
+    }
+    return state
+  } catch (e) {}
+  return def
+}

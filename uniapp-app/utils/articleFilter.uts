@@ -1,8 +1,8 @@
 import { ArticleItem } from '@/types/models.uts'
 
 /**
- * 「我的篇目」的筛选（v1.11）：弹窗里的搜索、教材、语言、来源、只看、排序，以及状态筛选的计数范围。
- * 纯计算，不碰界面。规则见 docs/design/v1.8-interactions.md 第 4 节；
+ * 「我的篇目」的筛选（v1.11）：弹窗里的搜索、教材、语言、来源、只看、排序、倒序，以及状态筛选的计数范围。
+ * 纯计算，不碰界面。规则见 docs/design/v1.8-interactions.md 第 4 节（4.5 倒序）；
  * 与 Android / iOS 端的 ArticleFilter 同名同义，三端必须算出相同结果。
  */
 
@@ -22,6 +22,8 @@ export type ArticleFilterOptions = {
   onlyWithErrors: boolean
   onlyPracticed: boolean
   sort: ArticleSort
+  /** 倒序：把当前排序的结果整个倒过来 */
+  reverse: boolean
 }
 
 /** 文库里一个标签和它的篇数 */
@@ -58,7 +60,7 @@ export const SOURCE_CAMERA_RAW = 'DeepSeek OCR'
 export const SOURCE_CAMERA_LABEL = '拍照识别'
 export const SOURCE_OTHER_LABEL = '其它'
 
-/** 默认的筛选条件：什么都不限，按添加时间排 */
+/** 默认的筛选条件：什么都不限，按添加时间排，不倒序 */
 export function defaultFilterOptions(): ArticleFilterOptions {
   return {
     query: '',
@@ -67,7 +69,8 @@ export function defaultFilterOptions(): ArticleFilterOptions {
     sources: [],
     onlyWithErrors: false,
     onlyPracticed: false,
-    sort: 'DEFAULT'
+    sort: 'DEFAULT',
+    reverse: false
   }
 }
 
@@ -97,6 +100,7 @@ export function sameFilterOptions(a: ArticleFilterOptions, b: ArticleFilterOptio
     && a.onlyWithErrors == b.onlyWithErrors
     && a.onlyPracticed == b.onlyPracticed
     && a.sort == b.sort
+    && a.reverse == b.reverse
 }
 
 /** 篇目的教材标签：空串或只有空格的归为「未分类」，其余去掉首尾空格后原样返回 */
@@ -249,7 +253,8 @@ export function sanitizedFilterOptions(
     sources: sources,
     onlyWithErrors: options.onlyWithErrors,
     onlyPracticed: options.onlyPracticed,
-    sort: options.sort
+    sort: options.sort,
+    reverse: options.reverse
   }
 }
 
@@ -292,7 +297,7 @@ function compareEntries(a: SortEntry, b: SortEntry, sort: ArticleSort): number {
 /**
  * 同时满足所有条件的篇目，再按排序方式排（稳定）：
  * DEFAULT 添加时间新的在前；RECENT_PRACTICED 最近练过的在前（没练过的在最后）；TITLE 标题升序。
- * 后两种里相同的再按添加时间新的在前。
+ * 后两种里相同的再按添加时间新的在前。开了倒序（reverse）就把排好的结果整个倒过来。
  */
 export function applyArticleFilter(articles: Array<ArticleItem>, options: ArticleFilterOptions): Array<ArticleItem> {
   const kept: Array<SortEntry> = []
@@ -312,13 +317,23 @@ export function applyArticleFilter(articles: Array<ArticleItem>, options: Articl
     kept[j + 1] = cur
   }
   const out: Array<ArticleItem> = []
-  for (let i = 0; i < kept.length; i++) {
-    out.push(kept[i].article)
+  if (options.reverse) {
+    // 倒序：从最后一篇往前取，原来的最后一篇排到最前
+    for (let i = kept.length - 1; i >= 0; i--) {
+      out.push(kept[i].article)
+    }
+  } else {
+    for (let i = 0; i < kept.length; i++) {
+      out.push(kept[i].article)
+    }
   }
   return out
 }
 
-/** 生效条件的个数（筛选图标上的小圆标）：搜索非空、教材、语言、来源、两个开关、排序不是默认，各算 1 */
+/**
+ * 生效条件的个数（筛选图标上的小圆标）：搜索非空、教材、语言、来源、两个开关、排序不是默认、倒序，各算 1
+ * （最多 8）。
+ */
 export function activeFilterCount(options: ArticleFilterOptions): number {
   let c = 0
   if (options.query.trim().length > 0) c++
@@ -328,6 +343,7 @@ export function activeFilterCount(options: ArticleFilterOptions): number {
   if (options.onlyWithErrors) c++
   if (options.onlyPracticed) c++
   if (options.sort != 'DEFAULT') c++
+  if (options.reverse) c++
   return c
 }
 
@@ -361,7 +377,8 @@ function joinNames(names: Array<string>): string {
 
 /**
  * 筛选摘要的文字：各条件用「 · 」连起来（搜索 →「关键词」、教材 → 标签名、语言 → 语言名、来源 → 来源名、
- * 开关 →「还有错句」「练过的」、排序 →「按最近练过」「按标题」）；没有条件时是空串。
+ * 开关 →「还有错句」「练过的」、排序 →「按最近练过」「按标题」、倒序 →「倒序」）；没有条件时是空串。
+ * 倒序跟在排序后面（「按标题 · 倒序」；默认排序时只写「倒序」）。
  * tagOrder / sourceOrder 是弹窗里列出的先后（tagCounts / sourceCounts 的顺序），摘要照这个顺序写。
  */
 export function describeFilterOptions(options: ArticleFilterOptions, tagOrder: Array<string>, sourceOrder: Array<string>): string {
@@ -379,6 +396,7 @@ export function describeFilterOptions(options: ArticleFilterOptions, tagOrder: A
   if (options.onlyWithErrors) parts.push('还有错句')
   if (options.onlyPracticed) parts.push('练过的')
   if (options.sort != 'DEFAULT') parts.push('按' + sortLabelOf(options.sort))
+  if (options.reverse) parts.push('倒序')
   let s = ''
   for (let i = 0; i < parts.length; i++) {
     if (i > 0) s += ' · '

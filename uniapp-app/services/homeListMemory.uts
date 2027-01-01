@@ -1,0 +1,25 @@
+import { HomeListState, defaultHomeListState, parseHomeListState } from '@/utils/homeListMemory.uts'
+
+/**
+ * 「我的篇目」记住的筛选条件和位置（HomeListState）存在本机的本地存储里（v1.12）：
+ * 键 readcraft_home_list_state，内容是 JSON。App 和网页端用同一套 uni 本地存储；
+ * 不进备份（exportAllLocalDataJson 里没有它），换设备不带走。
+ */
+
+const KEY_HOME_LIST_STATE = 'readcraft_home_list_state'
+
+/** 上次留下的条件和位置；没存过、读不出来、格式不对都当没有（默认值） */
+export function loadHomeListState(): HomeListState {
+  try {
+    const raw = uni.getStorageSync(KEY_HOME_LIST_STATE)
+    if (typeof raw == 'string') return parseHomeListState(raw as string)
+  } catch (e) {}
+  return defaultHomeListState()
+}
+
+/** 把现在的条件和位置存起来；写不进去也不影响使用（这一页里还留着一份） */
+export function saveHomeListState(state: HomeListState): void {
+  try {
+    uni.setStorageSync(KEY_HOME_LIST_STATE, JSON.stringify(state))
+  } catch (e) {}
+}
