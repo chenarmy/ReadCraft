@@ -174,7 +174,8 @@ jobs:
       - name: Checkout repository for release metadata
         uses: actions/checkout@v4
         with:
-          fetch-depth: 5
+          # 要能往回找到 chore(release) 提交（发版提交之后可能还有脚本、文档的小提交）
+          fetch-depth: 30
 
       - name: Download Android APK Artifact
         uses: actions/download-artifact@v4
@@ -221,16 +222,29 @@ jobs:
           ipa_size, ipa_sha = file_info(ipa_path)
 
           notes = ""
+          # 优先用 annotated tag 自己的说明。浅克隆里 tag 可能被拉成指向提交的轻量标签，
+          # 读到的其实是最后一个提交的说明（tag 没打在发版提交上时就不对了），这种不用
           try:
               notes = subprocess.check_output(
                   ["git", "tag", "-l", "--format=%(contents)", tag], text=True
               ).strip()
+              if not notes.startswith("chore(release)"):
+                  notes = ""
           except Exception:
               notes = ""
+          # 其次用这个版本那条 chore(release) 提交的说明
           if not notes:
               try:
                   notes = subprocess.check_output(
-                      ["git", "log", "-1", "--pretty=%s"], text=True
+                      ["git", "log", f"--grep=chore(release): {tag}", "--fixed-strings", "-1", "--pretty=%B"],
+                      text=True,
+                  ).strip()
+              except Exception:
+                  notes = ""
+          if not notes:
+              try:
+                  notes = subprocess.check_output(
+                      ["git", "log", "-1", "--pretty=%B"], text=True
                   ).strip()
               except Exception:
                   notes = f"读伴 ReadCraft {tag} 正式发布"
