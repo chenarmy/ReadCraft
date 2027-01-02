@@ -146,6 +146,18 @@ tab_today() { tap_text "今日" -1 2 || tap_xy 180 "$TAB_Y"; }
 tab_homework() { tap_text "作业检查" -1 2 || tap_xy 540 "$TAB_Y"; }
 tab_review() { tap_text "复习本" -1 2 || tap_xy 900 "$TAB_Y"; }
 
+# 把「今日」的列表滚回最上面。v1.12 起列表会记住位置：从朗读页回来、切回 Tab 时可能停在列表中间，
+# 顶部的「筛选 / 批量」图标和状态标签不在屏幕上，后面要点的就找不到
+home_top() {
+  local i
+  for i in $(seq 1 10); do
+    if has_text "今日任务"; then return 0; fi
+    adb shell input swipe 540 600 540 1900 250
+    sleep 1
+  done
+  return 1
+}
+
 # 把一份现成的数据文件写进 App 的私有目录（debug 包才能 run-as），用来展示需要历史数据的页面。
 # 文件里的 __NOW_*__ 占位符替换成相对当前时间的真实时间戳。
 seed_db() {
@@ -322,6 +334,8 @@ shot 20p-practice-swipe-back-page1 1
 check "右滑回第 1 段" "第 1 / 3 段"
 adb shell input keyevent 4
 sleep 2
+# 回到「今日」时列表停在刚才找《火烧云》滚到的位置（v1.12 记住位置），先滚回最上面
+home_top
 
 # 我的篇目的筛选弹窗：筛选图标 → 勾一个教材 →「查看 N 篇」→ 列表只剩那一册、摘要行出现 → 清除后恢复
 shot 20w-today-filter-entry 2
@@ -376,6 +390,7 @@ adb shell input keyevent 4
 sleep 1
 tab_review && shot 25-review-with-errors
 tab_today
+home_top
 
 # 读得很准的篇目：先筛「今日复习」让到期的《悯农》出现在列表里，再从「更多」进结果态，看绿色结论卡
 tap_prefix "今日复习"
@@ -387,6 +402,7 @@ tap_text "更多" && { tap_text "逐字对照" 1 1; shot 28-result-passed 2; }
 adb shell input keyevent 4
 sleep 2
 tab_today
+home_top
 # 筛选条件现在会一直保留（v1.12）：上一步为了看《悯农》点的「今日复习」还在，这一节要从「全部」的 6 篇开始
 tap_prefix "全部 "
 shot 20q-today-before-batch 2
